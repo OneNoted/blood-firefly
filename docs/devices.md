@@ -66,3 +66,15 @@ The [lantern](../examples/lantern.ff) uses an interrupt every 20 cycles. It blan
 The [embers](../examples/embers.ff) example uses bit planes. Each pass selects every row for four cycles. The low plane runs once and the high plane twice, so individual LEDs are on for 0, 4, 8 or 12 cycles. Vary either plane to change brightness.
 
 The `panel` command displays the last capture or, before the first capture, the current exposure. The brightest character represents the longest row dwell. All rows use that same scale to reveal uneven timing. The header reports the frame number, total interval including blank cycles, unsafe edges in the interval and dwell for each row. The library stores exact pixel on-times in `Frame.energy`, in row-major order. Capturing starts a fresh interval and keeps just the previous frame.
+
+## Logic analyzer
+
+```sh
+mise run run -- wave examples/rule30.ff 500 > rule30.vcd
+```
+
+Open the file in a Value Change Dump viewer or inspect it as text. The command accepts 1–4096 cycles, writes VCD to standard output and reports the final state on standard error. Each nominal nanosecond represents one simulated cycle. Timestamp zero holds initial values. Changes appear immediately after each step with a closing timestamp one tick after the final step. The difference between row selection and blanking timestamps gives dwell in cycles.
+
+The ten signals cover the active row, shift byte, latch byte, captured frame count, timer pending, interrupt handler active, CPU waiting, consumed input count, output count and most recent output byte. The counters distinguish consecutive writes of identical bytes.
+
+[Rule 30](../examples/rule30.ff) starts with one lit cell on a circular row. Each cell's next value is its left neighbor XOR the OR of itself and its right neighbor. Duplicating the byte in both halves of a word makes a 16-bit rotate act as two circular 8-bit shifts. The guest computes the next generation while the current row is lit. The VCD preserves all 24 generations across three frames. The independent Python check in `tests/hardware.py` reconstructs them from row and column transitions and compares them with a truth table.

@@ -1,0 +1,60 @@
+namespace firefly
+
+const SIGNAL_IDS: str = "abcdefghij"
+const SIGNAL_BITS: [u64; 10] = [8, 8, 8, 16, 1, 1, 1, 13, 13, 8]
+const SIGNAL_NAMES: [str; 10] = [
+    "rows", "shift", "latch", "frames", "pending", "handler", "waiting",
+    "rx_consumed", "tx_count", "tx_data",
+]
+
+fn pin(flag: bool) -> u64 { if flag { 1u64 } else { 0u64 } }
+
+fn sample(board: Machine) -> [u64; 10] {
+    let count = board.serial.tx.len()
+    let last = if count == 0 { 0u64 } else { board.serial.tx[count - 1].to_u64() }
+    [
+        board.matrix.row, board.matrix.shift, board.matrix.latch, board.matrix.frames & 65535,
+        pin(board.timer.pending), pin(board.irq.active), pin(board.irq.waiting),
+        board.serial.cursor, count, last,
+    ]
+}
+
+fn change(index: u64, value: u64) -> str {
+    let id = SIGNAL_IDS[index..index + 1]
+    let width = SIGNAL_BITS[index]
+    if width == 1 { return "$value$id" }
+    let bits = "b"
+    for i in 0..width {
+        if ((value >> (width - 1 - i)) & 1) != 0 { bits.push("1") }
+        else { bits.push("0") }
+    }
+    "$bits $id"
+}
+
+pub fn wave(mut board: Machine, limit: u64) -> str fails { Problem } {
+    if limit == 0 || limit > 4096 { fail Problem { why: "expected 1..4096 waveform cycles" } }
+    let rows: Vec<str> = ["$$timescale 1 ns $$end", "$$scope module firefly $$end"]
+    for i in 0..10 {
+        let id = SIGNAL_IDS[i..i + 1]
+        rows.push("$$var wire ${SIGNAL_BITS[i]} $id ${SIGNAL_NAMES[i]} $$end")
+    }
+    rows.push("$$upscope $$end\n$$enddefinitions $$end\n#0\n$$dumpvars")
+    let prior = sample(board)
+    for i in 0..10 { rows.push(change(i, prior[i])) }
+    rows.push("$$end")
+    let start = board.cycles
+    for cycle in 0..limit {
+        if board.stop != "" { break }
+        step(mut board)
+        let current = sample(board)
+        let stamped = false
+        for i in 0..10 {
+            if current[i] == prior[i] { continue }
+            if !stamped { rows.push("#${board.cycles - start}"); stamped = true }
+            rows.push(change(i, current[i]))
+        }
+        prior = current
+    }
+    rows.push("#${board.cycles - start + 1}")
+    std.text.join(rows, "\n")
+}

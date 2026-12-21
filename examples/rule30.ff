@@ -1,0 +1,30 @@
+.equ ROW, 0xff20
+.equ SHIFT, 0xff21
+.equ LATCH, 0xff22
+.equ FRAME, 0xff23
+
+    li r0, 0x1010
+    li r4, 1
+    li r7, 3
+
+frame:
+    li r1, 1
+generation:
+    sta r0, SHIFT
+    sta r4, LATCH
+    sta r1, ROW
+    mov r2, r0
+    rori r2, 1
+    mov r3, r0
+    roli r3, 1
+    or r3, r0
+    mov r0, r3
+    xor r0, r2
+    sta r5, ROW
+    shli r1, 1
+    cmpi r1, 256
+    bne generation
+    sta r4, FRAME
+    addi r7, -1
+    bne frame
+    halt

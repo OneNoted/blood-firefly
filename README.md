@@ -35,8 +35,21 @@ mise run run -- dis 2000 0003 31ff 82fe 0000
 
 A listing prints the address, encoded words, decoded operands and original line number in brackets. It skips unoccupied addresses and marks explicit data. Raw disassembly has no source map, so it decodes linearly, preserving illegal words and incomplete instructions as `.word`. Its output can be assembled again.
 
+## Drive the board
+
+```sh
+mise run run -- run examples/upper.ff 250 'Hello, world!'
+mise run run -- panel examples/lantern.ff 250
+mise run run -- panel examples/embers.ff 400
+mise run run -- wave examples/rule30.ff 500 > rule30.vcd
+```
+
+The [device guide](docs/devices.md) covers the serial port, interrupt controller, periodic timer and multiplexed LED matrix. The guest drives individual row and column signals. Firefly integrates their on-time to display a frame and can export transitions for a logic analyzer.
+
 ## Verification
 
 `mise run test` checks the package and runs the native Blood tests. With Python 3 installed, `python3 tests/verify.py` also compares division and every branch condition with independent arithmetic, round-trips the example images through the CLI and checks exit statuses.
 
-Read the [v0.1.0 release notes](docs/releases/v0.1.0.md).
+Run `python3 tests/hardware.py` to check the exported waveforms against independent timing and cellular automaton calculations.
+
+Read the release notes for [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).

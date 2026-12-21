@@ -1,0 +1,40 @@
+namespace firefly
+
+test "timestamp only changes and give the last cycle a closing boundary" {
+    let board = program("li r0, 1\nsta r0, 0xff20\nnop\nsta r1, 0xff20\nhalt")?
+    let text = wave(mut board, 8)?
+    assert text.starts_with("$$timescale 1 ns $$end")
+    assert text.contains("$$var wire 8 a rows $$end")
+    assert text.ends_with("$$end\n#2\nb00000001 a\n#4\nb00000000 a\n#6")
+    assert board.stop == "halt"
+    assert board.cycles == 5
+}
+
+test "record identical consecutive output using the transmit counter" {
+    let board = program("lda r0, 0xff01\nsta r0, 0xff01\nsta r0, 0xff01\nhalt")?
+    feed(mut board.serial, "A")?
+    let text = wave(mut board, 3)?
+    assert board.stop == ""
+    assert terminal(board.serial) == "AA"
+    assert text.contains("#1\nb0000000000001 h")
+    assert text.contains("#2\nb0000000000001 i\nb01000001 j")
+    assert text.ends_with("#3\nb0000000000010 i\n#4")
+}
+
+test "watch entry clear wait and set active on the same cycle" {
+    let board = program("ei\nwait\nhalt")?
+    store(mut board, TIMER_VECTOR, 2)?
+    store(mut board, TIMER_PERIOD, 3)?
+    let text = wave(mut board, 10)?
+    assert text.contains("#2\n1g\n#3\n1e\n#4\n1f\n0g")
+    assert board.cycles == 5
+}
+
+test "wave bounds reject before advancing the machine" {
+    let board = program("bra 0")?
+    for count in [0, 4097] {
+        let reason = try { wave(mut board, count)? } catch { Problem { why } => why }
+        assert reason == "expected 1..4096 waveform cycles"
+        assert board.cycles == 0
+    }
+}
