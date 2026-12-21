@@ -48,8 +48,6 @@ The [device guide](docs/devices.md) covers the serial port, interrupt controller
 
 ## Verification
 
-`mise run test` checks the package and runs the native Blood tests. With Python 3 installed, `python3 tests/verify.py` also compares division and every branch condition with independent arithmetic, round-trips the example images through the CLI and checks exit statuses.
-
-Run `python3 tests/hardware.py` to check the exported waveforms against independent timing and cellular automaton calculations.
+`mise run test` checks the package and runs the native Blood tests. With Python 3 installed, `mise run oracle` compares division and every branch condition against independent arithmetic, round-trips the example images, checks exit statuses and reconstructs display frames, serial traffic and interrupt timing from VCD transitions.
 
 Read the release notes for [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
