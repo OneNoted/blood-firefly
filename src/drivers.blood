@@ -1,0 +1,57 @@
+namespace firefly
+
+fn driver_source() -> str {
+    """
+    span:
+        ld r2, r5, 0
+        ld r4, r5, 11
+        cmp r2, r4
+        bhi reject
+        sub r4, r2
+        cmp r1, r4
+        bhi reject
+        ld r4, r5, 10
+        add r2, r4
+        ret
+    reject:
+        jmp failure
+
+    write:
+        ld r1, r5, 1
+        call span
+        lda r3, $UART_SENT
+        add r3, r1
+        cmpi r3, $UART_CAPACITY
+        bhi reject
+        mov r0, r1
+        cmpi r1, 0
+        beq complete
+    transfer:
+        ld r3, r2, 0
+        sta r3, DATA
+        addi r2, 1
+        addi r1, -1
+        bne transfer
+    complete:
+        jmp respond
+
+    scan:
+        li r1, 8
+        call span
+        li r3, 1
+        li r4, 1
+        li r0, 0
+    refresh:
+        ld r7, r2, 0
+        sta r7, $LED_SHIFT
+        sta r4, $LED_LATCH
+        sta r3, $LED_ROW
+        addi r2, 1
+        shli r3, 1
+        addi r1, -1
+        sta r0, $LED_ROW
+        bne refresh
+        sta r4, $LED_CAPTURE
+        jmp success
+    """
+}

@@ -81,3 +81,15 @@ mise run run -- load boot.hex 10000 Firefly
 `pack` writes all 4,096 words of initial RAM in address order, 16 per line. The first words are the instructions printed by `kernel` after assembly. Task records are still zero. The loaded machine initializes them during boot. The input string, device state and CPU registers are outside the file. A boot image restarts a system from PC zero.
 
 `load` also accepts the space-separated output of `asm`. Each word has one to four hexadecimal digits. Separate words with spaces, tabs or line breaks. A short image is zero-filled. Files are limited to 64 KiB. The loader treats every image as a bare machine and reports the processor's exit status. Use `os` to see per-task results and detect guest deadlock as a separate status.
+
+## Bulk device calls
+
+`svc 12` transmits the low byte of each of r1 words starting at logical address r0. It returns the number written or ffff. The guest driver checks both the complete memory span and available space before transmitting a byte. A zero-length span may begin one word beyond the window.
+
+`svc 13` scans eight consecutive row patterns starting at r0 and captures the resulting display. It returns zero or ffff. The driver blanks before switching rows and holds each row for four cycles. Both calls run in the supervisor with interrupts masked. This simplifies atomic writes but a long transfer can delay other tasks. The longest possible transfer is one 512-word page.
+
+```sh
+mise run run -- os 500 examples/os/signal.ff
+```
+
+[The signal task](../examples/os/signal.ff) sends a line and displays a strength meter without accessing any device register directly.

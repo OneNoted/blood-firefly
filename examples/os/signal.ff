@@ -1,0 +1,21 @@
+.equ EXIT, 0
+.equ WRITE, 12
+.equ SCAN, 13
+
+    li r0, message
+    li r1, glyph-message
+    svc WRITE
+    li r0, glyph
+    svc SCAN
+    svc EXIT
+
+message: .ascii "ready\n"
+glyph:
+    .word 0b00000001
+    .word 0b00000001
+    .word 0b00000101
+    .word 0b00000101
+    .word 0b00010101
+    .word 0b00010101
+    .word 0b01010101
+    .word 0b01010101
