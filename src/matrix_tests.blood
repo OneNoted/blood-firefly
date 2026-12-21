@@ -1,0 +1,62 @@
+namespace firefly
+
+test "a shifted byte stays invisible until latched" {
+    let board = program("li r0, 0x81\nli r1, 1\nsta r0, 0xff21\nsta r1, 0xff22\nsta r1, 0xff20\nsta r2, 0xff21\nnop\nsta r2, 0xff20\nsta r1, 0xff23\nhalt")?
+    run(mut board, 6)
+    assert peek(board, LED_SHIFT)? == 0
+    assert peek(board, LED_LATCH)? == 0x81
+    let preview = live_frame(board)
+    assert preview.energy[0] == 2
+    assert preview.energy[7] == 2
+    assert board.matrix.current.energy[0] == 0
+    run(mut board, 5)
+    let frame = board.matrix.last
+    assert board.matrix.frames == 1
+    assert frame.span == 8
+    assert frame.dwell[0] == 3
+    assert frame.energy[0] == 3
+    assert frame.energy[7] == 3
+    assert frame.energy[8] == 0
+    assert frame.unsafe_edges == 0
+    assert render(frame).starts_with("@      @\n")
+    assert live_frame(board).energy[0] == 0
+}
+
+test "count hazardous row changes and integrate changing patterns by dwell" {
+    let board = program("li r0, 1\nli r1, 2\nsta r0, 0xff21\nsta r0, 0xff22\nsta r0, 0xff20\nsta r1, 0xff20\nsta r1, 0xff21\nsta r0, 0xff22\nnop\nsta r2, 0xff20\nhalt")?
+    run(mut board, 12)
+    let frame = live_frame(board)
+    assert frame.unsafe_edges == 2
+    assert peek(board, LED_UNSAFE)? == 2
+    assert frame.energy[7] == 1
+    assert frame.dwell[1] == 4
+    assert frame.energy[15] == 2
+    assert frame.energy[14] == 2
+}
+
+test "invalid row selections and captures do not close exposure intervals" {
+    for value in [3, 256, 65535] {
+        let board = program("li r0, $value\nsta r0, 0xff20\nhalt")?
+        run(mut board, 3)
+        assert board.stop == "invalid row mask"
+        assert board.matrix.row == 0
+        assert board.cycles == 1
+    }
+    let board = program("li r0, 1\nsta r0, 0xff20\nsta r0, 0xff23")?
+    run(mut board, 4)
+    assert board.stop == "capture while lit"
+    assert board.matrix.frames == 0
+    assert live_frame(board).dwell[0] == 1
+}
+
+test "waiting and IRQ entry contribute to on-time" {
+    let board = program("li r0, 1\nsta r0, 0xff21\nsta r0, 0xff22\nsta r0, 0xff20\nei\nwait\nhalt\nsta r1, 0xff20\nsta r0, 0xff23\nhalt")?
+    store(mut board, TIMER_VECTOR, 11)?
+    store(mut board, TIMER_PERIOD, 9)?
+    run(mut board, 16)
+    assert board.stop == "halt"
+    assert board.irq.entries == 1
+    assert board.matrix.frames == 1
+    assert board.matrix.last.energy[7] == 7
+    assert board.matrix.last.span == 11
+}

@@ -1,0 +1,50 @@
+.equ ROW, 0xff20
+.equ SHIFT, 0xff21
+.equ LATCH, 0xff22
+.equ FRAME, 0xff23
+.equ ACK, 0xff12
+.equ PERIOD, 0xff10
+.equ VECTOR, 0xff13
+
+    li r1, sprite
+    li r2, 1
+    li r3, 8
+    li r4, 1
+    li r0, refresh
+    sta r0, VECTOR
+    li r0, 20
+    sta r0, PERIOD
+    ei
+sleep:
+    wait
+    cmpi r3, -1
+    bne sleep
+    di
+    sta r5, PERIOD
+    halt
+
+refresh:
+    sta r5, ROW
+    sta r4, ACK
+    addi r3, -1
+    bmi capture
+    ld r0, r1, 0
+    sta r0, SHIFT
+    sta r4, LATCH
+    sta r2, ROW
+    shli r2, 1
+    addi r1, 1
+    iret
+capture:
+    sta r4, FRAME
+    iret
+
+sprite:
+    .word 0b00011000
+    .word 0b00100100
+    .word 0b01111110
+    .word 0b01000010
+    .word 0b01011010
+    .word 0b01011010
+    .word 0b01000010
+    .word 0b01111110

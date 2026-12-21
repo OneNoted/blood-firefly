@@ -12,6 +12,7 @@ pub struct Machine {
     cpu: Core = Core {}
     ram: [u64; 4096] = [0; 4096]
     serial: Serial = Serial {}
+    matrix: Matrix = Matrix {}
     timer: Timer = Timer {}
     irq: Interrupt = Interrupt {}
     retired: u64 = 0

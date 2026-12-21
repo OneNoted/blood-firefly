@@ -21,6 +21,12 @@ pub fn peek(board: Machine, address: u64) -> u64 fails { Problem } {
     if address == TIMER_TICKS { return board.cycles & 65535 }
     if address == TIMER_MISSED { return board.timer.missed & 65535 }
     if address == TIMER_ENTRIES { return board.irq.entries & 65535 }
+    if address == LED_ROW { return board.matrix.row }
+    if address == LED_SHIFT { return board.matrix.shift }
+    if address == LED_LATCH { return board.matrix.latch }
+    if address == LED_CAPTURE { return board.matrix.frames & 65535 }
+    if address == LED_UNSAFE { return board.matrix.unsafe_edges & 65535 }
+    if address == LED_SPAN { return board.matrix.last.span & 65535 }
     fail Problem { why: "read at ${hex4(address)}" }
 }
 
@@ -35,6 +41,10 @@ fn store(mut board: Machine, address: u64, value: u64) fails { Problem } {
     if address == UART_DATA { transmit(mut board.serial, value)?; return }
     if address >= TIMER_PERIOD && address <= TIMER_ENTRIES {
         timer_write(mut board.timer, address, value)?
+        return
+    }
+    if address >= LED_ROW && address <= LED_SPAN {
+        matrix_write(mut board.matrix, address, value, board.cycles)?
         return
     }
     fail Problem { why: "write at ${hex4(address)}" }

@@ -40,3 +40,29 @@ mise run run -- run examples/metronome.ff 100
 ```
 
 The [metronome](../examples/metronome.ff) waits for four interrupts, printing a period on each beat. Its 12-cycle interval leaves enough time to return from the handler and test the loop counter.
+
+## Multiplexed display
+
+| Address | Access | Meaning |
+| --- | --- | --- |
+| ff20 | R/W | One-hot row mask, bit 0 at the top. Zero blanks the panel |
+| ff21 | R/W | Shift register, low byte only. Bit 7 is the leftmost column |
+| ff22 | R/W | Read the output latch. Write 1 to copy the shift register into it |
+| ff23 | R/W | Read captured frame count. Write 1 while blank to capture a frame |
+| ff24 | R | Total unsafe transitions |
+| ff25 | R | Duration in cycles of the last captured frame |
+
+Readback counters expose their low 16 bits. A row mask with multiple bits or bits above bit 7 faults. Latch and capture reject strobe values other than 1. Capturing with a row still selected faults, even if its columns are dark.
+
+A row is driven from the start of the selecting store cycle to the start of the next row change. Blanking stops illumination. Changing the shift register alone does not affect output. Changing latched data while enabled, or switching directly between active rows, counts as an unsafe edge. The simulator measures the driven values exactly, without trying to estimate analog ghosting.
+
+```sh
+mise run run -- panel examples/lantern.ff 250
+mise run run -- panel examples/embers.ff 400
+```
+
+The [lantern](../examples/lantern.ff) uses an interrupt every 20 cycles. It blanks the previous row, acknowledges, fetches and latches new data, then selects the next row. Each row is active for 13 cycles. A ninth interrupt blanks the last row and captures the image.
+
+The [embers](../examples/embers.ff) example uses bit planes. Each pass selects every row for four cycles. The low plane runs once and the high plane twice, so individual LEDs are on for 0, 4, 8 or 12 cycles. Vary either plane to change brightness.
+
+The `panel` command displays the last capture or, before the first capture, the current exposure. The brightest character represents the longest row dwell. All rows use that same scale to reveal uneven timing. The header reports the frame number, total interval including blank cycles, unsafe edges in the interval and dwell for each row. The library stores exact pixel on-times in `Frame.energy`, in row-major order. Capturing starts a fresh interval and keeps just the previous frame.
