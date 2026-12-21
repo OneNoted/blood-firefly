@@ -1,0 +1,43 @@
+.equ EXIT, 0
+.equ PUTC, 1
+.equ WRITE, 12
+.equ SLOT, 15
+
+    li r4, 0
+    li r3, 0
+next:
+    mov r0, r4
+    li r1, buffer
+    svc SLOT
+    cmpi r0, -2
+    beq advance
+    cmpi r0, 64
+    bhi error
+    li r2, buffer
+emit:
+    ld r0, r2, 0
+    cmpi r0, 0
+    beq newline
+    svc PUTC
+    addi r2, 1
+    bra emit
+newline:
+    li r0, 10
+    svc PUTC
+    addi r3, 1
+advance:
+    addi r4, 1
+    cmpi r4, 7
+    bcc next
+    cmpi r3, 0
+    bne done
+    li r0, empty
+    li r1, 6
+    svc WRITE
+done:
+    mov r0, r3
+error:
+    svc EXIT
+
+empty: .ascii "empty\n"
+buffer: .fill 7, 0

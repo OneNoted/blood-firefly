@@ -1,0 +1,150 @@
+namespace firefly
+
+fn file_source() -> str {
+    """
+    file_span:
+        ld r2, r5, 1
+        jmp check_span
+
+    read_key:
+        ld r0, r5, 0
+        ld r1, r5, 11
+        cmp r0, r1
+        bcs file_invalid
+        sub r1, r0
+        ld r2, r5, 10
+        add r0, r2
+        li r2, KEY
+    key_char:
+        cmpi r1, 0
+        beq file_invalid
+        ld r3, r0, 0
+        cmpi r3, 0
+        beq key_end
+        cmpi r2, KEY+6
+        bcs file_invalid
+        cmpi r3, 33
+        bcc file_invalid
+        cmpi r3, 126
+        bhi file_invalid
+        st r3, r2, 0
+        addi r0, 1
+        addi r1, -1
+        addi r2, 1
+        bra key_char
+    key_end:
+        cmpi r2, KEY
+        beq file_invalid
+    key_pad:
+        cmpi r2, KEY+6
+        beq key_done
+        st r3, r2, 0
+        addi r2, 1
+        bra key_pad
+    key_done:
+        ret
+    file_invalid:
+        jmp failure
+    missing:
+        li r0, -2
+        jmp respond
+
+    find_file:
+        push r7
+        li r4, ENTRIES
+    search_entries:
+        mov r0, r4
+        li r1, KEY
+        call same_name
+        beq found_file
+        addi r4, 8
+        cmpi r4, LAST
+        bcc search_entries
+        li r4, 0
+    found_file:
+        pop r7
+        ret
+
+    file_slot:
+        ld r0, r5, 0
+        cmpi r0, $FILE_SLOTS
+        bcs file_invalid
+        li r1, 7
+        call file_span
+        sta r2, BUFFER
+        call mount
+        ld r4, r5, 0
+        shli r4, 3
+        addw r4, ENTRIES
+        ld r0, r4, 0
+        cmpi r0, 0
+        beq missing
+        mov r0, r4
+        lda r1, BUFFER
+        li r2, 6
+        call copy_words
+        li r0, 0
+        st r0, r1, 0
+        jmp file_length
+
+    data_sector:
+        mov r0, r4
+        subi r0, ENTRIES
+        shri r0, 2
+        addi r0, 2
+        ld r1, r4, 6
+        shri r1, 15
+        add r0, r1
+        ret
+
+    file_read:
+        ld r1, r5, 2
+        cmpi r1, 64
+        bhi file_invalid
+        call file_span
+        sta r2, BUFFER
+        call read_key
+        call mount
+        call find_file
+        cmpi r4, 0
+        beq missing
+        ld r0, r4, 6
+        andi r0, 32767
+        ld r1, r5, 2
+        cmp r0, r1
+        bhi too_small
+        call data_sector
+        li r1, 1
+        call sector_io
+        li r0, STAGE
+        ld r2, r4, 6
+        andi r2, 32767
+        call sum_words
+        ld r3, r4, 7
+        cmp r1, r3
+        bne bad_data
+    check_tail:
+        cmpi r0, STAGE+64
+        beq data_ready
+        ld r1, r0, 0
+        cmpi r1, 0
+        bne bad_data
+        addi r0, 1
+        bra check_tail
+    data_ready:
+        li r0, STAGE
+        lda r1, BUFFER
+        ld r2, r4, 6
+        andi r2, 32767
+        call copy_words
+    file_length:
+        ld r0, r4, 6
+        andi r0, 32767
+        jmp respond
+    bad_data:
+        jmp damaged
+    too_small:
+        li r0, -4
+        jmp respond
+    """
+}

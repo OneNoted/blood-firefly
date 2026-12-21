@@ -1,0 +1,93 @@
+namespace firefly
+
+fn run_files(disk: Drive, sources: Vec<str>) -> Machine fails { Problem } {
+    let board = launch(sources, 16)?
+    board.drive = restart_drive(disk)
+    run(mut board, 16000)
+    assert os_status(board) == 0u8
+    board
+}
+
+fn read_call(name: str, buffer: u64, length: u64) -> str {
+    "li r0, key\nli r1, $buffer\nli r2, $length\nsvc 14\nsvc 0\nkey: .asciz \"$name\""
+}
+
+fn list_call(slot: u64, buffer: u64) -> str {
+    "li r0, $slot\nli r1, $buffer\nsvc 15\nsvc 0"
+}
+
+test "mount once for multiple readers and return a name and a binary file at page edges" {
+    let disk = sample_volume()
+    disk.read_only = true
+    let board = run_files(disk, [
+        read_call("a", 510, 2), list_call(0, 505), list_call(1, 420), read_call("b", 50, 5),
+    ])?
+    assert task_info(board, 0).result == 2
+    assert board.ram[USER_START + 510] == 0x1234
+    assert board.ram[USER_START + 511] == 0xefce
+    assert task_info(board, 1).result == 2
+    assert board.ram[USER_START + PAGE + 505] == 97
+    assert board.ram[USER_START + PAGE + 511] == 0
+    assert task_info(board, 2).result == 65534
+    assert task_info(board, 3).result == 65534
+    assert board.drive.reads == 3
+    assert board.drive.writes == 0
+}
+
+test "reject short destinations, malformed names and spans without transferring file data" {
+    let disk = sample_volume()
+    let board = run_files(disk, [
+        read_call("a", 511, 1), read_call("a", 511, 2), list_call(0, 506), list_call(7, 0),
+    ])?
+    assert task_info(board, 0).result == 65532
+    assert board.ram[USER_START + 511] == 0
+    for i in 1..4 { assert task_info(board, i).result == 65535 }
+    assert board.drive.reads == 2
+    let bad = run_files(disk, [
+        read_call("", 0, 2), read_call("hello !", 0, 2), read_call("abcdefg", 0, 2),
+        "li r0, 511\nsvc 14\nsvc 0\n.org 511\n.word 97",
+    ])?
+    for i in 0..4 { assert task_info(bad, i).result == 65535 }
+    assert bad.drive.reads == 0
+}
+
+test "refuse damaged payloads before copying even the first word" {
+    for index in [129, 191] {
+        let disk = sample_volume()
+        disk.media[index] = 8
+        let board = run_files(disk, [read_call("a", 100, 2)])?
+        assert task_info(board, 0).result == 65531
+        assert board.ram[USER_START + 100] == 0
+        assert board.drive.reads == 3
+    }
+}
+
+test "accept a six-word key for a zero-length file and choose the other catalog on rollover" {
+    let disk = sample_volume()
+    for i in 0..6 { disk.media[66 + 48 + i] = 65 + i }
+    disk.media[65] = 1
+    disk.media[120] = 0x8000
+    seal_catalog(mut disk, 1)
+    let board = run_files(disk, [read_call("ABCDEF", 512, 0), list_call(6, 505)])?
+    assert task_info(board, 0).result == 0
+    assert task_info(board, 1).result == 0
+    assert board.drive.selected == 15
+    assert board.ram[USER_START + PAGE + 510] == 70
+    disk.media[0] = 0
+    let fallback = run_files(disk, [list_call(6, 505)])?
+    assert task_info(fallback, 0).result == 0
+    disk.media[64] = 0
+    let bad = run_files(disk, [list_call(6, 505)])?
+    assert task_info(bad, 0).result == 65531
+}
+
+test "reject ambiguous, structurally invalid and duplicate directory records in the guest" {
+    for index in [65, 8, 4, 10, 58] {
+        let disk = sample_volume()
+        disk.media[index] = 97
+        seal_catalog(mut disk, index / 64)
+        let board = run_files(disk, [list_call(0, 505)])?
+        assert task_info(board, 0).result == 65531
+        assert board.ram[USER_START + 505] == 0
+    }
+}

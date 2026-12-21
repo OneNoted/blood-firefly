@@ -129,7 +129,7 @@ fn service_source() -> str {
     """
     syscall:
         ld r0, r5, DETAIL
-        cmpi r0, 13
+        cmpi r0, 15
         bhi failure
         li r1, services
         add r1, r0
@@ -138,7 +138,7 @@ fn service_source() -> str {
     services:
         .word exit, putc, getc, success, getpid, ticks
         .word send, receive, receive, query, sleep, receive
-        .word write, scan
+        .word write, scan, file_read, file_slot
 
     exit:
         li r0, EXITED
@@ -178,5 +178,7 @@ pub fn kernel_source() -> str {
     source.push(service_source())
     source.push(ipc_source())
     source.push(driver_source())
+    source.push(mount_source())
+    source.push(file_source())
     source
 }

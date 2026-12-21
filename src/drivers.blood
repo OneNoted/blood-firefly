@@ -4,6 +4,7 @@ fn driver_source() -> str {
     """
     span:
         ld r2, r5, 0
+    check_span:
         ld r4, r5, 11
         cmp r2, r4
         bhi reject

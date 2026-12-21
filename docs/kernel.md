@@ -16,6 +16,8 @@ The loader assembles the supervisor at physical zero and copies one to four inde
 | 0000–05ef | Supervisor image |
 | 05f0–05f4 | Task count, quantum, shutdown status, table end and idle delay |
 | 0600–067f | Four 32-word task records |
+| 0680–06bf | Cached disk catalog |
+| 06c0–06c7 | Active copy, filename and translated buffer address |
 | 0800–0fff | Four 512-word user windows in argument order |
 
 User programs assemble at zero and start with r6 at 0200. Code, stack and writable data share the window. Keep space for the stack when laying out the program. The CPU checks logical addresses on every fetch, load and store. A fault ends just that task. The [instruction set](isa.md#protected-execution) describes the context and fault codes. Try `examples/os/bounds.ff` alongside a normal program.
@@ -93,3 +95,16 @@ mise run run -- os 500 examples/os/signal.ff
 ```
 
 [The signal task](../examples/os/signal.ff) sends a line and displays a strength meter without accessing any device register directly.
+
+## File services
+
+A fresh boot includes a formatted, volatile [volume](storage.md). The first valid file request loads both catalog sectors through the [disk controller](devices.md#sector-controller). The guest chooses the newer generation, validates names and lengths and caches the chosen catalog in supervisor RAM. Later calls share the cache. To see the seven-slot scan on an empty volume, run `mise run run -- os 5000 examples/os/directory.ff`.
+
+| Call | Inputs | Success in r0 |
+| --- | --- | --- |
+| 14, read file | r0 name address, r1 destination address, r2 capacity of 0–64 words | Word count, including zero for an empty file |
+| 15, list slot | r0 slot 0–6, r1 destination for seven words | Word count of the named file |
+
+Names are NUL-terminated sequences of one to six visible ASCII words. The terminator must fit in the task's page. A list operation writes six name words with zero padding followed by a zero. A read validates the entire declared span, then verifies the checksum and trailing padding before copying any words. Only the file contents are copied.
+
+Both calls return ffff for invalid arguments, fffe for a missing name or empty slot, fffc for insufficient destination space and fffb for a damaged volume or payload. Programs can branch with `cmpi r0, 64` and `bhi error` to distinguish all errors from lengths.

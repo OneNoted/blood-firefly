@@ -33,7 +33,7 @@ fn check_words(words: Vec<u64>) fails { Problem } {
 
 pub fn boot(words: Vec<u64>) -> Machine fails { Problem } {
     check_words(words)?
-    let board = Machine {}
+    let board = Machine { drive: format_volume() }
     for i in 0..words.len() { board.ram[i] = words[i] }
     board
 }
