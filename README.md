@@ -37,6 +37,16 @@ mise run run -- disk check field.img
 
 The [disk guide](docs/storage.md) explains the 2 KiB volume, recovery and writeback rules. The guest kernel manages seven files of up to 64 words each. Run the [boot counter](examples/os/boots.ff) twice to see its value increase. Without a disk path each boot has fresh media.
 
+## Install an application
+
+```sh
+mise run run -- disk new panel.img
+mise run run -- disk install panel.img bars examples/os/bars.ff
+mise run run -- shell --disk panel.img 'put levels 21438567' 'run bars'
+```
+
+The service task reads the executable file and starts it in another protected window. The [display examples](docs/programs.md) include a scrolling cellular automaton whose history survives reboot. Use `disk dis panel.img bars` to inspect the installed words as assembly.
+
 ## Boot the operating system
 
 ```sh
@@ -47,7 +57,7 @@ mise run run -- load boot.hex 1800
 
 The first command launches two protected tasks. The reader sends bytes through a bounded mailbox and the formatter prints `46697265666C79`. The second pair of commands exports a memory image and boots it from address zero. A sleeping sender wakes the receiver before its deadline.
 
-The [guest kernel](docs/kernel.md) schedules up to four programs on the simulated CPU. It handles system calls, faults, timeouts and deadlock. Print its assembly with `mise run run -- kernel`.
+The [guest kernel](docs/kernel.md) schedules up to four programs on the simulated CPU. It handles system calls, child processes, faults, timeouts and deadlock. Print its assembly with `mise run run -- kernel`.
 
 ## Assemble and run
 
@@ -90,6 +100,6 @@ The [device guide](docs/devices.md) covers the serial port, interrupt controller
 
 ## Verification
 
-`mise run test` checks the package and runs the native Blood tests. With Python 3 installed, `mise run oracle` compares division and branch conditions against independent arithmetic, round-trips example images and checks exit statuses. It also reconstructs display frames, serial traffic and interrupt timing from VCD transitions, models scheduling, exercises the shell and debugger and checks complete disk images byte for byte.
+`mise run test` checks the package and runs the native Blood tests. With Python 3 installed, `mise run oracle` compares division and branch conditions against independent arithmetic, round-trips example images and checks exit statuses. It also reconstructs display frames, serial traffic and interrupt timing from VCD transitions, models scheduling, exercises the shell and debugger and checks complete disk images byte for byte. The application suite follows a nested child through its lifetime and checks saved and displayed cellular automaton rows.
 
-Read the release notes for [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
+Read the release notes for [v0.6.0](docs/releases/v0.6.0.md), [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
