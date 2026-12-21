@@ -108,11 +108,14 @@ fn command_reader() -> str {
         bra compare
     mismatch:
         pop r3
-        addi r2, 2
+        addi r2, 3
         bra candidate
     found:
         pop r3
         ld r7, r2, 1
+        ld r1, r2, 2
+        cmpi r1, CAT
+        bcs invoke
         cmpi r7, echo
         beq invoke
         cmpi r7, sum
@@ -181,19 +184,26 @@ fn shell_commands() -> str {
         svc PUT
         jmp prompt
 
-    ps:
-        li r1, 1
-        bra request
-    time:
-        li r1, 2
-        bra request
-    led:
-        li r1, 3
     request:
         li r0, 2
         svc SEND
         cmpi r0, 0
         bne unknown
+        cmpi r1, CAT
+        bcc response
+    forward:
+        ld r1, r4, 0
+    send_arg:
+        li r0, 2
+        svc SEND
+        cmpi r0, -2
+        beq send_arg
+        cmpi r0, 0
+        bne unknown
+        addi r4, 1
+        cmpi r1, 0
+        bne forward
+    response:
         svc RECV
         jmp prompt
     quit:
@@ -203,16 +213,23 @@ fn shell_commands() -> str {
         svc EXIT
 
     commands:
-        .word name_help, help, name_echo, echo, name_sum, sum
-        .word name_ps, ps, name_time, time, name_led, led, name_exit, quit, 0
+        .word name_help, help, 0, name_echo, echo, 0, name_sum, sum, 0
+        .word name_ps, request, PROCESSES, name_time, request, TIME
+        .word name_led, request, DISPLAY, name_ls, request, LIST
+        .word name_cat, request, CAT, name_put, request, SAVE
+        .word name_rm, request, REMOVE, name_exit, quit, 0, 0
     name_help: .asciz "help"
     name_echo: .asciz "echo"
     name_sum: .asciz "sum"
     name_ps: .asciz "ps"
     name_time: .asciz "time"
     name_led: .asciz "led"
+    name_ls: .asciz "ls"
+    name_cat: .asciz "cat"
+    name_put: .asciz "put"
+    name_rm: .asciz "rm"
     name_exit: .asciz "exit"
-    usage: .asciz "help echo sum ps time led exit\\n"
+    usage: .asciz "help echo sum ps time led ls cat put rm exit\\n"
     rejected: .asciz "line rejected\\n"
     error: .asciz "?\\n"
     """

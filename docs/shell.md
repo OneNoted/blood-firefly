@@ -18,11 +18,15 @@ In the scripted form each argument supplies one command. The CLI joins the argum
 | `ps` | List PID, scheduling state, completed turns and retired user instructions |
 | `time` | Print the low 16 bits of the simulated cycle clock |
 | `led` | Ask the display driver to scan a lantern |
+| `ls` | List each name and length in words, in slot order |
+| `put NAME [TEXT]` | Replace a file with the remaining text, or create an empty file without text |
+| `cat NAME` | Transmit each word's low byte and append a newline |
+| `rm NAME` | Remove the file |
 | `exit` | Stop the service task and exit, ignoring the rest of the input |
 
 The shell accepts 63 printable ASCII characters per line. A tab becomes a space. Backspace and delete remove one character. Carriage returns are ignored. Invalid bytes or an overlong line cause `line rejected` and discard the line, so a valid prefix cannot run accidentally. Unknown commands and invalid arguments print `?`. Input is limited to 4,096 bytes and a script gets 100000 machine cycles including the kernel.
 
-PID 2 handles `ps`, `time` and `led`. It waits for a request from the shell, performs the service, then replies. You can see this relationship in the process listing. The last display capture appears after the terminal transcript. Inspect the guest programs and launch them with an explicit quantum as follows.
+PID 2 handles `ps`, `time`, `led` and file commands. It waits for a request from the shell, performs the service, then replies. You can see this relationship in the process listing. The last display capture appears after the terminal transcript. Inspect the guest programs and launch them with an explicit quantum as follows.
 
 ```sh
 mise run run -- app shell > reader.ff
@@ -30,4 +34,19 @@ mise run run -- app tools > service.ff
 mise run run -- os 12000 --quantum 16 --input ps reader.ff service.ff
 ```
 
-The shell uses logical words 432–495 for its line and leaves 16 words at the top of its page for the stack. The service task uses its own page and local stack. Neither can address the other's memory.
+The shell uses logical words 432–495 for its line and leaves 16 words at the top of its page for the stack. The service task uses words 416–479 for command arguments and file data, with a private stack above that. Neither can address the other's memory.
+
+## Working with files
+
+```sh
+mise run run -- disk new notes.img
+mise run run -- shell --disk notes.img 'put note first light' 'put count 42' ls
+mise run run -- shell --ro notes.img 'cat note' 'rm count'
+mise run run -- shell --disk notes.img 'rm count' ls
+```
+
+The first session lists `note 11` and `count 2`. The second prints `first light` followed by `read only`. The third removes `count`. Without a path, any files last for the current session only. [Disk images](storage.md) describes writeback and recovery.
+
+Names have one to six visible ASCII characters with no spaces. The first space after a name in `put` separates the text. Additional spaces become part of the file. The line limit applies to the whole command. A one-letter name leaves 57 characters for the text. A task using [file calls](kernel.md#file-services) can store a full 64 words.
+
+A request starts with a command number. For `put`, `cat` and `rm`, PID 1 then sends the arguments one character per message through the same bounded mailbox and ends with a zero word. The service task splits the name from its text, issues a file call and replies after it has printed any result. Errors appear as `?`, `missing`, `full`, `read only` or `damaged`. An empty listing prints no rows.

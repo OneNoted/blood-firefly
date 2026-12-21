@@ -1,0 +1,110 @@
+namespace firefly
+
+fn file_tools() -> str {
+    """
+    .equ ARG, 416
+    .equ LIMIT, ARG+64
+
+    files:
+        cmpi r0, LIST
+        beq directory
+        mov r5, r0
+        li r4, ARG
+    receive_arg:
+        svc RECV
+        cmpi r1, 1
+        bne receive_arg
+        cmpi r4, LIMIT
+        bcs malformed
+        st r0, r4, 0
+        cmpi r0, 0
+        beq action
+        addi r4, 1
+        bra receive_arg
+    action:
+        li r0, ARG
+        cmpi r5, CAT
+        beq show
+        cmpi r5, REMOVE
+        beq erase
+        cmpi r5, SAVE
+        bne malformed
+        li r1, ARG
+    split:
+        ld r2, r1, 0
+        cmpi r2, 0
+        beq save
+        cmpi r2, 32
+        beq delimiter
+        addi r1, 1
+        bra split
+    delimiter:
+        li r2, 0
+        st r2, r1, 0
+        addi r1, 1
+    save:
+        mov r2, r4
+        sub r2, r1
+        svc PUT_FILE
+        bra check
+    erase:
+        svc REMOVE_FILE
+    check:
+        cmpi r0, 64
+        bhi file_error
+        jmp reply
+    show:
+        li r1, ARG
+        li r2, 64
+        svc READ_FILE
+        cmpi r0, 64
+        bhi file_error
+        mov r1, r0
+        li r0, ARG
+        svc WRITE
+        li r0, 10
+        svc PUT
+        jmp reply
+
+    directory:
+        li r5, 0
+    slot:
+        mov r0, r5
+        li r1, ARG
+        svc FILE_SLOT
+        cmpi r0, -2
+        beq advance_slot
+        cmpi r0, 64
+        bhi file_error
+        push r0
+        li r0, ARG
+        call puts
+        li r0, 32
+        svc PUT
+        pop r0
+        call decimal
+        li r0, 10
+        svc PUT
+    advance_slot:
+        addi r5, 1
+        cmpi r5, 7
+        bcc slot
+        jmp reply
+
+    malformed:
+        li r0, -1
+    file_error:
+        li r1, errors-1
+        sub r1, r0
+        ld r0, r1, 0
+        call puts
+        jmp reply
+    errors: .word bad, missing, full, short, damaged, protected
+    bad: .asciz "?\\n"
+    missing: .asciz "missing\\n"
+    full: .asciz "full\\n"
+    short: .asciz "short\\n"
+    damaged: .asciz "damaged\\n"
+    protected: .asciz "read only\\n"
+    """
+}

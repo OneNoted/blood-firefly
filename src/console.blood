@@ -7,7 +7,7 @@ pub fn boot_shell() -> Machine fails { Problem } {
 fn shell_images() -> Vec<Image> fails { Problem } {
     let shell = assemble(shell_source())?
     let tools = assemble(tools_source())?
-    if shell.words.len() > 432 || tools.words.len() > 480 {
+    if shell.words.len() > 432 || tools.words.len() > 416 {
         fail Problem { why: "userland overlaps reserved memory" }
     }
     [move shell, move tools]

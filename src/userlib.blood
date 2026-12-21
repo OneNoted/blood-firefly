@@ -11,6 +11,17 @@ fn user_abi() -> str {
     .equ QUERY, 9
     .equ WRITE, 12
     .equ SCAN, 13
+    .equ READ_FILE, 14
+    .equ FILE_SLOT, 15
+    .equ PUT_FILE, 16
+    .equ REMOVE_FILE, 17
+    .equ PROCESSES, 1
+    .equ TIME, 2
+    .equ DISPLAY, 3
+    .equ LIST, 4
+    .equ CAT, 5
+    .equ SAVE, 6
+    .equ REMOVE, 7
     """
 }
 
