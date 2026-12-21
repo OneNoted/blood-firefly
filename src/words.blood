@@ -32,6 +32,8 @@ pub fn registers(cpu: Core) -> str {
 }
 
 pub fn report(board: Machine) -> str {
-    let reason = if board.stop == "" { "budget" } else { board.stop.clone() }
+    let reason = if board.serial.stalled { "input" }
+        else if board.stop == "" { "budget" }
+        else { board.stop.clone() }
     "$reason cycles=${board.cycles} ${registers(board.cpu)}"
 }

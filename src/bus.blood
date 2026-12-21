@@ -32,10 +32,13 @@ pub fn peek(board: Machine, address: u64) -> u64 fails { Problem } {
     fail Problem { why: "read at ${hex4(address)}" }
 }
 
-fn load(mut board: Machine, address: u64) -> u64 fails { Problem, Protection } {
+fn load(mut board: Machine, address: u64) -> u64 fails { Problem, Protection, InputWait } {
     if board.user.active { return board.ram[physical(board.user, address, FAULT_READ)?] }
     let value = peek(board, address)?
-    if address == UART_DATA && value != 65535 { board.serial.cursor += 1 }
+    if address == UART_DATA {
+        if value == 65535 && board.serial.attached { fail InputWait {} }
+        if value != 65535 { board.serial.cursor += 1 }
+    }
     value
 }
 

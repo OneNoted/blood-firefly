@@ -9,14 +9,45 @@ pub fn boot_shell() -> Machine fails { Problem } {
     boot_os([shell, tools], 32)?
 }
 
-fn run_shell(args: Vec<str>) -> u8 needs { std.sys.Stdio } fails { Problem } {
+fn flush_console(mut board: Machine, previous: u64, prompt: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let output = std.bytes.Bytes.new()
+    output.push_str(terminal(board.serial))
+    if board.matrix.frames != previous {
+        output.push_str(panel(board))
+        output.push_str("\n")
+    }
+    if prompt && board.serial.stalled { output.push_str("firefly> ") }
+    std.sys.Stdio.write_out(output.view_of())?
+    let _ = drain(mut board.serial)
+}
+
+fn interact(mut board: Machine, limit: u64) needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let prompt = std.sys.Stdio.is_tty(0)
+    attach(mut board.serial)
+    while board.cycles < limit && board.stop == "" {
+        let previous = board.matrix.frames
+        let remaining = limit - board.cycles
+        run(mut board, remaining)
+        flush_console(mut board, previous, prompt)?
+        if !board.serial.stalled { break }
+        let input = std.bytes.Bytes.new()
+        let count = std.sys.Stdio.read_in(mut input)?
+        if count == 0 { disconnect(mut board.serial) }
+        else { feed_bytes(mut board.serial, input.view_of())? }
+    }
+}
+
+fn run_shell(args: Vec<str>) -> u8 needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
     let board = boot_shell()?
-    let lines: Vec<str> = []
-    for i in 1..args.len() { lines.push(args[i].clone()) }
-    feed(mut board.serial, std.text.join(lines, "\n"))?
-    run(mut board, 100000)
-    print_terminal(board.serial)
-    if board.matrix.frames > 0 { std.sys.Stdio.println(panel(board)) }
+    if args.len() == 1 { interact(mut board, 100000)? }
+    else {
+        let lines: Vec<str> = []
+        for i in 1..args.len() { lines.push(args[i].clone()) }
+        feed(mut board.serial, std.text.join(lines, "\n"))?
+        run(mut board, 100000)
+        print_terminal(board.serial)
+        if board.matrix.frames > 0 { std.sys.Stdio.println(panel(board)) }
+    }
     let status = os_status(board)
     if status != 0u8 {
         std.sys.Stdio.eprintln(task_table(board))

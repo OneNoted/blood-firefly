@@ -44,7 +44,7 @@ pub fn wave(mut board: Machine, limit: u64) -> str fails { Problem } {
     rows.push("$$end")
     let start = board.cycles
     for cycle in 0..limit {
-        if board.stop != "" { break }
+        if board.stop != "" || board.serial.stalled { break }
         step(mut board)
         let current = sample(board)
         let stamped = false

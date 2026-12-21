@@ -10,7 +10,7 @@ usage: firefly asm FILE
        firefly hex CYCLES WORD...
        firefly kernel
        firefly app shell|tools
-       firefly shell COMMAND...
+       firefly shell [COMMAND ...]
        firefly os CYCLES [--quantum N] [--input TEXT] FILE...
        firefly pack [--quantum N] FILE...
        firefly load IMAGE [CYCLES [INPUT]]
@@ -68,6 +68,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Pr
         std.sys.Stdio.println(kernel_source())
         return 0u8
     }
+    if args.len() > 0 && args[0] == "shell" { return run_shell(args)? }
     if args.len() < 2 { fail Problem { why: USAGE } }
     if args[0] == "app" && args.len() == 2 {
         if args[1] == "shell" { std.sys.Stdio.println(shell_source()) }
@@ -75,7 +76,6 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Pr
         else { fail Problem { why: "expected shell or tools" } }
         return 0u8
     }
-    if args[0] == "shell" { return run_shell(args)? }
     if args[0] == "os" || args[0] == "pack" {
         return run_os(boot_options(args)?)?
     }

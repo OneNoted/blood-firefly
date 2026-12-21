@@ -1,0 +1,53 @@
+namespace firefly
+
+test "attached reads suspend the machine without changing the stack or timer" {
+    let board = program("li r6, 0xff01\npop r0\nhalt")?
+    attach(mut board.serial)
+    store(mut board, TIMER_PERIOD, 4)?
+    run(mut board, 50)
+    assert board.serial.stalled
+    assert report(board).starts_with("input cycles=1 ")
+    assert board.cpu.pc == 2
+    assert board.cpu.r[6] == 0xff01
+    assert board.cycles == 1
+    assert board.retired == 1
+    assert board.timer.count == 3
+    assert peek(board, UART_DATA)? == 65535
+    run(mut board, 50)
+    assert board.cycles == 1
+    feed(mut board.serial, "x")?
+    run(mut board, 10)
+    assert board.stop == "halt"
+    assert board.cpu.r[6] == 0xff02
+    assert board.cpu.r[0] == 120
+    assert board.cycles == 3
+}
+
+test "disconnect turns a waiting read into end-of-input" {
+    let board = program("lda r0, 0xff01\nhalt")?
+    attach(mut board.serial)
+    step(mut board)
+    assert board.serial.stalled
+    disconnect(mut board.serial)
+    run(mut board, 3)
+    assert board.stop == "halt"
+    assert board.cpu.r[0] == 65535
+    assert !board.serial.stalled
+}
+
+test "split shell input in mid-command without changing guest execution" {
+    let board = boot_shell()?
+    attach(mut board.serial)
+    for part in ["ec", "ho one\nsu", "m 15 ", "27"] {
+        feed(mut board.serial, part)?
+        run(mut board, 10000)
+        assert board.serial.stalled
+    }
+    assert terminal(board.serial) == "one\n"
+    disconnect(mut board.serial)
+    run(mut board, 10000)
+    let reference = script("echo one\nsum 15 27")?
+    assert terminal(board.serial) == "one\n42\n"
+    assert report(board) == report(reference)
+    assert task_table(board) == task_table(reference)
+}

@@ -58,7 +58,7 @@ fn signed_field(word: u64, size: u64) -> u64 {
     if field < size / 2 { field } else { field + 65536 - size }
 }
 
-fn retire(mut board: Machine) fails { Problem, Protection } {
+fn retire(mut board: Machine) fails { Problem, Protection, InputWait } {
     let pc = board.cpu.pc
     let word = fetch(board, pc)?
     if !legal(word) {
@@ -119,7 +119,7 @@ fn retire(mut board: Machine) fails { Problem, Protection } {
 }
 
 pub fn step(mut board: Machine) {
-    if board.stop != "" { return }
+    if board.stop != "" || board.serial.stalled { return }
     try {
         if board.user.active && board.timer.pending { trap(mut board, TRAP_TIMER, 0) }
         else if board.irq.enabled && board.timer.pending { interrupt(mut board) }
@@ -128,6 +128,7 @@ pub fn step(mut board: Machine) {
             board.retired += 1
         }
     } catch {
+        InputWait {} => { board.serial.stalled = true; return },
         Protection { code } => { trap(mut board, TRAP_FAULT, code) },
         Problem { why } => { board.stop = why; return },
     }
@@ -137,7 +138,7 @@ pub fn step(mut board: Machine) {
 
 pub fn run(mut board: Machine, budget: u64) {
     for tick in 0..budget {
-        if board.stop != "" { break }
+        if board.stop != "" || board.serial.stalled { break }
         step(mut board)
     }
 }

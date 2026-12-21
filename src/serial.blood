@@ -6,20 +6,38 @@ pub const UART_LEFT: u64 = 0xff02
 pub const UART_SENT: u64 = 0xff03
 pub const UART_CAPACITY: u64 = 4096
 
+struct InputWait {}
+
 pub struct Serial {
+    attached: bool = false
+    stalled: bool = false
     rx: Vec<u8> = []
     cursor: u64 = 0
     tx: Vec<u8> = []
 }
 
+pub fn attach(mut port: Serial) {
+    port.attached = true
+}
+
+pub fn disconnect(mut port: Serial) {
+    port.attached = false
+    port.stalled = false
+}
+
 pub fn feed(mut port: Serial, text: str) fails { Problem } {
+    feed_bytes(mut port, text.bytes())?
+}
+
+pub fn feed_bytes(mut port: Serial, input: [u8]) fails { Problem } {
     let remaining = port.rx.len() - port.cursor
-    if text.len > UART_CAPACITY - remaining { fail Problem { why: "serial receive full" } }
+    if input.len > UART_CAPACITY - remaining { fail Problem { why: "serial receive full" } }
     let bytes: Vec<u8> = []
     for i in port.cursor..port.rx.len() { bytes.push(port.rx[i]) }
-    for i in 0..text.len { bytes.push(text.byte(i)) }
+    for byte in input { bytes.push(byte) }
     port.rx = move bytes
     port.cursor = 0
+    if input.len != 0 { port.stalled = false }
 }
 
 pub fn drain(mut port: Serial) -> Vec<u8> {
