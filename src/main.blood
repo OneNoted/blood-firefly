@@ -29,11 +29,6 @@ fn budget(text: str) -> u64 fails { Problem } {
     n
 }
 
-fn read_source(path: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
-    if std.sys.Fs.stat(path)?.len > 65536 { fail Problem { why: "source exceeds 64 KiB" } }
-    std.sys.Fs.read_text(path)?
-}
-
 fn exit_status(board: Machine) -> u8 {
     if board.stop == "halt" { 0u8 } else if board.stop == "" { 3u8 } else { 1u8 }
 }
@@ -131,8 +126,8 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Pr
 pub fn main() -> u8 {
     provide { std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemFs } {
         try { dispatch(std.os.args())? } catch {
-            Problem { why } => { std.sys.Stdio.eprintln("firefly: $why"); 2u8 },
-            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("firefly: $path: $kind"); 2u8 },
+            Problem { why } => { std.sys.Stdio.eprintln("firefly: ${diagnostic(why)}"); 2u8 },
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("firefly: ${printable_bytes(path.bytes(), false)}: $kind"); 2u8 },
         }
     }
 }

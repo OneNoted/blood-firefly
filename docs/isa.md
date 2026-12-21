@@ -50,7 +50,7 @@ Operands accept decimal, 0x hexadecimal and 0b binary integers or symbols. You m
 - `.word 1, -2, start` emits one word per expression.
 - `.fill 32, 0` repeats a word a positive number of times.
 
-Define symbols before using them in a constant, origin or fill count. The image may occupy all of RAM. Source files are limited to 64 KiB with 1024 bytes per line.
+Define symbols before using them in a constant, origin or fill count. The image may occupy all of RAM. Assembly and hexadecimal input files must be regular UTF-8 files of at most 64 KiB. A leading UTF-8 signature is optional and counts toward that limit. The assembler permits 1024 bytes per line. A malformed sequence is reported at its zero-based byte offset.
 
 Use `ret` for `jr r7`. The two-word immediate mnemonics for arithmetic and logic are addw, subi, cmpi, andi, ori, xori, shli, shri, sari, muli, adci, sbci, roli and rori. Use `addi r0, -1` for a compact signed addend (−256 through +255), or `addw r0, 0xffff` for a full word. Indexed operands look like `ld r0, r1, -2` and take offsets from −32 through +31.
 

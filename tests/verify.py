@@ -72,11 +72,43 @@ def roundtrips():
             assert firefly("asm", str(source)) == encoded, path
 
 
+def source_boundaries():
+    with TemporaryDirectory(dir=ROOT) as folder:
+        source = Path(folder) / "input.ff"
+        alias = Path(folder) / "link.ff"
+        alias.symlink_to(source)
+        source.write_bytes(b"\xef\xbb\xbfhalt\n")
+        assert firefly("asm", str(alias)) == "0000"
+        source.write_bytes(b"halt\n" + b"\n" * 65531)
+        assert firefly("asm", str(source)) == "0000"
+        source.write_bytes(b"halt\n" + b"\n" * 65532)
+        firefly("asm", str(alias), expected=2)
+        source.write_bytes(b"nop\n\xff")
+        disk = str(Path(folder) / "bad.img")
+        firefly("disk", "new", disk)
+        before = Path(disk).read_bytes()
+        for args in [("asm",), ("load",), ("os", "100"), ("disk", "install", disk, "bad")]:
+            result = subprocess.run(
+                [BINARY, "run", "--", *args, str(source)], cwd=ROOT,
+                capture_output=True, timeout=5,
+            )
+            assert result.returncode == 2 and result.stdout == b""
+            assert result.stderr.endswith(b"input.ff: invalid UTF-8 at byte 4\n"), result.stderr
+        assert Path(disk).read_bytes() == before
+        source.write_bytes(b"\x1b[31mhalt")
+        result = subprocess.run(
+            [BINARY, "run", "--", "asm", str(source)], cwd=ROOT, capture_output=True, timeout=5,
+        )
+        assert result.returncode == 2 and b"\\x1b" in result.stderr and b"\x1b" not in result.stderr
+        firefly("asm", folder, expected=2)
+
+
 if __name__ == "__main__":
     division()
     branches()
     roundtrips()
+    source_boundaries()
     assert firefly("hex", "1", "ffff", expected=1).startswith("illegal ffff")
     assert firefly("hex", "0", "0", expected=2) == ""
     assert firefly("hex", "4", "80ff", expected=3).startswith("budget cycles=4")
-    print("Division, all comparison branches, example round trips and exit codes passed.")
+    print("Division, all comparison branches, example round trips, input bounds and exit codes passed.")

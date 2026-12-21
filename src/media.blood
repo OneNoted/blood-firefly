@@ -24,7 +24,7 @@ fn read_media(path: str) -> Drive needs { std.sys.Fs } fails { Problem, std.sys.
     if stat.kind != std.sys.FileKind.File || stat.len != DISK_BYTES {
         fail Problem { why: "expected a regular 2048-byte disk image" }
     }
-    let bytes = std.sys.Fs.read(path)?
+    let bytes = read_prefix(path, DISK_BYTES + 1)?
     decode_volume(bytes.view_of())?
 }
 

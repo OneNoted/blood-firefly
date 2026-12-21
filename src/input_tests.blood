@@ -1,0 +1,30 @@
+namespace firefly
+
+test "reject malformed source text with a zero-based byte position" {
+    let bad: Vec<u8> = [110u8, 111u8, 112u8, 10u8, 255u8]
+    let reason = try { let _ = source_text("bad.ff", bad.view_of())?; "" } catch { Problem { why } => why }
+    assert reason == "bad.ff: invalid UTF-8 at byte 4"
+    let truncated: Vec<u8> = [239u8, 187u8]
+    let why = try { let _ = source_text("image.hex", truncated.view_of())?; "" } catch { Problem { why } => why }
+    assert why == "image.hex: invalid UTF-8 at byte 0"
+}
+
+test "accept a UTF-8 signature only at the start without losing source lines" {
+    let input: Vec<u8> = [239u8, 187u8, 191u8, 10u8, 104u8, 97u8, 108u8, 116u8]
+    let text = source_text("boot.ff", input.view_of())?
+    assert text == "\nhalt"
+    assert assemble(text)?.lines[0] == 2
+    let blank: Vec<u8> = []
+    assert source_text("empty.ff", blank.view_of())? == ""
+}
+
+test "render diagnostic control bytes on one line while retaining guest line feeds" {
+    let message = "bad\tword\n\x1b[31m\r\x00"
+    assert diagnostic(message) == "bad\\x09word\\x0a\\x1b[31m\\x0d\\x00"
+    assert diagnostic(USAGE) == USAGE
+    assert diagnostic("valid name 42!") == "valid name 42!"
+    let port = Serial {}
+    port.tx.push(10u8)
+    port.tx.push(27u8)
+    assert terminal(port) == "\n\\x1b"
+}
