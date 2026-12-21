@@ -45,3 +45,17 @@ The counter prints `0001` and `0002`. The directory program prints `boots`. The 
 The host validates the assembled disk image before boot and again before saving. Only a clean OS shutdown publishes completed writes. A nonzero task exit value is application data. A fault, deadlock, input error, exhausted machine budget or interrupted process leaves previous host contents in place, even if an earlier guest call reported success. Boot RAM images contain no disk contents.
 
 Saving creates a short-lived file named after the image with `.firefly-lock` appended. While holding it, Firefly compares the current host bytes against those read at boot and refuses to overwrite a changed file. Concurrent Firefly saves can therefore fail with an existing lock or a stale image. A process killed during save may leave a lock behind. Check that the volume is idle before removing a stale lock. Use a single writer and avoid editing the file externally during a save. Replacement relies on a same-directory rename and normal host filesystem semantics. Simulated power cuts model the sector device only.
+
+## Installing a program
+
+```sh
+mise run run -- disk new tools.img
+mise run run -- disk install tools.img signal examples/os/signal.ff
+mise run run -- disk check tools.img
+mise run run -- disk dis tools.img signal > extracted.ff
+mise run run -- os 500 extracted.ff
+```
+
+`disk install` assembles a zero-origin program and boots a short installer task. That task uses the guest put service to store two header words and the program. Word 0 is f1a0 and word 1 is the count of following words. A file can hold 1–62 program words. Installing another program under the same name replaces it. The installer refuses an occupied name unless it already contains a well-formed application. Ordinary shell file commands can still remove or overwrite any name.
+
+`disk dis` checks the volume and application header and prints the program as assembly. Reassembling preserves machine words. Names, data boundaries and original source locations are outside the format. A valid header identifies the layout only. It makes no promise that executing the words will finish or produce useful output.

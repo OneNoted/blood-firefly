@@ -1,0 +1,78 @@
+namespace firefly
+
+pub const APP_MAGIC: u64 = 0xf1a0
+pub const APP_WORDS: u64 = 62
+
+fn executable(disk: Drive, file: FileEntry) -> Vec<u64> fails { Problem } {
+    let start = file.sector * SECTOR_WORDS
+    if file.length < 3 || disk.media[start] != APP_MAGIC || disk.media[start + 1] + 2 != file.length {
+        fail Problem { why: "${file.name} is not an application" }
+    }
+    let words: Vec<u64> = []
+    for i in 2..file.length { words.push(disk.media[start + i]) }
+    words
+}
+
+pub fn read_application(disk: Drive, name: str) -> Vec<u64> fails { Problem } {
+    let directory = catalog(disk)?
+    for file in directory.files {
+        if file.name == name { return executable(disk, file)? }
+    }
+    fail Problem { why: "no file named $name" }
+}
+
+fn installer(name: str, words: Vec<u64>) -> Image fails { Problem } {
+    if name.len == 0 || name.len > 6 { fail Problem { why: "expected a 1..6 character name" } }
+    if words.len() == 0 || words.len() > APP_WORDS {
+        fail Problem { why: "application must occupy 1..62 words" }
+    }
+    check_words(words)?
+    let chars: Vec<str> = []
+    for i in 0..name.len {
+        let c = name.byte(i).to_u64()
+        if c < 33 || c > 126 { fail Problem { why: "invalid file name" } }
+        chars.push("$c")
+    }
+    let key = std.text.join(chars, ", ")
+    let data: Vec<str> = []
+    for word in words { data.push("$word") }
+    let payload = std.text.join(data, ", ")
+    assemble("""
+        li r0, name
+        li r1, image
+        li r2, ${words.len() + 2}
+        svc 16
+        svc 0
+
+    name:
+        .word $key, 0
+    image:
+        .word $APP_MAGIC, ${words.len()}
+        .word $payload
+    """)?
+}
+
+pub fn install_program(disk: Drive, name: str, words: Vec<u64>) -> Machine fails { Problem } {
+    let task = installer(name, words)?
+    let directory = catalog(disk)?
+    for file in directory.files {
+        if file.name == name { let _ = executable(disk, file)? }
+    }
+    let board = boot_os([move task], 32)?
+    board.drive = restart_drive(disk)
+    run(mut board, 12000)
+    if os_status(board) != 0u8 { fail Problem { why: "installer did not exit cleanly" } }
+    let result = task_info(board, 0).result
+    if result == 65533 { fail Problem { why: "disk full" } }
+    if result == 65530 { fail Problem { why: "disk write protected" } }
+    if result != words.len() + 2 { fail Problem { why: "install failed: ${hex4(result)}" } }
+    board
+}
+
+fn install_cli(path: str, name: str, source: str) needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let image = read_program(source)?
+    let disk = read_media(path)?
+    let board = install_program(disk, name, image.words)?
+    save_disk(board, DiskOption { path: path.clone() }, disk)?
+    std.sys.Stdio.println("installed $name words=${image.words.len()}")
+}

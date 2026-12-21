@@ -1,0 +1,66 @@
+namespace firefly
+
+fn install_error(disk: Drive, name: str, words: Vec<u64>) -> str {
+    try {
+        let _ = install_program(disk, name, words)?
+        ""
+    } catch { Problem { why } => why }
+}
+
+test "install a maximum-size image through guest sector transfers and extract its exact words" {
+    let source = "li r0, 0xffff\nsvc 0\n.fill 59, 0xeabc"
+    let words = assemble(source)?.words
+    let disk = format_volume()
+    let board = install_program(disk, "hello!", words)?
+    assert os_status(board) == 0u8
+    assert board.drive.writes == 2
+    assert task_info(board, 0).result == 64
+    assert board.drive.media[128] == 0xf1a0
+    assert board.drive.media[129] == 62
+    let result = read_application(board.drive, "hello!")?
+    assert result.len() == 62
+    let text = disassemble(result)?
+    let rebuilt = assemble(text)?
+    for i in 0..62 { assert rebuilt.words[i] == words[i] }
+    assert catalog(disk)?.files.len() == 0
+}
+
+test "replace applications while preserving ordinary files and special filename characters" {
+    let disk = sample_volume()
+    let name = "a,;\"$!"
+    let first = install_program(disk, name, [0x0100])?
+    let second = install_program(first.drive, name, [0x2000, 91, 0x0100])?
+    assert read_application(second.drive, name)?[1] == 91
+    let dir = catalog(second.drive)?
+    assert dir.generation == 2
+    assert dir.files.len() == 2
+    assert dir.files[0].name == "a"
+    assert dir.files[1].sector == 5
+    assert second.drive.media[128] == 0x1234
+    assert install_error(second.drive, "a", [0x0100]) != ""
+}
+
+test "reject invalid program requests before publishing" {
+    let disk = format_volume()
+    let long = assemble(".fill 63, 1")?
+    assert install_error(disk, "a", long.words) != ""
+    assert install_error(disk, "a", []) != ""
+    assert install_error(disk, "a", [65536]) != ""
+    for name in ["", "no way", "abcdefg", "å", "\n"] {
+        assert install_error(disk, name, [0x0100]) != ""
+    }
+    assert install_error(full_volume(), "new", [0x0100]) == "disk full"
+    disk.read_only = true
+    assert install_error(disk, "new", [0x0100]) == "disk write protected"
+}
+
+test "reject corrupt executable length fields even when catalog and data sums agree" {
+    let board = install_program(format_volume(), "prog", [0x0100])?
+    board.drive.media[129] = 2
+    board.drive.media[73] += 1
+    seal_catalog(mut board.drive, 1)
+    let dir = catalog(board.drive)?
+    assert dir.files.len() == 1
+    let why = try { let _ = read_application(board.drive, "prog")?; "" } catch { Problem { why } => why }
+    assert why == "prog is not an application"
+}

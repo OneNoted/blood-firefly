@@ -13,6 +13,8 @@ usage: firefly asm FILE
        firefly debug-shell [--disk FILE | --ro FILE] [COMMAND ...]
        firefly disk new|check FILE
        firefly disk recover FILE OUT
+       firefly disk install FILE NAME SOURCE
+       firefly disk dis FILE NAME
        firefly kernel
        firefly app shell|tools
        firefly shell [--disk FILE | --ro FILE] [COMMAND ...]

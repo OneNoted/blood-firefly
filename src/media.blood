@@ -67,5 +67,14 @@ fn disk_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Pr
         std.sys.Stdio.println(describe_volume(directory))
         return 0u8
     }
-    fail Problem { why: "expected disk new FILE, disk check FILE or disk recover FILE OUT" }
+    if args.len() == 5 && args[1] == "install" {
+        install_cli(args[2], args[3], args[4])?
+        return 0u8
+    }
+    if args.len() == 4 && args[1] == "dis" {
+        let words = read_application(read_media(args[2])?, args[3])?
+        std.sys.Stdio.println(disassemble(words)?)
+        return 0u8
+    }
+    fail Problem { why: "expected disk new, check, recover, install or dis" }
 }
