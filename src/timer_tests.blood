@@ -1,0 +1,88 @@
+namespace firefly
+
+test "mask and coalesce periodic requests, then wake on the next step" {
+    let board = program("nop\nnop\nnop\nnop\nei\nhalt\niret")?
+    store(mut board, TIMER_VECTOR, 6)?
+    store(mut board, TIMER_PERIOD, 2)?
+    run(mut board, 5)
+    assert peek(board, TIMER_PENDING)? == 1
+    assert peek(board, TIMER_MISSED)? == 1
+    assert peek(board, TIMER_COUNT)? == 1
+    assert board.cpu.pc == 5
+    step(mut board)
+    assert board.cycles == 6
+    assert board.cpu.pc == 6
+    assert board.irq.active
+    assert board.irq.pc == 5
+    assert peek(board, TIMER_MISSED)? == 2
+    step(mut board)
+    assert board.cpu.pc == 5
+    assert !board.irq.active
+    step(mut board)
+    assert board.cpu.pc == 6
+    assert board.irq.entries == 2
+    store(mut board, TIMER_PERIOD, 0)?
+    run(mut board, 5)
+    assert board.stop == "halt"
+    assert !board.timer.pending
+    assert board.cycles == 10
+}
+
+test "wait spends cycles without retiring and iret restores flags" {
+    let board = program("cmp r1, r1\nei\nwait\nbeq ok\n.word 0xffff\nok: halt\nhandler: addi r0, 1\nsta r0, 0xff12\niret")?
+    store(mut board, TIMER_VECTOR, 6)?
+    store(mut board, TIMER_PERIOD, 9)?
+    run(mut board, 8)
+    assert board.irq.waiting
+    assert board.cpu.pc == 3
+    assert board.timer.count == 1
+    step(mut board)
+    assert board.timer.pending
+    step(mut board)
+    assert !board.irq.waiting
+    assert board.cpu.pc == 6
+    assert board.irq.flags == 5
+    run(mut board, 12)
+    assert board.stop == "halt"
+    assert board.cpu.r[0] == 1
+    assert board.cpu.flags == 5
+    assert board.cycles == 15
+    assert peek(board, TIMER_TICKS)? == 15
+}
+
+test "reject impossible control operations and bad vectors precisely" {
+    for instruction in ["iret", "wait"] {
+        let board = program(instruction)?
+        step(mut board)
+        assert board.stop != ""
+        assert board.cycles == 0
+    }
+    let board = program("li r0, 0x1000\nsta r0, 0xff13")?
+    run(mut board, 4)
+    assert board.stop == "timer vector outside RAM"
+    assert board.timer.vector == 0
+    assert board.cpu.pc == 2
+    assert board.cycles == 1
+    let bad = program("ei\nhalt\nei")?
+    store(mut bad, TIMER_VECTOR, 2)?
+    store(mut bad, TIMER_PERIOD, 1)?
+    run(mut bad, 5)
+    assert bad.stop == "nested interrupt"
+    assert bad.cycles == 2
+    assert bad.irq.pc == 1
+}
+
+test "count a timer store cycle, respect di and allow explicit acknowledgments" {
+    let board = program("li r0, 4\nsta r0, 0xff10\nei\ndi\nnop\nhalt")?
+    run(mut board, 2)
+    assert board.timer.count == 3
+    run(mut board, 4)
+    assert board.stop == "halt"
+    assert board.timer.pending
+    assert board.irq.entries == 0
+    store(mut board, TIMER_PENDING, 0)?
+    assert board.timer.pending
+    store(mut board, TIMER_PENDING, 1)?
+    assert !board.timer.pending
+    roundtrip([2, 3, 4, 5])?
+}

@@ -10,7 +10,7 @@ The top four bits select the primary operation. D denotes bits 11..9, S bits 8..
 
 | Primary | Fields | Meaning |
 | --- | --- | --- |
-| 0 | 0000 or 0001 | halt or nop |
+| 0 | 0000 through 0005 | halt, nop, ei, di, iret or wait. See [interrupts](devices.md#periodic-timer) |
 | 1 | D, S, F | ALU with rD and rS |
 | 2 | D, extension | li rD, literal |
 | 3 | D, signed 9-bit | addi rD, displacement |

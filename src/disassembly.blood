@@ -18,7 +18,7 @@ fn decode(pc: u64, word: u64, imm: u64, has_next: bool) -> Decoded {
     let src = (word >> 6) & 7
     let f = word & 15
     let name = match op {
-        0 => if word == 0 { "halt" } else { "nop" },
+        0 => SYSTEM_NAMES[word].clone(),
         1 => "${ALU_NAMES[f]} r$dst, r$src",
         2 => "li r$dst, 0x${hex4(imm)}",
         3 => "addi r$dst, ${offset(word, 512)}",

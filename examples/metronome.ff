@@ -1,0 +1,28 @@
+.equ PERIOD, 0xff10
+.equ ACK, 0xff12
+.equ VECTOR, 0xff13
+.equ UART, 0xff01
+
+    li r0, beat
+    sta r0, VECTOR
+    li r1, 4
+    li r0, 12
+    sta r0, PERIOD
+    ei
+again:
+    wait
+    cmpi r1, 0
+    bne again
+    di
+    sta r1, PERIOD
+    halt
+
+beat:
+    push r0
+    li r0, 1
+    sta r0, ACK
+    li r0, 46
+    sta r0, UART
+    addi r1, -1
+    pop r0
+    iret

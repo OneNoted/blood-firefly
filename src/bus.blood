@@ -14,6 +14,13 @@ pub fn peek(board: Machine, address: u64) -> u64 fails { Problem } {
     }
     if address == UART_LEFT { return board.serial.rx.len() - board.serial.cursor }
     if address == UART_SENT { return board.serial.tx.len() }
+    if address == TIMER_PERIOD { return board.timer.period }
+    if address == TIMER_COUNT { return board.timer.count }
+    if address == TIMER_PENDING { return if board.timer.pending { 1u64 } else { 0u64 } }
+    if address == TIMER_VECTOR { return board.timer.vector }
+    if address == TIMER_TICKS { return board.cycles & 65535 }
+    if address == TIMER_MISSED { return board.timer.missed & 65535 }
+    if address == TIMER_ENTRIES { return board.irq.entries & 65535 }
     fail Problem { why: "read at ${hex4(address)}" }
 }
 
@@ -26,5 +33,9 @@ fn load(mut board: Machine, address: u64) -> u64 fails { Problem } {
 fn store(mut board: Machine, address: u64, value: u64) fails { Problem } {
     if address < RAM_WORDS { board.ram[address] = value; return }
     if address == UART_DATA { transmit(mut board.serial, value)?; return }
+    if address >= TIMER_PERIOD && address <= TIMER_ENTRIES {
+        timer_write(mut board.timer, address, value)?
+        return
+    }
     fail Problem { why: "write at ${hex4(address)}" }
 }

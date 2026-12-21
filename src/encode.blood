@@ -1,13 +1,12 @@
 namespace firefly
 
+const SYSTEM_NAMES: [str; 6] = ["halt", "nop", "ei", "di", "iret", "wait"]
 const ALU_NAMES: [str; 16] = ["mov", "add", "sub", "cmp", "and", "or", "xor", "shl", "shr", "sar", "mul", "adc", "sbc", "not", "rol", "ror"]
 const IMMEDIATE_NAMES: [str; 16] = ["", "addw", "subi", "cmpi", "andi", "ori", "xori", "shli", "shri", "sari", "muli", "adci", "sbci", "", "roli", "rori"]
 const BRANCH_NAMES: [str; 15] = ["bra", "beq", "bne", "bcs", "bcc", "bmi", "bpl", "bvs", "bvc", "blt", "bge", "ble", "bgt", "bls", "bhi"]
 
 fn opcode(name: str) -> u64 fails { Problem } {
     match name {
-        "halt" => 0,
-        "nop" => 1,
         "li" => 0x2000,
         "addi" => 0x3000,
         "ld" => 0x4000,
@@ -22,6 +21,7 @@ fn opcode(name: str) -> u64 fails { Problem } {
         "pop" => 0xc001,
         _ => {
             for i in 0..16 {
+                if i < 6 && name == SYSTEM_NAMES[i] { return i }
                 if name == ALU_NAMES[i] { return 0x1000 + i }
                 if name == IMMEDIATE_NAMES[i] { return 0xe000 + i }
                 if i < 15 && name == BRANCH_NAMES[i] { return 0x8000 + i * 256 }
