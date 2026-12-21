@@ -1,0 +1,113 @@
+namespace firefly
+
+test "wake a blocked receiver, preserving both the full payload and sender PID" {
+    let board = launch(["svc 7\nsvc 0", "li r0, 1\nli r1, -1\nsvc 6\nsvc 0"], 8)?
+    run(mut board, 600)
+    assert os_status(board) == 0u8
+    assert board.ram[TABLE + 1] == 2
+    assert task_info(board, 0).result == 65535
+    assert task_info(board, 0).queued == 0
+    assert task_info(board, 0).dispatches == 2
+    assert task_info(board, 1).result == 0
+}
+
+test "queue four messages, reject the fifth, then drain in order" {
+    let sender = """
+        li r1, 65
+    send:
+        li r0, 2
+        svc 6
+        addi r1, 1
+        cmpi r1, 70
+        bne send
+        svc 0
+    """
+    let receiver = """
+        li r2, 5
+    delay:
+        svc 3
+        addi r2, -1
+        bne delay
+        li r2, 4
+    next:
+        svc 7
+        svc 1
+        addi r2, -1
+        bne next
+        svc 8
+        or r0, r1
+        svc 0
+    """
+    let board = launch([sender, receiver], 16)?
+    run(mut board, 2200)
+    assert os_status(board) == 0u8
+    assert task_info(board, 0).result == 65534
+    assert terminal(board.serial) == "ABCD"
+    assert task_info(board, 1).result == 0
+    assert task_info(board, 1).queued == 0
+}
+
+test "wrap the queue head repeatedly with distinct senders" {
+    let producer = """
+        svc 4
+        mov r1, r0
+        li r2, 4
+    next:
+        li r0, 3
+        svc 6
+        cmpi r0, -2
+        beq next
+        addi r2, -1
+        bne next
+        svc 0
+    """
+    let receiver = """
+        li r3, 8
+    take:
+        svc 7
+        cmp r0, r1
+        bne fail
+        add r2, r0
+        addi r3, -1
+        bne take
+        mov r0, r2
+        svc 0
+    fail:
+        halt
+    """
+    let board = launch([producer, producer, receiver], 8)?
+    run(mut board, 3000)
+    assert os_status(board) == 0u8
+    assert task_info(board, 2).result == 12
+}
+
+test "reject self, missing, terminated and faulted targets" {
+    for dest in [0, 1, 2, 3, 4, 65535] {
+        let board = launch(["svc 0", "halt", "li r0, $dest\nsvc 6\nsvc 0"], 8)?
+        run(mut board, 600)
+        assert task_info(board, 2).result == 65535
+        assert task_info(board, 2).state == EXITED
+    }
+}
+
+test "inspect a waiting task and stop with explicit deadlock" {
+    let board = launch(["svc 7", "li r0, 1\nsvc 9\nmov r3, r0\nsvc 7"], 8)?
+    run(mut board, 1000)
+    assert board.stop == "halt"
+    assert board.ram[OS_RESULT] == 2
+    assert os_status(board) == 4u8
+    assert task_info(board, 0).state == RECEIVING
+    assert board.ram[TABLE + STRIDE + 3] == RECEIVING
+    assert task_info(board, 1).state == RECEIVING
+}
+
+test "snapshot another task including exit status and completed accounting" {
+    let board = launch(["li r0, 123\nsvc 0", "li r0, 1\nsvc 9\nsvc 0"], 8)?
+    run(mut board, 500)
+    let record = TABLE + STRIDE
+    assert board.ram[record] == EXITED
+    assert board.ram[record + 1] == 123
+    assert board.ram[record + 2] == 1
+    assert board.ram[record + 3] == 2
+    assert board.ram[record + 4] == 0
+}

@@ -1,0 +1,18 @@
+.equ EXIT, 0
+.equ GET, 2
+.equ SEND, 6
+
+read:
+    svc GET
+    mov r1, r0
+send:
+    li r0, 2
+    svc SEND
+    cmpi r0, -2
+    beq send
+    cmpi r0, 0
+    bne done
+    cmpi r1, -1
+    bne read
+done:
+    svc EXIT

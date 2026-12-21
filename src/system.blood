@@ -8,6 +8,7 @@ pub struct Task {
     instructions: u64
     dispatches: u64
     preemptions: u64
+    queued: u64
     running: bool
 }
 
@@ -39,7 +40,7 @@ fn task_info(board: Machine, index: u64) -> Task {
     Task {
         pid: index + 1, state: board.ram[base + 16], result: board.ram[base + 18],
         pc, instructions: count, dispatches: board.ram[base + 15],
-        preemptions: board.ram[base + 19], running,
+        preemptions: board.ram[base + 19], queued: board.ram[base + 21], running,
     }
 }
 
@@ -56,6 +57,7 @@ fn state_name(task: Task) -> str {
     if task.running { return "running" }
     if task.state == READY { return "ready" }
     if task.state == EXITED { return "exited" }
+    if task.state == RECEIVING { return "receiving" }
     if task.state == FAULTED { return "fault" }
     "boot"
 }
@@ -65,13 +67,14 @@ pub fn task_table(board: Machine) -> str {
     for task in tasks(board) {
         let state = state_name(task)
         let head = "pid=${task.pid} $state pc=${hex4(task.pc)} result=${hex4(task.result)}"
-        rows.push("$head instructions=${task.instructions} dispatches=${task.dispatches} preemptions=${task.preemptions}")
+        rows.push("$head instructions=${task.instructions} dispatches=${task.dispatches} preemptions=${task.preemptions} queued=${task.queued}")
     }
     std.text.join(rows, "\n")
 }
 
 fn os_status(board: Machine) -> u8 {
     if board.stop != "halt" { return exit_status(board) }
+    if board.ram[OS_RESULT] == 2 { return 4u8 }
     if board.ram[OS_RESULT] != 1 { return 1u8 }
     for task in tasks(board) {
         if task.state != EXITED { return 1u8 }
