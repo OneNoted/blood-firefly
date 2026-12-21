@@ -11,6 +11,8 @@ const READY: u64 = 1
 const EXITED: u64 = 2
 const FAULTED: u64 = 3
 const RECEIVING: u64 = 4
+const SLEEPING: u64 = 5
+const TIMED: u64 = 6
 
 fn boot_source() -> str {
     """
@@ -24,6 +26,8 @@ fn boot_source() -> str {
     .equ EXITED, $EXITED
     .equ FAULTED, $FAULTED
     .equ RECEIVING, $RECEIVING
+    .equ SLEEPING, $SLEEPING
+    .equ TIMED, $TIMED
     .equ CAUSE, 12
     .equ DETAIL, 13
     .equ STATE, 16
@@ -37,6 +41,8 @@ fn boot_source() -> str {
 
     boot:
         li r6, $USER_START
+        li r0, alarm
+        sta r0, $TIMER_VECTOR
         li r5, TABLE
         li r1, 1
         lda r2, COUNT
@@ -61,6 +67,8 @@ fn boot_source() -> str {
 fn scheduler_source() -> str {
     """
     schedule:
+        li r0, 0
+        sta r0, NAP
         li r3, 1
         lda r4, COUNT
     advance:
@@ -73,12 +81,19 @@ fn scheduler_source() -> str {
         ld r0, r5, STATE
         cmpi r0, READY
         beq dispatch
+        cmpi r0, SLEEPING
+        beq deadline
+        cmpi r0, TIMED
+        beq deadline
         cmpi r0, RECEIVING
         bne skip
         li r3, 2
     skip:
         addi r4, -1
         bne advance
+        lda r0, NAP
+        cmpi r0, 0
+        bne idle
         sta r3, RESULT
         halt
 
@@ -114,7 +129,7 @@ fn service_source() -> str {
     """
     syscall:
         ld r0, r5, DETAIL
-        cmpi r0, 9
+        cmpi r0, 11
         bhi failure
         li r1, services
         add r1, r0
@@ -122,7 +137,7 @@ fn service_source() -> str {
         jr r0
     services:
         .word exit, putc, getc, success, getpid, ticks
-        .word send, receive, receive, query
+        .word send, receive, receive, query, sleep, receive
 
     exit:
         li r0, EXITED
@@ -158,6 +173,7 @@ fn service_source() -> str {
 pub fn kernel_source() -> str {
     let source = boot_source()
     source.push(scheduler_source())
+    source.push(deadline_source())
     source.push(service_source())
     source.push(ipc_source())
     source

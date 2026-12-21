@@ -41,8 +41,13 @@ fn ipc_source() -> str {
         ld r0, r2, STATE
         cmpi r0, RECEIVING
         beq deliver
+        cmpi r0, TIMED
+        beq deliver
+        cmpi r0, SLEEPING
+        beq enqueue
         cmpi r0, READY
         bne invalid_pid
+    enqueue:
         ld r1, r2, DEPTH
         cmpi r1, 4
         bcs full
@@ -77,6 +82,10 @@ fn ipc_source() -> str {
         ld r0, r5, DETAIL
         cmpi r0, 8
         beq empty
+        cmpi r0, 11
+        bne block
+        jmp timeout
+    block:
         li r0, RECEIVING
         st r0, r5, STATE
         jmp schedule

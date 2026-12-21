@@ -1,0 +1,10 @@
+.equ EXIT, 0
+.equ SEND, 6
+.equ SLEEP, 10
+
+    li r0, 220
+    svc SLEEP
+    li r0, 2
+    li r1, 33
+    svc SEND
+    svc EXIT

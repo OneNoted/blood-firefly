@@ -30,6 +30,7 @@ The [uppercase loop](../examples/upper.ff) polls the receiver and transforms ASC
 | ff14 | R | Low 16 bits of completed cycles |
 | ff15 | R | Low 16 bits of expiries while already pending |
 | ff16 | R | Low 16 bits of interrupt entries |
+| ff17 | R | Bits 16–31 of completed cycles |
 
 A cycle can retire an instruction, enter an interrupt or pass in a wait state. The timer decrements at the end of each cycle, including the store that sets the period. Expiry reloads the period and latches one pending request. Missed expiries accumulate even when masked. The next cycle with both pending and enabled saves PC and flags in a single hardware frame, disables interrupts, cancels any wait and jumps to the handler. That cycle executes no instruction.
 

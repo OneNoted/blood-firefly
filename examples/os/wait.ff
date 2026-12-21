@@ -1,0 +1,12 @@
+.equ EXIT, 0
+.equ PUT, 1
+.equ TIMED_RECEIVE, 11
+
+    li r0, 500
+    svc TIMED_RECEIVE
+    cmpi r1, 0
+    bne emit
+    li r0, 63
+emit:
+    svc PUT
+    svc EXIT

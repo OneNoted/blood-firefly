@@ -57,6 +57,8 @@ fn state_name(task: Task) -> str {
     if task.running { return "running" }
     if task.state == READY { return "ready" }
     if task.state == EXITED { return "exited" }
+    if task.state == SLEEPING { return "sleeping" }
+    if task.state == TIMED { return "timed" }
     if task.state == RECEIVING { return "receiving" }
     if task.state == FAULTED { return "fault" }
     "boot"

@@ -14,7 +14,7 @@ The loader assembles the supervisor at physical zero and copies one to four inde
 | Physical range | Use |
 | --- | --- |
 | 0000–05ef | Supervisor image |
-| 05f0–05f3 | Task count, quantum, shutdown status and table end |
+| 05f0–05f4 | Task count, quantum, shutdown status, table end and idle delay |
 | 0600–067f | Four 32-word task records |
 | 0800–0fff | Four 512-word user windows in argument order |
 
@@ -48,10 +48,25 @@ Each task owns a FIFO of four two-word messages in supervisor memory. The kernel
 | 8, poll | None | As receive, or r0 and r1 both zero if empty |
 | 9, query | r0 PID | r0 state, r1 result, r2 completed dispatches, r3 instructions, r4 queued messages. Invalid PID returns ffff in r0 |
 
-State values are 1 for ready, 2 for exited, 3 for faulted and 4 for waiting on a receive. Sending to a waiting task writes the payload and sender directly into its saved registers, then makes the task ready. A full queue leaves all existing messages intact. Senders can retry on their next turn. Receiving from an empty queue with no other runnable task produces a deadlock report and CLI status 4.
+State values are 1 for ready, 2 for exited, 3 for faulted and 4 for waiting on a receive. Sending to a waiting task writes the payload and sender directly into its saved registers, then makes the task ready. A full queue leaves all existing messages intact. Senders can retry on their next turn. Receiving from an empty queue with no runnable task or pending deadline produces a deadlock report and CLI status 4.
 
 ```sh
 mise run run -- os 5000 --input Firefly examples/os/source.ff examples/os/hex.ff
 ```
 
 [The reader](../examples/os/source.ff) sends each input byte, including the end marker ffff, to PID 2. [The formatter](../examples/os/hex.ff) blocks for input, emits two hexadecimal digits for each byte and exits with the count. The expected output is `46697265666C79`. Run the formatter alone to inspect a blocked task.
+
+## Sleeping and timeouts
+
+`svc 10` sleeps for at least r0 cycles and returns zero. A zero duration yields. Messages sent to a sleeper stay queued until it receives them. `svc 11` receives with a timeout of r0 cycles. It consumes an available message immediately. Otherwise it waits, returning zero in both r0 and r1 on timeout. A deadline of zero polls. Query states 5 and 6 mean sleeping and waiting with a timeout respectively.
+
+Deadlines use a pair of words, including the high cycle counter at ff17. The guest reads high, low and high again, re-reading the low word if it rolled over. It uses carry and borrow to add a delay and compare the deadline modulo 2³². A timeout is observed during a scheduler scan. A message delivered before that scan wins. A running task can finish its quantum before a waiting one resumes, so this is not a real-time guarantee.
+
+If every live task is blocked and at least one deadline exists, the scheduler uses the shortest remaining interval it observed to arm the timer and executes `wait`. For intervals shorter than four cycles it immediately rescans. An interrupt handler stops the timer and returns control to the scheduler.
+
+```sh
+mise run run -- os 1800 examples/os/alarm.ff examples/os/wait.ff
+mise run run -- os 1200 examples/os/wait.ff
+```
+
+With a sender the receiver prints `!`. Alone it times out and prints `?`.

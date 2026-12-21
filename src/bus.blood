@@ -22,6 +22,7 @@ pub fn peek(board: Machine, address: u64) -> u64 fails { Problem } {
     if address == TIMER_TICKS { return board.cycles & 65535 }
     if address == TIMER_MISSED { return board.timer.missed & 65535 }
     if address == TIMER_ENTRIES { return board.irq.entries & 65535 }
+    if address == TIMER_EPOCH { return (board.cycles >> 16) & 65535 }
     if address == LED_ROW { return board.matrix.row }
     if address == LED_SHIFT { return board.matrix.shift }
     if address == LED_LATCH { return board.matrix.latch }

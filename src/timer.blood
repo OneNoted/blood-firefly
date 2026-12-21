@@ -7,6 +7,7 @@ pub const TIMER_VECTOR: u64 = 0xff13
 pub const TIMER_TICKS: u64 = 0xff14
 pub const TIMER_MISSED: u64 = 0xff15
 pub const TIMER_ENTRIES: u64 = 0xff16
+pub const TIMER_EPOCH: u64 = 0xff17
 
 pub struct Timer {
     period: u64 = 0

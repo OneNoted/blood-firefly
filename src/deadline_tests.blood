@@ -1,0 +1,60 @@
+namespace firefly
+
+test "idle in hardware and wake after a sleep across clock rollover" {
+    for start in [0, 65430, 4294967190] {
+        let board = launch(["li r1, 123\nli r0, 300\nsvc 10\nsvc 0"], 8)?
+        board.cycles = start
+        run(mut board, 200)
+        assert board.irq.waiting
+        assert task_info(board, 0).state == SLEEPING
+        assert board.cycles == start + 200
+        run(mut board, 500)
+        assert os_status(board) == 0u8
+        assert board.cycles >= start + 300
+        assert board.cycles < start + 600
+        assert board.ram[TABLE + 1] == 123
+        assert board.irq.entries == 1
+        assert board.retired + 150 < board.cycles - start
+    }
+}
+
+test "a timed receiver can wake from a message or return an empty pair" {
+    let source = "li r0, 400\nli r1, 22\nsvc 11\nsvc 0"
+    let early = launch([source, "li r0, 1\nli r1, 21\nsvc 6\nsvc 0"], 8)?
+    run(mut early, 600)
+    assert os_status(early) == 0u8
+    assert task_info(early, 0).result == 21
+    assert early.ram[TABLE + 1] == 2
+    assert early.irq.entries == 0
+    let late = launch([source], 8)?
+    run(mut late, 800)
+    assert os_status(late) == 0u8
+    assert task_info(late, 0).result == 0
+    assert late.ram[TABLE + 1] == 0
+    assert late.irq.entries == 1
+}
+
+test "queue messages for a sleeper and detect deadlock only after wakeup" {
+    let board = launch(["li r0, 450\nsvc 10\nsvc 7\nsvc 0", "li r0, 1\nli r1, 99\nsvc 6\nsvc 7"], 8)?
+    run(mut board, 300)
+    assert task_info(board, 0).queued == 1
+    assert board.irq.waiting
+    run(mut board, 800)
+    assert task_info(board, 0).result == 99
+    assert os_status(board) == 4u8
+    assert task_info(board, 1).state == RECEIVING
+}
+
+test "wake the first deadline and never sleep for zero ticks" {
+    let later = "li r0, 700\nsvc 10\nli r0, 76\nsvc 1\nsvc 0"
+    let earlier = "li r0, 160\nsvc 10\nli r0, 69\nsvc 1\nsvc 0"
+    let board = launch([later, earlier], 8)?
+    run(mut board, 1300)
+    assert os_status(board) == 0u8
+    assert terminal(board.serial) == "EL"
+    let immediate = launch(["li r1, 4\nsvc 11\nsvc 10\nsvc 0"], 8)?
+    run(mut immediate, 500)
+    assert immediate.irq.entries == 0
+    assert immediate.ram[TABLE + 1] == 0
+    assert task_info(immediate, 0).result == 0
+}

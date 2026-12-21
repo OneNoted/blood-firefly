@@ -1,0 +1,77 @@
+namespace firefly
+
+fn deadline_source() -> str {
+    """
+    .equ WAKE_LO, 30
+    .equ WAKE_HI, 31
+    .equ EPOCH, $TIMER_EPOCH
+    .equ NAP, 0x05f4
+
+    clock32:
+        lda r1, EPOCH
+        lda r0, CLOCK
+        lda r2, EPOCH
+        cmp r1, r2
+        beq coherent
+        lda r0, CLOCK
+        mov r1, r2
+    coherent:
+        ret
+
+    deadline:
+        call clock32
+        ld r2, r5, WAKE_LO
+        sub r2, r0
+        ld r0, r5, WAKE_HI
+        sbc r0, r1
+        bmi wake
+        cmpi r2, 0
+        beq wake
+        lda r0, NAP
+        cmpi r0, 0
+        beq earlier
+        cmp r2, r0
+        bcs skip
+    earlier:
+        sta r2, NAP
+        jmp skip
+    wake:
+        li r0, READY
+        st r0, r5, STATE
+        jmp dispatch
+
+    idle:
+        cmpi r0, 4
+        bcc schedule
+        sta r0, TIMER
+        ei
+        wait
+        di
+        jmp schedule
+    alarm:
+        li r0, 0
+        sta r0, TIMER
+        iret
+
+    sleep:
+        li r3, SLEEPING
+        jmp delay
+    timeout:
+        li r3, TIMED
+        li r0, 0
+        st r0, r5, 1
+    delay:
+        call clock32
+        ld r2, r5, 0
+        cmpi r2, 0
+        bne arm
+        jmp success
+    arm:
+        add r0, r2
+        adci r1, 0
+        st r0, r5, WAKE_LO
+        st r1, r5, WAKE_HI
+        st r3, r5, STATE
+        jmp success
+    """
+}
