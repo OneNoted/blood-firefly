@@ -70,3 +70,14 @@ mise run run -- os 1200 examples/os/wait.ff
 ```
 
 With a sender the receiver prints `!`. Alone it times out and prints `?`.
+
+## Portable boot images
+
+```sh
+mise run run -- pack --quantum 7 examples/os/source.ff examples/os/hex.ff > boot.hex
+mise run run -- load boot.hex 10000 Firefly
+```
+
+`pack` writes all 4,096 words of initial RAM in address order, 16 per line. The first words are the instructions printed by `kernel` after assembly. Task records are still zero. The loaded machine initializes them during boot. The input string, device state and CPU registers are outside the file. A boot image restarts a system from PC zero.
+
+`load` also accepts the space-separated output of `asm`. Each word has one to four hexadecimal digits. Separate words with spaces, tabs or line breaks. A short image is zero-filled. Files are limited to 64 KiB. The loader treats every image as a bare machine and reports the processor's exit status. Use `os` to see per-task results and detect guest deadlock as a separate status.

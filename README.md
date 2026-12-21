@@ -16,6 +16,18 @@ This loads 3 into r0, subtracts 1, branches back while the result is nonzero and
 
 Supply one to four hexadecimal digits per word and a decimal budget from 1 to 100000. The process exits with 0 on halt, 1 on a machine fault, 2 on invalid input and 3 when the budget expires. See the [instruction set](docs/isa.md) to encode other programs.
 
+## Boot the operating system
+
+```sh
+mise run run -- os 5000 --input Firefly examples/os/source.ff examples/os/hex.ff
+mise run run -- pack examples/os/alarm.ff examples/os/wait.ff > boot.hex
+mise run run -- load boot.hex 1800
+```
+
+The first command launches two protected tasks. The reader sends bytes through a bounded mailbox and the formatter prints `46697265666C79`. The second pair of commands exports a memory image and boots it from address zero. A sleeping sender wakes the receiver before its deadline.
+
+The [guest kernel](docs/kernel.md) schedules up to four programs on the simulated CPU. It handles system calls, faults, timeouts and deadlock. Print its assembly with `mise run run -- kernel`.
+
 ## Assemble and run
 
 ```sh
@@ -48,6 +60,6 @@ The [device guide](docs/devices.md) covers the serial port, interrupt controller
 
 ## Verification
 
-`mise run test` checks the package and runs the native Blood tests. With Python 3 installed, `mise run oracle` compares division and every branch condition against independent arithmetic, round-trips the example images, checks exit statuses and reconstructs display frames, serial traffic and interrupt timing from VCD transitions.
+`mise run test` checks the package and runs the native Blood tests. With Python 3 installed, `mise run oracle` compares division and every branch condition against independent arithmetic, round-trips the example images, checks exit statuses reconstructs display frames, serial traffic and interrupt timing from VCD transitions, and compares task scheduling with an independent model.
 
-Read the release notes for [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
+Read the release notes for [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).

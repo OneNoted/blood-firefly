@@ -1,6 +1,18 @@
 namespace firefly
 
-const USAGE: str = "usage: firefly asm FILE\n       firefly list FILE\n       firefly dis WORD...\n       firefly run FILE [CYCLES [INPUT]]\n       firefly panel FILE [CYCLES [INPUT]]\n       firefly wave FILE CYCLES [INPUT]\n       firefly hex CYCLES WORD...\n       firefly kernel\n       firefly os CYCLES [--quantum N] [--input TEXT] FILE..."
+const USAGE: str = """
+usage: firefly asm FILE
+       firefly list FILE
+       firefly dis WORD...
+       firefly run FILE [CYCLES [INPUT]]
+       firefly panel FILE [CYCLES [INPUT]]
+       firefly wave FILE CYCLES [INPUT]
+       firefly hex CYCLES WORD...
+       firefly kernel
+       firefly os CYCLES [--quantum N] [--input TEXT] FILE...
+       firefly pack [--quantum N] FILE...
+       firefly load IMAGE [CYCLES [INPUT]]
+"""
 
 fn budget(text: str) -> u64 fails { Problem } {
     let n = std.text.parse_u64(text) ?? fail Problem { why: "expected decimal cycle count" }
@@ -55,7 +67,9 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Pr
         return 0u8
     }
     if args.len() < 2 { fail Problem { why: USAGE } }
-    if args[0] == "os" { return run_os(boot_options(args)?)? }
+    if args[0] == "os" || args[0] == "pack" {
+        return run_os(boot_options(args)?)?
+    }
     if args[0] == "hex" && args.len() >= 3 {
         let limit = budget(args[1])?
         return execute(parse_words(args, 2)?, limit, "", "hex")?
@@ -64,12 +78,13 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Pr
         std.sys.Stdio.println(disassemble(parse_words(args, 1)?)?)
         return 0u8
     }
-    if (args[0] == "run" || args[0] == "panel" || args[0] == "wave") && args.len() <= 4 {
+    if (args[0] == "run" || args[0] == "panel" || args[0] == "wave" || args[0] == "load") && args.len() <= 4 {
         if args[0] == "wave" && args.len() < 3 { fail Problem { why: USAGE } }
         let limit = if args.len() >= 3 { budget(args[2])? } else { 10000u64 }
-        let image = read_program(args[1])?
         let input = if args.len() == 4 { args[3].clone() } else { "" }
-        return execute(image.words, limit, input, args[0])?
+        let words = if args[0] == "load" { read_words(read_source(args[1])?)? }
+            else { read_program(args[1])?.words }
+        return execute(words, limit, input, args[0])?
     }
     if (args[0] == "asm" || args[0] == "list") && args.len() == 2 {
         let image = read_program(args[1])?

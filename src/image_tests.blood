@@ -1,0 +1,44 @@
+namespace firefly
+
+test "reboot a memory image without the source programs" {
+    let board = launch(["li r0, 2\nli r1, 42\nsvc 6\nsvc 0", "svc 7\nsvc 1\nsvc 0"], 5)?
+    let text = dump_ram(board)
+    let words = read_words(text)?
+    assert words.len() == RAM_WORDS
+    assert words[OS_QUANTUM] == 5
+    assert words[USER_START] == 0x2000
+    assert words[USER_START + PAGE] == 0x0107
+    let loaded = boot(words)?
+    run(mut loaded, 800)
+    run(mut board, 800)
+    assert os_status(loaded) == 0u8
+    assert terminal(loaded.serial) == "*"
+    assert report(loaded) == report(board)
+    assert task_table(loaded) == task_table(board)
+}
+
+test "accept assembler output and mixed whitespace while rejecting malformed images" {
+    let words = read_words(" \t2000 0FfF\n\r\n  3fff\t0\n")?
+    assert words.len() == 4
+    assert words[1] == 4095
+    assert words[3] == 0
+    for bad in ["", "  \r\n", "0 0x01", "fffff", "0 !", "0,1", "2000 -2"] {
+        let why = try { let _ = read_words(bad)?; "" } catch { Problem { why } => why }
+        assert why != ""
+    }
+    let too_many = ""
+    for i in 0..4097 { too_many.push("0 ") }
+    let why = try { let _ = read_words(too_many)?; "" } catch { Problem { why } => why }
+    assert why == "image exceeds RAM"
+}
+
+test "pack accepts a quantum but keeps runtime input out of RAM" {
+    let options = boot_options(["pack", "--quantum", "7", "a.ff", "b.ff"])?
+    assert options.quantum == 7
+    assert options.paths.len() == 2
+    let why = try {
+        let _ = boot_options(["pack", "--input", "hi", "a.ff"])?
+        ""
+    } catch { Problem { why } => why }
+    assert why == "unknown option --input"
+}

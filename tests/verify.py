@@ -66,7 +66,7 @@ def branches():
 def roundtrips():
     with TemporaryDirectory(dir=ROOT) as folder:
         source = Path(folder) / "rebuilt.ff"
-        for path in sorted((ROOT / "examples").glob("*.ff")):
+        for path in sorted((ROOT / "examples").rglob("*.ff")):
             encoded = firefly("asm", str(path))
             source.write_text(firefly("dis", *encoded.split()) + "\n")
             assert firefly("asm", str(source)) == encoded, path
