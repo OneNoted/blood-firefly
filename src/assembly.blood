@@ -12,6 +12,7 @@ struct Statement {
     address: u64
     name: str
     args: Vec<str> = []
+    data: Vec<u64> = []
     base: u64 = 0
     count: u64 = 1
 }
@@ -31,18 +32,22 @@ fn define(mut plan: Layout, name: str, value: i64) fails { Problem } {
 fn layout(mut plan: Layout, raw: str, line: u64) fails { Problem } {
     if raw.len > 1024 { fail Problem { why: "line exceeds 1024 bytes" } }
     let text = raw.trim()
-    if text.split_once(";") is .Some(part) { text = part.before.trim() }
-    if text.split_once(":") is .Some(pair) {
+    if raw.contains(";") { text = raw[0..delimiter(raw, ';')].trim() }
+    let colon = if text.contains(":") { delimiter(text, ':') } else { text.len }
+    if colon < text.len {
         if plan.cursor >= RAM_WORDS { fail Problem { why: "label outside RAM" } }
-        define(mut plan, pair.before.trim(), plan.cursor.to_i64())?
-        text = pair.after.trim()
+        define(mut plan, text[0..colon].trim(), plan.cursor.to_i64())?
+        text = text[colon+1..text.len].trim()
     }
     if text == "" { return }
     let i: u64 = 0
     while i < text.len && text.byte(i) != ' ' && text.byte(i) != '\t' { i += 1 }
     let row = Statement { line, address: plan.cursor, name: text[0..i].clone() }
     let body = text[i..text.len].trim()
-    if body != "" {
+    if row.name == ".ascii" || row.name == ".asciz" {
+        row.data = ascii_data(body, row.name == ".asciz")?
+        if row.data.len() == 0 { return }
+    } else if body != "" {
         for arg in body.split(",") {
             if arg.trim() == "" { fail Problem { why: "empty operand" } }
             row.args.push(arg.trim())
@@ -61,7 +66,8 @@ fn layout(mut plan: Layout, raw: str, line: u64) fails { Problem } {
         plan.cursor = origin
         return
     }
-    if row.name == ".word" {
+    if row.data.len() != 0 { row.count = row.data.len() }
+    else if row.name == ".word" {
         if row.args.len() == 0 { fail Problem { why: "expected data" } }
         row.count = row.args.len()
     } else if row.name == ".fill" {
@@ -84,7 +90,9 @@ fn emit(mut image: Image, row: Statement) fails { Problem } {
         image.lines.push(0)
         image.code.push(false)
     }
-    if row.name == ".word" {
+    if row.data.len() != 0 {
+        for byte in row.data { image.words.push(byte) }
+    } else if row.name == ".word" {
         for arg in row.args { image.words.push(literal(arg, image.symbols)?) }
     } else if row.name == ".fill" {
         let value = literal(row.args[1], image.symbols)?

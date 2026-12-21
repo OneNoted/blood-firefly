@@ -79,3 +79,7 @@ Every trap writes back the user bank and restores the suspended supervisor immed
 A timer or fault trap takes one cycle and retires no user instruction. Timer delivery in user mode is automatic, regardless of the supervisor mask. Only the supervisor can halt, mask interrupts, sleep, return from interrupts or enter user mode. Only a user can issue `svc`. Invalid supervisor operations stop the machine.
 
 [The monitor example](../examples/monitor.ff) launches the same user context twice, prints a byte on each trap and halts. Run it with `mise run run -- run examples/monitor.ff`.
+
+## Text data
+
+`.ascii "ready"` emits five words containing the corresponding byte values. `.asciz "ready"` emits the same data followed by zero. Quoted strings may contain printable ASCII, even commas, colons and semicolons. Use `\n`, `\r`, `\t`, `\0`, `\\`, `\"` or `\xNN` for line feed, carriage return, tab, zero, backslash, double quote or an arbitrary byte. Put one string per directive. A zero-length `.ascii` emits nothing. See [the greeting loop](../examples/greeting.ff) for a zero-terminated serial message.

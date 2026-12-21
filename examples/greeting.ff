@@ -1,0 +1,14 @@
+.equ TX, 0xff01
+
+    li r1, message
+again:
+    ld r0, r1, 0
+    cmpi r0, 0
+    beq done
+    sta r0, TX
+    addi r1, 1
+    bra again
+done:
+    halt
+
+message: .asciz "status: ready, 8x8\n"

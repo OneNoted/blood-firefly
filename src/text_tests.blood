@@ -1,0 +1,38 @@
+namespace firefly
+
+test "measure escaped data before resolving a forward label" {
+    let source = """
+    jmp end
+    msg: .asciz "a:,; \\"\\\\\\n\\xFF\\0"
+    end: halt
+    """
+    let image = assemble(source)?
+    let data: Vec<u64> = [97, 58, 44, 59, 32, 34, 92, 10, 255, 0, 0]
+    assert image.words[0] == 0x900c
+    for i in 0..data.len() {
+        assert image.words[i + 1] == data[i]
+        assert image.lines[i + 1] == 2
+        assert !image.code[i + 1]
+    }
+    assert image.lines[12] == 3
+    assert listing(image).contains(".word 0x00ff  [2]")
+}
+
+test "accept empty strings, quoted separators and raw printable data" {
+    let image = assemble(".ascii \"\"\n.asciz \"\"\n.ascii \"x;y\"\n.ascii \"\\t\\r\"")?
+    assert image.words.len() == 6
+    assert image.words[0] == 0
+    assert image.words[2] == 59
+    assert image.words[4] == 9
+    assert image.words[5] == 13
+    let final = assemble(".org 4095\n.ascii \"A\"")?
+    assert final.words[4095] == 65
+    assert assembly_error(".org 4095\n.asciz \"A\"") == "line 2: image exceeds RAM"
+}
+
+test "diagnose unclosed, mixed, unescaped and non-ASCII strings" {
+    for bad in ["missing", "\"x", "\"hi\" 1", "\"a\", \"b\"", "\"\\q\"", "\"\\x0g\"", "\"\\x0\"", "\"é\"", "\"\t\"", "\"\\"] {
+        assert assembly_error("nop\n.ascii $bad").starts_with("line 2:")
+    }
+    assert assembly_error(".ascii \"\"") == "empty image"
+}
