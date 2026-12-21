@@ -1,0 +1,49 @@
+.equ EXIT, 0
+.equ SCAN, 13
+.equ READ, 14
+.equ WRITE, 16
+.equ HISTORY, 120
+.equ BOTTOM, HISTORY+7
+
+    li r0, name
+    li r1, HISTORY
+    li r2, 8
+    svc READ
+    cmpi r0, -2
+    beq seed
+    cmpi r0, 8
+    bne invalid
+    bra evolve
+seed:
+    li r3, 8
+    sta r3, BOTTOM
+
+evolve:
+    lda r3, BOTTOM
+    andi r3, 255
+    muli r3, 257
+    mov r4, r3
+    roli r4, 1
+    mov r5, r3
+    rori r5, 1
+    and r5, r4
+    and r5, r3
+    or r4, r3
+    xor r4, r5
+    andi r4, 255
+    sta r4, BOTTOM+1
+
+    li r0, name
+    addi r1, 1
+    svc WRITE
+    cmpi r0, 8
+    bne done
+    mov r0, r1
+    svc SCAN
+done:
+    svc EXIT
+invalid:
+    li r0, 1
+    svc EXIT
+
+name: .asciz "cells"

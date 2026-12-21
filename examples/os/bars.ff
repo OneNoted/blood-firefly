@@ -1,0 +1,42 @@
+.equ EXIT, 0
+.equ SCAN, 13
+.equ READ, 14
+.equ LEVELS, 96
+.equ ROWS, 128
+
+    li r0, name
+    li r1, LEVELS
+    li r2, 8
+    svc READ
+    cmpi r0, 8
+    bne bad
+
+column:
+    ld r0, r1, 0
+    addi r0, -48
+    cmpi r0, 8
+    bhi bad
+    li r3, ROWS
+    li r4, 8
+row:
+    ld r5, r3, 0
+    shli r5, 1
+    cmp r0, r4
+    bcc dark
+    addi r5, 1
+dark:
+    st r5, r3, 0
+    addi r3, 1
+    addi r4, -1
+    bne row
+    addi r1, 1
+    addi r2, -1
+    bne column
+    li r0, ROWS
+    svc SCAN
+    svc EXIT
+bad:
+    li r0, 1
+    svc EXIT
+
+name: .asciz "levels"
