@@ -1,0 +1,71 @@
+namespace firefly
+
+test "complete an entire sector on the fourth cycle and discard a torn transfer" {
+    let board = program("li r0, 2\nsta r0, 0xff31\nnop\nnop\nnop\nhalt")?
+    store(mut board, DISK_SELECT, 15)?
+    for i in 0..64 { store(mut board, DISK_BUFFER + i, 0xf000 + i)? }
+    run(mut board, 4)
+    assert peek(board, DISK_STATUS)? == 1
+    assert board.drive.remaining == 1
+    assert board.drive.media[1023] == 0
+    let reset = restart_drive(board.drive)
+    assert reset.media[1023] == 0
+    assert reset.remaining == 0
+    assert reset.stage[0] == 0
+    step(mut board)
+    assert peek(board, DISK_STATUS)? == 0
+    assert peek(board, DISK_WRITES)? == 1
+    for i in 0..64 { assert board.drive.media[960 + i] == 0xf000 + i }
+    let complete = restart_drive(board.drive)
+    assert complete.media[1023] == 0xf03f
+    assert complete.writes == 0
+}
+
+test "read into staging without exposing partial data and preserve read-only media" {
+    let board = program("nop\nnop\nnop\nnop\nli r0, 2\nsta r0, 0xff31")?
+    board.drive.read_only = true
+    board.drive.media[3 * 64] = 123
+    store(mut board, DISK_SELECT, 3)?
+    store(mut board, DISK_BUFFER, 456)?
+    store(mut board, DISK_COMMAND, 1)?
+    run(mut board, 3)
+    assert peek(board, DISK_STATUS)? == 3
+    assert peek(board, DISK_BUFFER)? == 456
+    run(mut board, 4)
+    assert board.stop == "disk write protected"
+    assert board.cycles == 5
+    assert peek(board, DISK_STATUS)? == 2
+    assert peek(board, DISK_BUFFER)? == 123
+    assert board.drive.reads == 1
+    assert board.drive.writes == 0
+}
+
+test "busy writes fail before altering the pending command" {
+    for address in [DISK_SELECT, DISK_COMMAND, DISK_BUFFER, DISK_BUFFER + 63] {
+        let board = program("li r0, 2\nsta r0, 0xff31\nsta r0, $address")?
+        run(mut board, 5)
+        assert board.stop == "disk busy"
+        assert board.drive.selected == 0
+        assert board.drive.remaining == 3
+        assert board.drive.command == 2
+        assert board.drive.stage[0] == 0
+        assert board.drive.stage[63] == 0
+    }
+}
+
+test "bound sector geometry and keep controller registers privileged" {
+    let d = debug_program("li r0, 16\nsta r0, 0xff30")?
+    assert peek(d.board, DISK_SECTORS)? == 16
+    assert peek(d.board, DISK_WORDS)? == 64
+    let _ = inspect(mut d, "go")?
+    assert d.board.stop == "sector outside disk"
+    assert debug_error(mut d, "block 16") != ""
+    let bad = program("sta r0, 0xff31")?
+    step(mut bad)
+    assert bad.stop == "invalid disk command"
+    let user = sandbox("sta r0, 0xff40")?
+    run(mut user, 10)
+    assert user.ram[77] == FAULT_WRITE
+    assert user.drive.writes == 0
+    assert user.drive.stage[0] == 0
+}

@@ -1,0 +1,43 @@
+.equ SELECT, 0xff30
+.equ COMMAND, 0xff31
+.equ STATUS, 0xff32
+.equ BUFFER, 0xff40
+.equ DATA, 0xff01
+
+    li r0, 15
+    sta r0, SELECT
+    li r1, text
+    li r2, BUFFER
+copy:
+    ld r3, r1, 0
+    st r3, r2, 0
+    addi r1, 1
+    addi r2, 1
+    cmpi r3, 0
+    bne copy
+    li r0, 2
+    call transfer
+    li r0, 0
+    sta r0, BUFFER
+    li r0, 1
+    call transfer
+    li r2, BUFFER
+emit:
+    ld r0, r2, 0
+    cmpi r0, 0
+    beq done
+    sta r0, DATA
+    addi r2, 1
+    bra emit
+done:
+    halt
+
+transfer:
+    sta r0, COMMAND
+busy:
+    lda r0, STATUS
+    andi r0, 1
+    bne busy
+    ret
+
+text: .asciz "sector 15"

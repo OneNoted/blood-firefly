@@ -13,6 +13,7 @@ pub struct Machine {
     ram: [u64; 4096] = [0; 4096]
     user: Domain = Domain {}
     serial: Serial = Serial {}
+    drive: Drive = Drive {}
     matrix: Matrix = Matrix {}
     timer: Timer = Timer {}
     irq: Interrupt = Interrupt {}
@@ -134,6 +135,7 @@ pub fn step(mut board: Machine) {
     }
     board.cycles += 1
     if board.timer.period != 0 { tick(mut board.timer) }
+    if board.drive.remaining != 0 { disk_tick(mut board.drive) }
 }
 
 pub fn run(mut board: Machine, budget: u64) {

@@ -79,3 +79,24 @@ Open the file in a Value Change Dump viewer or inspect it as text. The command a
 The ten signals cover the active row, shift byte, latch byte, captured frame count, timer pending, interrupt handler active, CPU waiting, consumed input count, output count and most recent output byte. The counters distinguish consecutive writes of identical bytes.
 
 [Rule 30](../examples/rule30.ff) starts with one lit cell on a circular row. Each cell's next value is its left neighbor XOR the OR of itself and its right neighbor. Duplicating the byte in both halves of a word makes a 16-bit rotate act as two circular 8-bit shifts. The guest computes the next generation while the current row is lit. The VCD preserves all 24 generations across three frames. The independent Python check in `tests/hardware.py` reconstructs them from row and column transitions and compares them with a truth table.
+
+## Sector controller
+
+The block device has 16 sectors of 64 words each, for 2,048 bytes of media. It transfers one whole sector between the media and a shared staging window. A transfer completes at the end of the fourth cycle including the command store. Until then a read leaves all previous staging words visible and a write leaves the old sector intact. Restarting a drive preserves only completed media contents and the write-protect setting.
+
+| Address | Access | Meaning |
+| --- | --- | --- |
+| ff30 | R/W | Select sector 0–15 |
+| ff31 | R/W | Command 1 reads, 2 writes. Reads as zero when idle |
+| ff32 | R | Bit 0 busy, bit 1 write-protected |
+| ff33, ff34 | R | Sector count and words per sector |
+| ff35, ff36 | R | Completed reads and writes modulo 65536 |
+| ff40–ff7f | R/W | Staging buffer |
+
+Invalid sector numbers and commands fault. A write command against protected media or a controller write during a transfer also faults. The CPU never fetches code from the staging buffer. User tasks must use kernel services.
+
+```sh
+mise run run -- debug examples/sector.ff 'watch 0xff31' go drive go drive 'block 15' clear go uart
+```
+
+[The sector test](../examples/sector.ff) writes a string to sector 15, clears its first staged word, reads the sector and transmits the recovered data. Watch the command register to distinguish submission from completion. The debugger's `drive` command reports controller status and `block N` dumps a sector without starting a transfer.

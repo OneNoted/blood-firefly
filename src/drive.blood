@@ -1,0 +1,95 @@
+namespace firefly
+
+pub const SECTORS: u64 = 16
+pub const SECTOR_WORDS: u64 = 64
+pub const DISK_SELECT: u64 = 0xff30
+pub const DISK_COMMAND: u64 = 0xff31
+pub const DISK_STATUS: u64 = 0xff32
+pub const DISK_SECTORS: u64 = 0xff33
+pub const DISK_WORDS: u64 = 0xff34
+pub const DISK_READS: u64 = 0xff35
+pub const DISK_WRITES: u64 = 0xff36
+pub const DISK_BUFFER: u64 = 0xff40
+
+pub struct Drive {
+    media: [u64; 1024] = [0; 1024]
+    read_only: bool = false
+    stage: [u64; 64] = [0; 64]
+    selected: u64 = 0
+    command: u64 = 0
+    remaining: u64 = 0
+    reads: u64 = 0
+    writes: u64 = 0
+}
+
+pub fn restart_drive(drive: Drive) -> Drive {
+    Drive { media: drive.media.clone(), read_only: drive.read_only }
+}
+
+fn disk_peek(drive: Drive, address: u64) -> u64 fails { Problem } {
+    if address == DISK_SELECT { return drive.selected }
+    if address == DISK_COMMAND { return drive.command }
+    if address == DISK_STATUS {
+        let status: u64 = 0
+        if drive.remaining != 0 { status += 1 }
+        if drive.read_only { status += 2 }
+        return status
+    }
+    if address == DISK_SECTORS { return SECTORS }
+    if address == DISK_WORDS { return SECTOR_WORDS }
+    if address == DISK_READS { return drive.reads & 65535 }
+    if address == DISK_WRITES { return drive.writes & 65535 }
+    if address >= DISK_BUFFER && address < DISK_BUFFER + SECTOR_WORDS {
+        return drive.stage[address - DISK_BUFFER]
+    }
+    fail Problem { why: "read at ${hex4(address)}" }
+}
+
+fn disk_store(mut drive: Drive, address: u64, value: u64) fails { Problem } {
+    if drive.remaining != 0 { fail Problem { why: "disk busy" } }
+    if address == DISK_SELECT {
+        if value >= SECTORS { fail Problem { why: "sector outside disk" } }
+        drive.selected = value
+    } else if address == DISK_COMMAND {
+        if value != 1 && value != 2 { fail Problem { why: "invalid disk command" } }
+        if value == 2 && drive.read_only { fail Problem { why: "disk write protected" } }
+        drive.command = value
+        drive.remaining = 4
+    } else if address >= DISK_BUFFER && address < DISK_BUFFER + SECTOR_WORDS {
+        drive.stage[address - DISK_BUFFER] = value
+    } else { fail Problem { why: "write at ${hex4(address)}" } }
+}
+
+fn disk_tick(mut drive: Drive) {
+    drive.remaining -= 1
+    if drive.remaining != 0 { return }
+    let start = drive.selected * SECTOR_WORDS
+    if drive.command == 1 {
+        for i in 0..SECTOR_WORDS { drive.stage[i] = drive.media[start + i] }
+        drive.reads += 1
+    } else {
+        for i in 0..SECTOR_WORDS { drive.media[start + i] = drive.stage[i] }
+        drive.writes += 1
+    }
+    drive.command = 0
+}
+
+fn drive_status(drive: Drive) -> str {
+    let transfer = if drive.command == 1 { "read" } else if drive.command == 2 { "write" } else { "idle" }
+    let mode = if drive.read_only { "ro" } else { "rw" }
+    "$mode sector=${drive.selected} $transfer remaining=${drive.remaining} reads=${drive.reads} writes=${drive.writes}"
+}
+
+fn dump_block(drive: Drive, text: str) -> str fails { Problem } {
+    let block = std.text.parse_u64(text) ?? fail Problem { why: "expected a sector number" }
+    if block >= SECTORS { fail Problem { why: "sector outside disk" } }
+    let lines: Vec<str> = []
+    for row in 0..8 {
+        let start = block * SECTOR_WORDS + row * 8
+        let words: Vec<str> = []
+        for i in 0..8 { words.push(hex4(drive.media[start + i])) }
+        let values = std.text.join(words, " ")
+        lines.push("${hex4(start)}  $values")
+    }
+    std.text.join(lines, "\n")
+}
