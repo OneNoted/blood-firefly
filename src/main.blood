@@ -9,14 +9,14 @@ usage: firefly asm FILE
        firefly wave FILE CYCLES [INPUT]
        firefly hex CYCLES WORD...
        firefly debug FILE [COMMAND ...]
-       firefly debug-os [--quantum N] [--input TEXT] FILE... -- [COMMAND ...]
-       firefly debug-shell [COMMAND ...]
+       firefly debug-os [--quantum N] [--input TEXT] [--disk FILE | --ro FILE] FILE... -- [COMMAND ...]
+       firefly debug-shell [--disk FILE | --ro FILE] [COMMAND ...]
        firefly disk new|check FILE
        firefly disk recover FILE OUT
        firefly kernel
        firefly app shell|tools
-       firefly shell [COMMAND ...]
-       firefly os CYCLES [--quantum N] [--input TEXT] FILE...
+       firefly shell [--disk FILE | --ro FILE] [COMMAND ...]
+       firefly os CYCLES [--quantum N] [--input TEXT] [--disk FILE | --ro FILE] FILE...
        firefly pack [--quantum N] FILE...
        firefly load IMAGE [CYCLES [INPUT]]
 """
@@ -76,7 +76,9 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Pr
     if args.len() > 0 && args[0] == "shell" { return run_shell(args)? }
     if args.len() > 0 && args[0] == "debug-shell" {
         let d = debug_os(shell_images()?, 32)?
-        return run_debug(mut d, args, 1)?
+        let opts = console_options(args)?
+        attach_disk(mut d.board, opts.disk)?
+        return run_debug(mut d, args, opts.start)?
     }
     if args.len() < 2 { fail Problem { why: USAGE } }
     if args[0] == "disk" { return disk_cli(args)? }

@@ -21,11 +21,13 @@ Each quoted argument is one debugger command. Without commands the debugger prin
 | `feed TEXT` | Append input bytes to the serial port |
 | `uart` | Show accumulated serial output without draining |
 | `panel` | Inspect LED exposure |
+| `drive` | Show transfer state, sector and completion counters |
+| `block N` | Read one media sector in hexadecimal without starting a transfer |
 | `mark`, `restore` | Save or restore one machine snapshot |
 
 Use decimal or 0x-prefixed addresses, labels or simple expressions such as `data+1`. Printed addresses and register values are hexadecimal. A trace decodes live RAM. The word `changed` indicates that the opcode or its extension differs from the original image, or lies outside it.
 
-The session keeps one breakpoint and one watch. Setting another of the same kind replaces it. Continuing from a breakpoint allows the stopped instruction to execute once. A watch compares values, so writing an unchanged word does not stop execution. Restoring recovers RAM, CPU state, serial queues, timer and display, while retaining the current breakpoint and watch settings.
+The session keeps one breakpoint and one watch. Setting another of the same kind replaces it. Continuing from a breakpoint allows the stopped instruction to execute once. A watch compares values, so writing an unchanged word does not stop execution. Restoring recovers RAM, CPU state, serial queues, timer, display and complete disk state, while retaining the current breakpoint and watch settings.
 
 Each invocation accepts up to 64 commands and 100000 steps total, including replays. A guest fault returns status 1 if the session ends on it. A deliberate pause or budget boundary in the debugger is a successful inspection.
 
@@ -36,7 +38,7 @@ mise run run -- debug-os --quantum 3 examples/os/count.ff examples/os/bounds.ff 
 mise run run -- debug-shell 'line sum 2 3' 'break 1:sum' go regs tasks clear 'catch call' go 'regs 1'
 ```
 
-For `debug-os`, put the files before a standalone `--` and the debugger commands after it. Use the same `--input` and `--quantum` options as `os`. The `debug-shell` form boots the two built-in user programs with an empty serial queue. Supply input before execution with `line TEXT`, which appends a newline, or `feed TEXT`.
+For `debug-os`, put the files before a standalone `--` and the debugger commands after it. Use the same `--input` and `--quantum` options as `os`. Both debugging modes accept [disk options](storage.md#keeping-a-volume-across-boots) and never write back to the host image. The `debug-shell` form boots the two built-in user programs with an empty serial queue. Supply input before execution with `line TEXT`, which appends a newline, or `feed TEXT`.
 
 Unqualified symbols refer to the supervisor. Prefix a label or address with a decimal PID and a colon to address a particular user program. For example, `break 1:sum` fires only while PID 1 executes its own sum routine. The location includes the logical PC, PID and source line. Breakpoint confirmations, watches and memory dumps use the corresponding physical addresses. A qualified range must fit entirely inside that task's page.
 

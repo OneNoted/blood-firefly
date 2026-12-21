@@ -5,6 +5,7 @@ struct BootOptions {
     cycles: u64
     quantum: u64 = 32
     input: str = ""
+    disk: DiskOption = DiskOption {}
     paths: Vec<str> = []
 }
 
@@ -19,6 +20,7 @@ fn boot_options(args: Vec<str>) -> BootOptions fails { Problem } {
         if i + 1 == args.len() { fail Problem { why: "missing value for $key" } }
         if flags.contains(key) { fail Problem { why: "duplicate option $key" } }
         if key == "--input" && !pack { opts.input = args[i + 1].clone() }
+        else if wants_disk(key) && !pack { parse_disk(mut opts.disk, args, i)? }
         else if key == "--quantum" { opts.quantum = budget(args[i + 1])? }
         else { fail Problem { why: "unknown option $key" } }
         flags.push(key.clone())
@@ -45,6 +47,8 @@ fn run_os(opts: BootOptions) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { P
         std.sys.Stdio.println(dump_ram(board))
         return 0u8
     }
+    attach_disk(mut board, opts.disk)?
+    let initial = board.drive.clone()
     feed(mut board.serial, opts.input)?
     run(mut board, opts.cycles)
     print_terminal(board.serial)
@@ -52,5 +56,6 @@ fn run_os(opts: BootOptions) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { P
     if board.stop == "halt" && board.ram[OS_RESULT] == 2 { std.sys.Stdio.eprintln("deadlock: no runnable task") }
     std.sys.Stdio.println(task_table(board))
     std.sys.Stdio.println(report(board))
+    save_disk(board, opts.disk, initial)?
     os_status(board)
 }

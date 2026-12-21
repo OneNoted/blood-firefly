@@ -29,3 +29,19 @@ Slot *i* owns sectors *2 + 2i* and *3 + 2i*. The bank bit chooses the second sec
 `disk check` checks the magic and sum on both catalog sectors. It chooses the newer of adjacent generations, reports a single intact header as degraded and refuses ambiguous ordering. It validates every active slot, rejects duplicate names and checks the length, sum and padding of every referenced sector. It never silently substitutes an older revision for a damaged active file.
 
 `disk recover` validates the complete contents of each generation independently. The newest sound generation supplies a fresh image with both catalog headers and only live data. Recovery may therefore discard the last update. A previous catalog can itself describe a sector reused since its publication. If neither generation is intact, recovery fails. The small sums detect many accidental changes but can miss compensating errors.
+
+## Keeping a volume across boots
+
+```sh
+mise run run -- disk new log.img
+mise run run -- os 10000 --disk log.img examples/os/boots.ff
+mise run run -- os 10000 --disk log.img examples/os/boots.ff
+mise run run -- os 10000 --ro log.img examples/os/directory.ff
+mise run run -- disk check log.img
+```
+
+The counter prints `0001` and `0002`. The directory program prints `boots`. The active catalog is now sector 0 at generation 2, and the counter's data lives in sector 3. Use `--ro FILE` for a write-protected disk or `--disk FILE` for a writable disk with `os` and `shell`. Without a path, each boot gets a new temporary volume. The `debug-os` and `debug-shell` commands accept the same options but always discard changes.
+
+The host validates the assembled disk image before boot and again before saving. Only a clean OS shutdown publishes completed writes. A nonzero task exit value is application data. A fault, deadlock, input error, exhausted machine budget or interrupted process leaves previous host contents in place, even if an earlier guest call reported success. Boot RAM images contain no disk contents.
+
+Saving creates a short-lived file named after the image with `.firefly-lock` appended. While holding it, Firefly compares the current host bytes against those read at boot and refuses to overwrite a changed file. Concurrent Firefly saves can therefore fail with an existing lock or a stale image. A process killed during save may leave a lock behind. Check that the volume is idle before removing a stale lock. Use a single writer and avoid editing the file externally during a save. Replacement relies on a same-directory rename and normal host filesystem semantics. Simulated power cuts model the sector device only.

@@ -41,12 +41,15 @@ fn interact(mut board: Machine, limit: u64) needs { std.sys.Stdio } fails { Prob
     }
 }
 
-fn run_shell(args: Vec<str>) -> u8 needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
+fn run_shell(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let opts = console_options(args)?
     let board = boot_shell()?
-    if args.len() == 1 { interact(mut board, 100000)? }
+    attach_disk(mut board, opts.disk)?
+    let initial = board.drive.clone()
+    if args.len() == opts.start { interact(mut board, 100000)? }
     else {
         let lines: Vec<str> = []
-        for i in 1..args.len() { lines.push(args[i].clone()) }
+        for i in opts.start..args.len() { lines.push(args[i].clone()) }
         feed(mut board.serial, std.text.join(lines, "\n"))?
         run(mut board, 100000)
         print_terminal(board.serial)
@@ -57,5 +60,6 @@ fn run_shell(args: Vec<str>) -> u8 needs { std.sys.Stdio } fails { Problem, std.
         std.sys.Stdio.eprintln(task_table(board))
         std.sys.Stdio.eprintln(report(board))
     }
+    save_disk(board, opts.disk, initial)?
     status
 }
