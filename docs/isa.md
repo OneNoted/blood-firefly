@@ -53,3 +53,29 @@ Operands accept decimal, 0x hexadecimal and 0b binary integers or symbols. You m
 Define symbols before using them in a constant, origin or fill count. The image may occupy all of RAM. Source files are limited to 64 KiB with 1024 bytes per line.
 
 Use `ret` for `jr r7`. The two-word immediate mnemonics for arithmetic and logic are addw, subi, cmpi, andi, ori, xori, shli, shri, sari, muli, adci, sbci, roli and rori. Use `addi r0, -1` for a compact signed addend (−256 through +255), or `addw r0, 0xffff` for a full word. Indexed operands look like `ld r0, r1, -2` and take offsets from −32 through +31.
+
+## Protected execution
+
+Two additional instruction forms support a guest supervisor.
+
+| Primary | Fields | Meaning |
+| --- | --- | --- |
+| 0 | 0100 through 01ff | `svc n` traps to the supervisor with an 8-bit call number |
+| d | D | `enter rD` dispatches a user context at the physical address in rD |
+
+`enter` requires a masked supervisor outside an interrupt handler. It saves the complete supervisor register bank and the following PC in the CPU, then restores a user bank from 16 aligned words in physical 0000–07ff. The descriptor must specify a nonempty window wholly contained in 0800–0fff. All addresses in the user program are relative to the window. An address must be smaller than its size, even for an instruction extension or a stack access. The supervisor can use all of RAM and the device registers.
+
+| Decimal offset | Contents |
+| --- | --- |
+| 0–7 | r0–r7 |
+| 8 | Logical PC |
+| 9 | Flags, low four bits |
+| 10, 11 | Physical base and word count |
+| 12, 13 | Last trap cause and detail |
+| 14, 15 | Retired user instructions and completed dispatches, modulo 65536 |
+
+Every trap writes back the user bank and restores the suspended supervisor immediately after `enter`. Cause 1 is a completed system call. Detail holds the call number and PC points past the call. Cause 2 is a pending timer before the next instruction. It leaves the request pending for the supervisor to acknowledge or reload. Cause 3 is a fault. Details 1 through 5 mean illegal instruction, privileged instruction, invalid fetch, invalid read and invalid write respectively. The saved PC identifies the faulting instruction.
+
+A timer or fault trap takes one cycle and retires no user instruction. Timer delivery in user mode is automatic, regardless of the supervisor mask. Only the supervisor can halt, mask interrupts, sleep, return from interrupts or enter user mode. Only a user can issue `svc`. Invalid supervisor operations stop the machine.
+
+[The monitor example](../examples/monitor.ff) launches the same user context twice, prints a byte on each trap and halts. Run it with `mise run run -- run examples/monitor.ff`.

@@ -7,6 +7,8 @@ const BRANCH_NAMES: [str; 15] = ["bra", "beq", "bne", "bcs", "bcc", "bmi", "bpl"
 
 fn opcode(name: str) -> u64 fails { Problem } {
     match name {
+        "svc" => 0x0100,
+        "enter" => 0xd000,
         "li" => 0x2000,
         "addi" => 0x3000,
         "ld" => 0x4000,
@@ -44,6 +46,12 @@ fn arity(row: Statement, count: u64) fails { Problem } {
 
 fn encode(row: Statement, symbols: Map<str, i64>) -> u64 fails { Problem } {
     let op = row.base >> 12
+    if row.name == "svc" {
+        arity(row, 1)?
+        let number = expression(row.args[0], symbols)?
+        if number < 0 || number > 255 { fail Problem { why: "system call out of range" } }
+        return row.base + number.to_u64()
+    }
     if op == 0 || row.name == "ret" {
         arity(row, 0)?
         return row.base
@@ -55,7 +63,7 @@ fn encode(row: Statement, symbols: Map<str, i64>) -> u64 fails { Problem } {
         let delta = address.to_i64() - row.address.to_i64() - 1
         return row.base + displacement(delta, 256, "branch")?
     }
-    if op == 11 || op == 12 { arity(row, 1)? }
+    if op == 11 || op == 12 || op == 13 { arity(row, 1)? }
     else if op == 4 || op == 5 { arity(row, 3)? }
     else { arity(row, 2)? }
     let dst = reg(row.args[0])?

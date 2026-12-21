@@ -11,6 +11,7 @@ pub struct Core {
 pub struct Machine {
     cpu: Core = Core {}
     ram: [u64; 4096] = [0; 4096]
+    user: Domain = Domain {}
     serial: Serial = Serial {}
     matrix: Matrix = Matrix {}
     timer: Timer = Timer {}
@@ -43,9 +44,9 @@ fn extended(op: u64) -> bool {
 fn legal(word: u64) -> bool {
     let op = word >> 12
     let low = word & 511
-    if op == 0 { return word <= 5 }
+    if op == 0 { return word <= 5 || (word >= 256 && word < 512) }
     if op == 1 { return (word & 48) == 0 }
-    if op == 2 || op == 6 || op == 7 || op == 11 { return low == 0 }
+    if op == 2 || op == 6 || op == 7 || op == 11 || op == 13 { return low == 0 }
     if op == 8 { return (word & 0x0f00) != 0x0f00 }
     if op == 12 { return low <= 1 && word != 0xcc01 }
     if op == 14 { return low < 16 && low != 0 && low != 13 }
@@ -57,10 +58,13 @@ fn signed_field(word: u64, size: u64) -> u64 {
     if field < size / 2 { field } else { field + 65536 - size }
 }
 
-fn retire(mut board: Machine) fails { Problem } {
+fn retire(mut board: Machine) fails { Problem, Protection } {
     let pc = board.cpu.pc
     let word = fetch(board, pc)?
-    if !legal(word) { fail Problem { why: "illegal ${hex4(word)}" } }
+    if !legal(word) {
+        if board.user.active { fail Protection { code: FAULT_OPCODE } }
+        fail Problem { why: "illegal ${hex4(word)}" }
+    }
     let op = word >> 12
     let dst = (word >> 9) & 7
     let data = board.cpu.r[dst]
@@ -71,6 +75,16 @@ fn retire(mut board: Machine) fails { Problem } {
         imm = fetch(board, next)?
         next += 1
     }
+    if op == 0 && word >= 256 {
+        if !board.user.active { fail Problem { why: "svc outside user mode" } }
+        board.cpu.pc = next
+        trap(mut board, TRAP_CALL, word & 255)
+        return
+    }
+    if board.user.active && ((op == 0 && word != 1) || op == 13) {
+        fail Protection { code: FAULT_PRIVILEGE }
+    }
+    if op == 13 { enter_user(mut board, data, next)?; return }
     if op == 0 { next = control(mut board, word, next)? }
     else if op == 1 { alu(mut board.cpu, word & 15, dst, src) }
     else if op == 2 { board.cpu.r[dst] = imm }
@@ -102,19 +116,23 @@ fn retire(mut board: Machine) fails { Problem } {
         }
     } else if op == 14 { alu(mut board.cpu, word & 15, dst, imm) }
     board.cpu.pc = next
-    board.retired += 1
 }
 
 pub fn step(mut board: Machine) {
     if board.stop != "" { return }
     try {
-        if board.irq.enabled && board.timer.pending { interrupt(mut board) }
-        else if !board.irq.waiting { retire(mut board)? }
-        board.cycles += 1
-        if board.timer.period != 0 { tick(mut board.timer) }
+        if board.user.active && board.timer.pending { trap(mut board, TRAP_TIMER, 0) }
+        else if board.irq.enabled && board.timer.pending { interrupt(mut board) }
+        else if !board.irq.waiting {
+            retire(mut board)?
+            board.retired += 1
+        }
     } catch {
-        Problem { why } => { board.stop = why },
+        Protection { code } => { trap(mut board, TRAP_FAULT, code) },
+        Problem { why } => { board.stop = why; return },
     }
+    board.cycles += 1
+    if board.timer.period != 0 { tick(mut board.timer) }
 }
 
 pub fn run(mut board: Machine, budget: u64) {

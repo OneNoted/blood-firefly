@@ -18,7 +18,7 @@ fn decode(pc: u64, word: u64, imm: u64, has_next: bool) -> Decoded {
     let src = (word >> 6) & 7
     let f = word & 15
     let name = match op {
-        0 => SYSTEM_NAMES[word].clone(),
+        0 => if word >= 256 { "svc ${word & 255}" } else { SYSTEM_NAMES[word].clone() },
         1 => "${ALU_NAMES[f]} r$dst, r$src",
         2 => "li r$dst, 0x${hex4(imm)}",
         3 => "addi r$dst, ${offset(word, 512)}",
@@ -35,6 +35,7 @@ fn decode(pc: u64, word: u64, imm: u64, has_next: bool) -> Decoded {
         10 => "call 0x${hex4(word & 4095)}",
         11 => if dst == 7 { "ret" } else { "jr r$dst" },
         12 => if f == 0 { "push r$dst" } else { "pop r$dst" },
+        13 => "enter r$dst",
         14 => "${IMMEDIATE_NAMES[f]} r$dst, 0x${hex4(imm)}",
         _ => return data_word(word),
     }

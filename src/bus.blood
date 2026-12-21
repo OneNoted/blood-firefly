@@ -1,6 +1,7 @@
 namespace firefly
 
-fn fetch(board: Machine, address: u64) -> u64 fails { Problem } {
+fn fetch(board: Machine, address: u64) -> u64 fails { Problem, Protection } {
+    if board.user.active { return board.ram[physical(board.user, address, FAULT_FETCH)?] }
     if address >= RAM_WORDS { fail Problem { why: "fetch at ${hex4(address)}" } }
     board.ram[address]
 }
@@ -30,13 +31,19 @@ pub fn peek(board: Machine, address: u64) -> u64 fails { Problem } {
     fail Problem { why: "read at ${hex4(address)}" }
 }
 
-fn load(mut board: Machine, address: u64) -> u64 fails { Problem } {
+fn load(mut board: Machine, address: u64) -> u64 fails { Problem, Protection } {
+    if board.user.active { return board.ram[physical(board.user, address, FAULT_READ)?] }
     let value = peek(board, address)?
     if address == UART_DATA && value != 65535 { board.serial.cursor += 1 }
     value
 }
 
-fn store(mut board: Machine, address: u64, value: u64) fails { Problem } {
+fn store(mut board: Machine, address: u64, value: u64) fails { Problem, Protection } {
+    if board.user.active {
+        let index = physical(board.user, address, FAULT_WRITE)?
+        board.ram[index] = value
+        return
+    }
     if address < RAM_WORDS { board.ram[address] = value; return }
     if address == UART_DATA { transmit(mut board.serial, value)?; return }
     if address >= TIMER_PERIOD && address <= TIMER_ENTRIES {

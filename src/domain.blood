@@ -1,0 +1,61 @@
+namespace firefly
+
+pub const USER_START: u64 = 2048
+pub const TRAP_CALL: u64 = 1
+pub const TRAP_TIMER: u64 = 2
+pub const TRAP_FAULT: u64 = 3
+pub const FAULT_OPCODE: u64 = 1
+pub const FAULT_PRIVILEGE: u64 = 2
+pub const FAULT_FETCH: u64 = 3
+pub const FAULT_READ: u64 = 4
+pub const FAULT_WRITE: u64 = 5
+
+struct Protection { code: u64 }
+
+pub struct Domain {
+    active: bool = false
+    context: u64 = 0
+    base: u64 = 0
+    size: u64 = 0
+    start: u64 = 0
+    supervisor: Core = Core {}
+}
+
+fn physical(user: Domain, address: u64, fault: u64) -> u64 fails { Protection } {
+    if address >= user.size { fail Protection { code: fault } }
+    user.base + address
+}
+
+fn enter_user(mut board: Machine, context: u64, resume: u64) fails { Problem } {
+    if board.irq.active || board.irq.enabled { fail Problem { why: "enter requires masked supervisor" } }
+    if context >= USER_START || context % 16 != 0 { fail Problem { why: "invalid context address" } }
+    let base = board.ram[context + 10]
+    let size = board.ram[context + 11]
+    if base < USER_START || size == 0 || base + size > RAM_WORDS {
+        fail Problem { why: "invalid user window" }
+    }
+    let user = Core { pc: board.ram[context + 8], flags: board.ram[context + 9] & 15 }
+    for i in 0..8 { user.r[i] = board.ram[context + i] }
+    board.cpu.pc = resume
+    board.user = Domain {
+        active: true, context, base, size,
+        start: board.retired + 1, supervisor: move board.cpu,
+    }
+    board.cpu = move user
+}
+
+fn trap(mut board: Machine, cause: u64, detail: u64) {
+    let context = board.user.context
+    let instructions = board.retired - board.user.start
+    if cause == TRAP_CALL { instructions += 1 }
+    if cause == TRAP_TIMER { board.irq.entries += 1 }
+    for i in 0..8 { board.ram[context + i] = board.cpu.r[i] }
+    board.ram[context + 8] = board.cpu.pc
+    board.ram[context + 9] = board.cpu.flags
+    board.ram[context + 12] = cause
+    board.ram[context + 13] = detail
+    board.ram[context + 14] = (board.ram[context + 14] + instructions) & 65535
+    board.ram[context + 15] = (board.ram[context + 15] + 1) & 65535
+    board.cpu = move board.user.supervisor
+    board.user = Domain {}
+}

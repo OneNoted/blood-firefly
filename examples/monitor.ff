@@ -1,0 +1,27 @@
+    li r4, context
+    enter r4
+    ld r1, r4, 12
+    cmpi r1, 1
+    bne bad
+    ld r0, r4, 0
+    sta r0, 0xff01
+    enter r4
+    ld r0, r4, 0
+    sta r0, 0xff01
+    halt
+bad:
+    li r0, 63
+    sta r0, 0xff01
+    halt
+
+.org 0x40
+context:
+    .word 0, 0, 0, 0, 0, 0, 32, 0
+    .word 0, 0, 0x800, 32
+    .fill 4, 0
+
+.org 0x800
+    li r0, 79
+    svc 1
+    addi r0, -4
+    svc 1
