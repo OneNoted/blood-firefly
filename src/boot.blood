@@ -10,8 +10,9 @@ struct BootOptions {
 
 fn boot_options(args: Vec<str>) -> BootOptions fails { Problem } {
     let pack = args[0] == "pack"
-    let opts = BootOptions { pack, cycles: if pack { 0u64 } else { budget(args[1])? } }
-    let i: u64 = if pack { 1u64 } else { 2u64 }
+    let run = args[0] == "os"
+    let opts = BootOptions { pack, cycles: if run { budget(args[1])? } else { 0u64 } }
+    let i: u64 = if run { 2u64 } else { 1u64 }
     let flags: Vec<str> = []
     while i < args.len() && args[i].starts_with("--") {
         let key = args[i]

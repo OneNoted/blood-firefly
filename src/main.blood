@@ -9,6 +9,8 @@ usage: firefly asm FILE
        firefly wave FILE CYCLES [INPUT]
        firefly hex CYCLES WORD...
        firefly debug FILE [COMMAND ...]
+       firefly debug-os [--quantum N] [--input TEXT] FILE... -- [COMMAND ...]
+       firefly debug-shell [COMMAND ...]
        firefly kernel
        firefly app shell|tools
        firefly shell [COMMAND ...]
@@ -70,7 +72,12 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Pr
         return 0u8
     }
     if args.len() > 0 && args[0] == "shell" { return run_shell(args)? }
+    if args.len() > 0 && args[0] == "debug-shell" {
+        let d = debug_os(shell_images()?, 32)?
+        return run_debug(mut d, args, 1)?
+    }
     if args.len() < 2 { fail Problem { why: USAGE } }
+    if args[0] == "debug-os" { return debug_launch(args)? }
     if args[0] == "debug" {
         let d = debugger(read_program(args[1])?)?
         return run_debug(mut d, args, 2)?

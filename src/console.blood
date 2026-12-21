@@ -1,12 +1,16 @@
 namespace firefly
 
 pub fn boot_shell() -> Machine fails { Problem } {
+    boot_os(shell_images()?, 32)?
+}
+
+fn shell_images() -> Vec<Image> fails { Problem } {
     let shell = assemble(shell_source())?
     let tools = assemble(tools_source())?
     if shell.words.len() > 432 || tools.words.len() > 480 {
         fail Problem { why: "userland overlaps reserved memory" }
     }
-    boot_os([shell, tools], 32)?
+    [move shell, move tools]
 }
 
 fn flush_console(mut board: Machine, previous: u64, prompt: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {

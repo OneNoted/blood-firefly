@@ -2,6 +2,7 @@ namespace firefly
 
 pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
     if command == "where" { return position(d) }
+    if command == "tasks" && d.programs.len() != 0 { return task_table(d.board) }
     if command == "regs" { return registers(d.board.cpu) }
     if command == "panel" { return panel(d.board) }
     if command == "uart" { return terminal(d.board.serial) }
@@ -9,6 +10,7 @@ pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
     if command == "clear" {
         d.breakpoint = .None
         d.watch = .None
+        d.trap_kind = ""
         d.skip_break = false
         return "cleared"
     }
@@ -27,9 +29,18 @@ pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
     let op = pair.before
     let arg = pair.after
     if op == "mem" { return inspect_memory(d, arg)? }
-    if op == "feed" {
-        feed(mut d.board.serial, arg)?
-        return "input ${arg.len} bytes"
+    if op == "regs" { return saved_regs(d, arg)? }
+    if op == "catch" && d.programs.len() != 0 {
+        if arg != "call" && arg != "timer" && arg != "fault" && arg != "all" {
+            fail Problem { why: "expected call, timer, fault or all" }
+        }
+        d.trap_kind = arg.clone()
+        return "catch $arg"
+    }
+    if op == "feed" || op == "line" {
+        let text = if op == "line" { "$arg\n" } else { arg.clone() }
+        feed(mut d.board.serial, text)?
+        return "input ${text.len} bytes"
     }
     if op == "go" || op == "trace" {
         let count = budget(arg)?
@@ -37,13 +48,15 @@ pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
         return advance_debug(mut d, count, op == "trace", false)?
     }
     if op == "break" {
-        let address = target(arg, d.image.symbols)?
-        d.breakpoint = .Some { value: address }
+        let point = resolve(d, arg, 1)?
+        if point.physical >= RAM_WORDS { fail Problem { why: "breakpoint outside RAM" } }
+        let address = point.physical
+        d.breakpoint = .Some { value: move point }
         d.skip_break = false
         return "break ${hex4(address)}"
     }
     if op == "watch" {
-        let address = literal(arg, d.image.symbols)?
+        let address = resolve(d, arg, 1)?.physical
         let initial = peek(d.board, address)?
         d.watch = .Some { value: address }
         return "watch ${hex4(address)} = ${hex4(initial)}"

@@ -28,3 +28,20 @@ Use decimal or 0x-prefixed addresses, labels or simple expressions such as `data
 The session keeps one breakpoint and one watch. Setting another of the same kind replaces it. Continuing from a breakpoint allows the stopped instruction to execute once. A watch compares values, so writing an unchanged word does not stop execution. Restoring recovers RAM, CPU state, serial queues, timer and display, while retaining the current breakpoint and watch settings.
 
 Each invocation accepts up to 64 commands and 100000 steps total, including replays. A guest fault returns status 1 if the session ends on it. A deliberate pause or budget boundary in the debugger is a successful inspection.
+
+## Debugging the operating system
+
+```sh
+mise run run -- debug-os --quantum 3 examples/os/count.ff examples/os/bounds.ff -- 'catch fault' go 'regs 2' tasks clear go tasks
+mise run run -- debug-shell 'line sum 2 3' 'break 1:sum' go regs tasks clear 'catch call' go 'regs 1'
+```
+
+For `debug-os`, put the files before a standalone `--` and the debugger commands after it. Use the same `--input` and `--quantum` options as `os`. The `debug-shell` form boots the two built-in user programs with an empty serial queue. Supply input before execution with `line TEXT`, which appends a newline, or `feed TEXT`.
+
+Unqualified symbols refer to the supervisor. Prefix a label or address with a decimal PID and a colon to address a particular user program. For example, `break 1:sum` fires only while PID 1 executes its own sum routine. The location includes the logical PC, PID and source line. Breakpoint confirmations, watches and memory dumps use the corresponding physical addresses. A qualified range must fit entirely inside that task's page.
+
+- `tasks` displays the live task table.
+- `regs 2` shows PID 2's live or saved registers.
+- `catch call`, `catch timer`, `catch fault` and `catch all` stop immediately after a user trap. `clear` also removes the trap condition.
+
+A trap report gives the cause, PID and saved user PC followed by the current supervisor location. At that boundary the kernel has yet to process the event. In the first example, PID 2 is still listed as ready on the first stop. Once the supervisor handles its invalid write, the second listing shows the fault and the other program's successful exit.

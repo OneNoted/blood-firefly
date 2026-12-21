@@ -1,0 +1,70 @@
+namespace firefly
+
+pub struct Location { pid: u64 = 0, logical: u64, physical: u64 }
+
+pub fn debug_os(images: Vec<Image>, quantum: u64) -> Debugger fails { Problem } {
+    let image = assemble(kernel_source())?
+    let board = install_os(image, images, quantum)?
+    Debugger { board: move board, image: move image, programs: images.clone() }
+}
+
+fn running_pid(d: Debugger) -> u64 {
+    if !d.board.user.active || d.programs.len() == 0 { return 0 }
+    (d.board.user.base - USER_START) / PAGE + 1
+}
+
+fn debug_pid(d: Debugger, text: str) -> u64 fails { Problem } {
+    let pid = std.text.parse_u64(text) ?? fail Problem { why: "expected a PID" }
+    if pid == 0 || pid > d.programs.len() { fail Problem { why: "unknown task $pid" } }
+    pid
+}
+
+fn resolve(d: Debugger, text: str, length: u64) -> Location fails { Problem } {
+    if text.split_once(":") is .Some(pair) {
+        let pid = debug_pid(d, pair.before)?
+        let address = literal(pair.after, d.programs[pid - 1].symbols)?
+        if address + length > PAGE { fail Problem { why: "outside task $pid" } }
+        let physical = USER_START + (pid - 1) * PAGE + address
+        return Location { pid, logical: address, physical }
+    }
+    let address = literal(text, d.image.symbols)?
+    if address + length > 65536 { fail Problem { why: "invalid memory range" } }
+    Location { logical: address, physical: address }
+}
+
+fn saved_regs(d: Debugger, text: str) -> str fails { Problem } {
+    let pid = debug_pid(d, text)?
+    if running_pid(d) == pid { return registers(d.board.cpu) }
+    let base = TABLE + (pid - 1) * STRIDE
+    let cpu = Core { pc: d.board.ram[base + 8], flags: d.board.ram[base + 9] }
+    for i in 0..8 { cpu.r[i] = d.board.ram[base + i] }
+    registers(cpu)
+}
+
+fn trap_report(d: Debugger, pid: u64) -> str {
+    let base = TABLE + (pid - 1) * STRIDE
+    let cause = d.board.ram[base + 12]
+    let detail = d.board.ram[base + 13]
+    let name = if cause == TRAP_CALL { "call" }
+        else if cause == TRAP_TIMER { "timer" }
+        else { "fault" }
+    if d.trap_kind != "all" && d.trap_kind != name { return "" }
+    let prefix = if cause == TRAP_TIMER { name } else { "$name $detail" }
+    "$prefix pid=$pid pc=${hex4(d.board.ram[base + 8])}"
+}
+
+fn debug_launch(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let options: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() && args[i] != "--" {
+        options.push(args[i].clone())
+        i += 1
+    }
+    if i < args.len() { i += 1 }
+    let opts = boot_options(options)?
+    let images: Vec<Image> = []
+    for path in opts.paths { images.push(read_program(path)?) }
+    let d = debug_os(images, opts.quantum)?
+    feed(mut d.board.serial, opts.input)?
+    run_debug(mut d, args, i)?
+}

@@ -16,6 +16,15 @@ This loads 3 into r0, subtracts 1, branches back while the result is nonzero and
 
 Supply one to four hexadecimal digits per word and a decimal budget from 1 to 100000. The process exits with 0 on halt, 1 on a machine fault, 2 on invalid input and 3 when the budget expires. See the [instruction set](docs/isa.md) to encode other programs.
 
+## Use the shell
+
+```sh
+mise run run -- shell 'echo hello' 'sum 20 21 1' ps time led
+mise run run -- shell
+```
+
+The [shell](docs/shell.md) and its diagnostics service are two isolated guest programs. Use one quoted argument per command, pipe in a script, or run without arguments for a live prompt.
+
 ## Boot the operating system
 
 ```sh
@@ -47,6 +56,15 @@ mise run run -- dis 2000 0003 31ff 82fe 0000
 
 A listing prints the address, encoded words, decoded operands and original line number in brackets. It skips unoccupied addresses and marks explicit data. Raw disassembly has no source map, so it decodes linearly, preserving illegal words and incomplete instructions as `.word`. Its output can be assembled again.
 
+## Pause and replay
+
+```sh
+mise run run -- debug examples/sort.ff 'break shift' go 'watch data+1' go regs 'mem data 8'
+mise run run -- debug-shell 'line sum 2 3' 'break 1:sum' go tasks clear go uart
+```
+
+The [debugger](docs/debug.md) can trace machine cycles, catch traps, inspect saved registers and replay a checkpoint including peripheral state.
+
 ## Drive the board
 
 ```sh
@@ -62,4 +80,4 @@ The [device guide](docs/devices.md) covers the serial port, interrupt controller
 
 `mise run test` checks the package and runs the native Blood tests. With Python 3 installed, `mise run oracle` compares division and every branch condition against independent arithmetic, round-trips the example images, checks exit statuses reconstructs display frames, serial traffic and interrupt timing from VCD transitions, and compares task scheduling with an independent model.
 
-Read the release notes for [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
+Read the release notes for [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).

@@ -13,13 +13,16 @@ pub struct Task {
 }
 
 pub fn boot_os(images: Vec<Image>, quantum: u64) -> Machine fails { Problem } {
+    install_os(assemble(kernel_source())?, images, quantum)?
+}
+
+fn install_os(kernel: Image, images: Vec<Image>, quantum: u64) -> Machine fails { Problem } {
     if images.len() < 1 || images.len() > 4 { fail Problem { why: "expected 1..4 tasks" } }
     if quantum == 0 || quantum > 65533 { fail Problem { why: "invalid quantum" } }
     for i in 0..images.len() {
         if images[i].words.len() > PAGE { fail Problem { why: "task ${i + 1} exceeds 512 words" } }
         check_words(images[i].words)?
     }
-    let kernel = assemble(kernel_source())?
     if kernel.words.len() > OS_COUNT { fail Problem { why: "kernel overlaps boot parameters" } }
     let board = boot(kernel.words)?
     board.ram[OS_COUNT] = images.len()
