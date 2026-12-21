@@ -1,0 +1,76 @@
+namespace firefly
+
+fn debug_program(source: str) -> Debugger fails { Problem } {
+    debugger(assemble(source)?)?
+}
+
+fn debug_error(mut session: Debugger, command: str) -> str {
+    try {
+        let _ = inspect(mut session, command)?
+        ""
+    } catch { Problem { why } => why }
+}
+
+test "stop before a label and resume through it exactly once" {
+    let d = debug_program("li r0, 3\nloop: addi r0, -1\nbne loop\nhalt")?
+    let _ = inspect(mut d, "break loop")?
+    assert inspect(mut d, "go 50")?.starts_with("break cycle=1 pc=0002 line=2")
+    assert d.board.cpu.r[0] == 3
+    let _ = inspect(mut d, "mark")?
+    assert inspect(mut d, "go")?.starts_with("break cycle=3")
+    let _ = inspect(mut d, "restore")?
+    assert inspect(mut d, "go")?.starts_with("break cycle=3")
+    assert d.board.cpu.r[0] == 2
+    let _ = inspect(mut d, "clear")?
+    assert inspect(mut d, "go")?.starts_with("halt cycle=8")
+}
+
+test "watch for changes and restore memory, UART and a stopped CPU together" {
+    let d = debug_program("lda r1, 0xff01\nsta r1, cell\nsta r1, 0xff01\nhalt\ncell: .word 0")?
+    let _ = inspect(mut d, "feed Hi")?
+    let _ = inspect(mut d, "mark")?
+    let _ = inspect(mut d, "watch cell")?
+    assert inspect(mut d, "go")?.starts_with("watch 0007 0000 -> 0048")
+    assert inspect(mut d, "mem cell 1")? == "0007  0048"
+    let _ = inspect(mut d, "go")?
+    assert terminal(d.board.serial) == "H"
+    let _ = inspect(mut d, "restore")?
+    assert terminal(d.board.serial) == ""
+    assert d.board.ram[7] == 0
+    assert inspect(mut d, "mem 0xff01 2")? == "ff01  0048 0002"
+    assert d.board.serial.cursor == 0
+    assert d.board.cycles == 0
+    assert d.board.stop == ""
+    let _ = inspect(mut d, "watch 0xff01")?
+    assert inspect(mut d, "go")?.starts_with("watch ff01 0048 -> 0069")
+    assert d.board.cycles == 1
+}
+
+test "decode modified instruction words from RAM and preserve fault PC" {
+    let d = debug_program("li r0, 0xffff\nsta r0, here\nhere: nop\nhalt")?
+    let text = inspect(mut d, "trace 4")?
+    assert text.contains("pc=0004 line=3 changed .word 0xffff")
+    assert text.contains("illegal ffff cycle=2 pc=0004")
+    assert d.board.cpu.pc == 4
+    assert inspect(mut d, "regs")?.contains("r0=ffff")
+}
+
+test "report interrupt and idle cycles without triggering a false breakpoint" {
+    let d = debug_program("ei\nwait\nhalt\nhandler: halt")?
+    store(mut d.board, TIMER_PERIOD, 4)?
+    store(mut d.board, TIMER_VECTOR, 3)?
+    let _ = inspect(mut d, "break 2")?
+    let trace = inspect(mut d, "trace 8")?
+    assert trace.contains("cycle=2 pc=0002 waiting")
+    assert trace.contains("cycle=4 pc=0002 interrupt")
+    assert d.board.stop == "halt"
+    assert d.board.cycles == 6
+}
+
+test "bound inspector requests and reject a restore before mark" {
+    let d = debug_program("halt")?
+    for cmd in ["break 4096", "break nope", "go -1", "go 0", "watch 0x2000", "mem 0 33", "mem 4095 2", "trace 65", "restore", "go 2 3", "step now", "bogus"] {
+        assert debug_error(mut d, cmd) != ""
+    }
+    assert d.board.cycles == 0
+}

@@ -1,0 +1,60 @@
+namespace firefly
+
+pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
+    if command == "where" { return position(d) }
+    if command == "regs" { return registers(d.board.cpu) }
+    if command == "panel" { return panel(d.board) }
+    if command == "uart" { return terminal(d.board.serial) }
+    if command == "step" { return advance_debug(mut d, 1, false, true)? }
+    if command == "clear" {
+        d.breakpoint = .None
+        d.watch = .None
+        d.skip_break = false
+        return "cleared"
+    }
+    if command == "mark" {
+        d.checkpoint = .Some { value: Checkpoint { board: d.board.clone(), skip_break: d.skip_break } }
+        return "saved ${position(d)}"
+    }
+    if command == "restore" {
+        let saved = d.checkpoint ?? fail Problem { why: "no checkpoint" }
+        d.board = saved.board.clone()
+        d.skip_break = saved.skip_break
+        return "restored ${position(d)}"
+    }
+    if command == "go" { return advance_debug(mut d, 10000, false, false)? }
+    let pair = command.split_once(" ") ?? fail Problem { why: "unknown debug command: $command" }
+    let op = pair.before
+    let arg = pair.after
+    if op == "mem" { return inspect_memory(d, arg)? }
+    if op == "feed" {
+        feed(mut d.board.serial, arg)?
+        return "input ${arg.len} bytes"
+    }
+    if op == "go" || op == "trace" {
+        let count = budget(arg)?
+        if op == "trace" && count > 64 { fail Problem { why: "trace exceeds 64 cycles" } }
+        return advance_debug(mut d, count, op == "trace", false)?
+    }
+    if op == "break" {
+        let address = target(arg, d.image.symbols)?
+        d.breakpoint = .Some { value: address }
+        d.skip_break = false
+        return "break ${hex4(address)}"
+    }
+    if op == "watch" {
+        let address = literal(arg, d.image.symbols)?
+        let initial = peek(d.board, address)?
+        d.watch = .Some { value: address }
+        return "watch ${hex4(address)} = ${hex4(initial)}"
+    }
+    fail Problem { why: "unknown debug command: $command" }
+}
+
+fn run_debug(mut d: Debugger, args: Vec<str>, start: u64) -> u8 needs { std.sys.Stdio } fails { Problem } {
+    if args.len() > start + 64 { fail Problem { why: "expected at most 64 debug commands" } }
+    if start == args.len() { std.sys.Stdio.println(position(d)) }
+    for i in start..args.len() { std.sys.Stdio.println(inspect(mut d, args[i])?) }
+    if d.board.stop != "" && d.board.stop != "halt" { return 1u8 }
+    0u8
+}

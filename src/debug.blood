@@ -1,0 +1,95 @@
+namespace firefly
+
+pub struct Checkpoint { board: Machine, skip_break: bool }
+
+pub struct Debugger {
+    board: Machine
+    image: Image
+    breakpoint: Option<u64> = .None
+    watch: Option<u64> = .None
+    checkpoint: Option<Checkpoint> = .None
+    skip_break: bool = false
+    spent: u64 = 0
+}
+
+pub fn debugger(image: Image) -> Debugger fails { Problem } {
+    Debugger { board: boot(image.words)?, image: image.clone() }
+}
+
+fn next_event(board: Machine) -> str {
+    if board.stop != "" { return "stopped" }
+    if board.serial.stalled { return "input" }
+    if board.timer.pending && (board.irq.enabled || board.user.active) { return "interrupt" }
+    if board.irq.waiting { return "waiting" }
+    "fetch"
+}
+
+fn position(d: Debugger) -> str {
+    let board = d.board
+    let pc = board.cpu.pc
+    let prefix = "cycle=${board.cycles} pc=${hex4(pc)}"
+    let event = next_event(board)
+    if event != "fetch" { return "$prefix $event" }
+    let base = if board.user.active { board.user.base } else { 0u64 }
+    let size = if board.user.active { board.user.size } else { RAM_WORDS }
+    if pc >= size { return "$prefix unmapped" }
+    let at = base + pc
+    let more = pc + 1 < size
+    let imm = if more { board.ram[at + 1] } else { 0u64 }
+    let item = decode(pc, board.ram[at], imm, more)
+    if board.user.active { prefix.push(" base=${hex4(base)}") }
+    if at < d.image.lines.len() && d.image.lines[at] != 0 { prefix.push(" line=${d.image.lines[at]}") }
+    if at >= d.image.words.len() || board.ram[at] != d.image.words[at] ||
+        (item.length == 2 && (at + 1 >= d.image.words.len() || imm != d.image.words[at + 1])) {
+        prefix.push(" changed")
+    }
+    "$prefix ${item.text}"
+}
+
+fn debug_stop(d: Debugger, reason: str) -> str {
+    if d.board.stop != "" { return "${d.board.stop} ${position(d)}" }
+    if d.board.serial.stalled { return "input ${position(d)}" }
+    "$reason ${position(d)}"
+}
+
+fn advance_debug(mut d: Debugger, count: u64, trace: bool, single: bool) -> str fails { Problem } {
+    let rows: Vec<str> = []
+    let reason = if single { "step" } else { "limit" }
+    for i in 0..count {
+        if d.board.stop != "" || d.board.serial.stalled { break }
+        if d.spent >= 100000 { fail Problem { why: "debug session exhausted 100000 cycles" } }
+        if !single && !d.skip_break && d.breakpoint is .Some(address) {
+            if !d.board.user.active && d.board.cpu.pc == address && next_event(d.board) == "fetch" {
+                d.skip_break = true
+                reason = "break"
+                break
+            }
+        }
+        d.skip_break = false
+        if trace { rows.push(position(d)) }
+        let before: u64 = 0
+        if d.watch is .Some(address) { before = peek(d.board, address)? }
+        step(mut d.board)
+        d.spent += 1
+        if d.watch is .Some(address) {
+            let after = peek(d.board, address)?
+            if before != after {
+                reason = "watch ${hex4(address)} ${hex4(before)} -> ${hex4(after)}"
+                break
+            }
+        }
+    }
+    rows.push(debug_stop(d, reason))
+    std.text.join(rows, "\n")
+}
+
+fn inspect_memory(d: Debugger, args: str) -> str fails { Problem } {
+    let pair = args.split_once(" ") ?? fail Problem { why: "expected mem ADDRESS COUNT" }
+    let address = literal(pair.before, d.image.symbols)?
+    let count = budget(pair.after)?
+    if count > 32 || address + count > 65536 { fail Problem { why: "invalid memory range" } }
+    let words: Vec<str> = []
+    for i in 0..count { words.push(hex4(peek(d.board, address + i)?)) }
+    let values = std.text.join(words, " ")
+    "${hex4(address)}  $values"
+}
