@@ -1,6 +1,6 @@
 namespace firefly
 
-const USAGE: str = "usage: firefly hex CYCLES WORD..."
+const USAGE: str = "usage: firefly asm FILE\n       firefly run FILE [CYCLES]\n       firefly hex CYCLES WORD..."
 
 fn budget(text: str) -> u64 fails { Problem } {
     let n = std.text.parse_u64(text) ?? fail Problem { why: "expected decimal cycle count" }
@@ -8,25 +8,50 @@ fn budget(text: str) -> u64 fails { Problem } {
     n
 }
 
-fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio } fails { Problem } {
-    if args.len() == 1 && args[0] == "--help" {
-        std.sys.Stdio.println(USAGE)
-        return 0u8
-    }
-    if args.len() < 3 || args[0] != "hex" { fail Problem { why: USAGE } }
-    let limit = budget(args[1])?
-    let words: Vec<u64> = []
-    for i in 2..args.len() { words.push(parse_hex(args[i])?) }
+fn read_source(path: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if std.sys.Fs.stat(path)?.len > 65536 { fail Problem { why: "source exceeds 64 KiB" } }
+    std.sys.Fs.read_text(path)?
+}
+
+fn execute(words: Vec<u64>, limit: u64) -> u8 needs { std.sys.Stdio } fails { Problem } {
     let board = boot(words)?
     run(mut board, limit)
     std.sys.Stdio.println(report(board))
     if board.stop == "halt" { 0u8 } else if board.stop == "" { 3u8 } else { 1u8 }
 }
 
+fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if args.len() == 1 && args[0] == "--help" {
+        std.sys.Stdio.println(USAGE)
+        return 0u8
+    }
+    if args.len() < 2 { fail Problem { why: USAGE } }
+    if args[0] == "hex" && args.len() >= 3 {
+        let limit = budget(args[1])?
+        let words: Vec<u64> = []
+        for i in 2..args.len() { words.push(parse_hex(args[i])?) }
+        return execute(words, limit)?
+    }
+    if args[0] == "run" && args.len() <= 3 {
+        let limit = if args.len() == 3 { budget(args[2])? } else { 10000u64 }
+        let image = assemble(read_source(args[1])?)?
+        return execute(image.words, limit)?
+    }
+    if args[0] == "asm" && args.len() == 2 {
+        let image = assemble(read_source(args[1])?)?
+        let fields: Vec<str> = []
+        for word in image.words { fields.push(hex4(word)) }
+        std.sys.Stdio.println(std.text.join(fields, " "))
+        return 0u8
+    }
+    fail Problem { why: USAGE }
+}
+
 pub fn main() -> u8 {
-    provide { std.sys.SystemStdio, std.sys.SystemEnv } {
+    provide { std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemFs } {
         try { dispatch(std.os.args())? } catch {
             Problem { why } => { std.sys.Stdio.eprintln("firefly: $why"); 2u8 },
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("firefly: $path: $kind"); 2u8 },
         }
     }
 }

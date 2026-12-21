@@ -38,3 +38,18 @@ Flag bits 0 through 3 are zero (Z), negative (N), carry (C) and signed overflow 
 | 5 | bmi | N | d | bls | !C or Z |
 | 6 | bpl | !N | e | bhi | C and !Z |
 | 7 | bvs | V | f | | reserved |
+
+## Assembly
+
+Use one operation per line, lower-case mnemonics, registers r0 through r7 and commas between operands. A label ends in a colon and may share a line with an operation. Symbols are case sensitive and contain up to 64 ASCII letters, digits or underscores, starting with a letter or underscore. A semicolon starts an end-of-line remark.
+
+Operands accept decimal, 0x hexadecimal and 0b binary integers or symbols. You may negate the first term, add or subtract one other term and use forward references for instruction operands and emitted data. Values range from −32768 through 65535. Signed fields check the mathematical value before encoding. The assembler treats a branch operand as the destination address and checks its displacement from the following word (−128 through +127). Jump, call and branch targets must lie in RAM.
+
+- `.equ LIMIT, 16` defines a constant.
+- `.org 0x100` advances the cursor, filling gaps before subsequent data with zero.
+- `.word 1, -2, start` emits one word per expression.
+- `.fill 32, 0` repeats a word a positive number of times.
+
+Define symbols before using them in a constant, origin or fill count. The image may occupy all of RAM. Source files are limited to 64 KiB with 1024 bytes per line.
+
+Use `ret` for `jr r7`. The two-word immediate mnemonics for arithmetic and logic are addw, subi, cmpi, andi, ori, xori, shli, shri, sari, muli, adci, sbci, roli and rori. Use `addi r0, -1` for a compact signed addend (−256 through +255), or `addw r0, 0xffff` for a full word. Indexed operands look like `ld r0, r1, -2` and take offsets from −32 through +31.

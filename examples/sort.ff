@@ -1,0 +1,33 @@
+    li r5, data
+    li r1, end
+    call sort
+    lda r0, data
+    lda r1, end-1
+    halt
+
+sort:
+    mov r0, r5
+next:
+    addi r0, 1
+    cmp r0, r1
+    bcs done
+    ld r2, r0, 0
+    mov r3, r0
+shift:
+    cmp r3, r5
+    beq insert
+    ld r4, r3, -1
+    cmp r4, r2
+    ble insert
+    st r4, r3, 0
+    addi r3, -1
+    bra shift
+insert:
+    st r2, r3, 0
+    bra next
+done:
+    ret
+
+.org 64
+data: .word 10, -111, 6, 32767, -4, 0, 1, -32768
+end:

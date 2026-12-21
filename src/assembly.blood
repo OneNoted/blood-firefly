@@ -1,0 +1,116 @@
+namespace firefly
+
+pub struct Image {
+    words: Vec<u64> = []
+    lines: Vec<u64> = []
+    symbols: Map<str, i64> = Map.new()
+}
+
+struct Statement {
+    line: u64
+    address: u64
+    name: str
+    args: Vec<str> = []
+    base: u64 = 0
+    count: u64 = 1
+}
+
+struct Layout {
+    cursor: u64 = 0
+    symbols: Map<str, i64> = Map.new()
+    rows: Vec<Statement> = []
+}
+
+fn define(mut plan: Layout, name: str, value: i64) fails { Problem } {
+    if !identifier(name) { fail Problem { why: "invalid symbol $name" } }
+    if plan.symbols.contains(name) { fail Problem { why: "duplicate symbol $name" } }
+    plan.symbols.insert(name.clone(), value)
+}
+
+fn layout(mut plan: Layout, raw: str, line: u64) fails { Problem } {
+    if raw.len > 1024 { fail Problem { why: "line exceeds 1024 bytes" } }
+    let text = raw.trim()
+    if text.split_once(";") is .Some(part) { text = part.before.trim() }
+    if text.split_once(":") is .Some(pair) {
+        if plan.cursor >= RAM_WORDS { fail Problem { why: "label outside RAM" } }
+        define(mut plan, pair.before.trim(), plan.cursor.to_i64())?
+        text = pair.after.trim()
+    }
+    if text == "" { return }
+    let i: u64 = 0
+    while i < text.len && text.byte(i) != ' ' && text.byte(i) != '\t' { i += 1 }
+    let row = Statement { line, address: plan.cursor, name: text[0..i].clone() }
+    let body = text[i..text.len].trim()
+    if body != "" {
+        for arg in body.split(",") {
+            if arg.trim() == "" { fail Problem { why: "empty operand" } }
+            row.args.push(arg.trim())
+        }
+    }
+    if row.name == ".equ" {
+        arity(row, 2)?
+        let value = expression(row.args[1], plan.symbols)?
+        define(mut plan, row.args[0], value)?
+        return
+    }
+    if row.name == ".org" {
+        arity(row, 1)?
+        let origin = target(row.args[0], plan.symbols)?
+        if origin < plan.cursor { fail Problem { why: "origin moves backwards" } }
+        plan.cursor = origin
+        return
+    }
+    if row.name == ".word" {
+        if row.args.len() == 0 { fail Problem { why: "expected data" } }
+        row.count = row.args.len()
+    } else if row.name == ".fill" {
+        arity(row, 2)?
+        let count = expression(row.args[0], plan.symbols)?
+        if count < 1 { fail Problem { why: "expected positive fill count" } }
+        row.count = count.to_u64()
+    } else {
+        row.base = opcode(row.name)?
+        if extended(row.base >> 12) { row.count = 2 }
+    }
+    plan.cursor += row.count
+    if plan.cursor > RAM_WORDS { fail Problem { why: "image exceeds RAM" } }
+    plan.rows.push(move row)
+}
+
+fn emit(mut image: Image, row: Statement) fails { Problem } {
+    while image.words.len() < row.address {
+        image.words.push(0)
+        image.lines.push(0)
+    }
+    if row.name == ".word" {
+        for arg in row.args { image.words.push(literal(arg, image.symbols)?) }
+    } else if row.name == ".fill" {
+        let value = literal(row.args[1], image.symbols)?
+        for i in 0..row.count { image.words.push(value) }
+    } else {
+        let word = encode(row, image.symbols)?
+        image.words.push(word)
+        if row.count == 2 { image.words.push(literal(row.args[1], image.symbols)?) }
+    }
+    for i in 0..row.count { image.lines.push(row.line) }
+}
+
+pub fn assemble(source: str) -> Image fails { Problem } {
+    if source.len > 65536 { fail Problem { why: "source exceeds 64 KiB" } }
+    let plan = Layout {}
+    let line: u64 = 0
+    for raw in source.split("\n") {
+        line += 1
+        try { layout(mut plan, raw, line)? } catch {
+            Problem { why } => fail Problem { why: "line $line: $why" },
+        }
+    }
+    if plan.rows.len() == 0 { fail Problem { why: "empty image" } }
+    let image = Image { symbols: move plan.symbols }
+    for row in plan.rows {
+        try { emit(mut image, row)? } catch {
+            Problem { why } => fail Problem { why: "line ${row.line}: $why" },
+        }
+    }
+    image
+}

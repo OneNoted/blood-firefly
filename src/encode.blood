@@ -1,0 +1,68 @@
+namespace firefly
+
+const ALU_NAMES: [str; 16] = ["mov", "add", "sub", "cmp", "and", "or", "xor", "shl", "shr", "sar", "mul", "adc", "sbc", "not", "rol", "ror"]
+const IMMEDIATE_NAMES: [str; 16] = ["", "addw", "subi", "cmpi", "andi", "ori", "xori", "shli", "shri", "sari", "muli", "adci", "sbci", "", "roli", "rori"]
+const BRANCH_NAMES: [str; 15] = ["bra", "beq", "bne", "bcs", "bcc", "bmi", "bpl", "bvs", "bvc", "blt", "bge", "ble", "bgt", "bls", "bhi"]
+
+fn opcode(name: str) -> u64 fails { Problem } {
+    match name {
+        "halt" => 0,
+        "nop" => 1,
+        "li" => 0x2000,
+        "addi" => 0x3000,
+        "ld" => 0x4000,
+        "st" => 0x5000,
+        "lda" => 0x6000,
+        "sta" => 0x7000,
+        "jmp" => 0x9000,
+        "call" => 0xa000,
+        "jr" => 0xb000,
+        "ret" => 0xbe00,
+        "push" => 0xc000,
+        "pop" => 0xc001,
+        _ => {
+            for i in 0..16 {
+                if name == ALU_NAMES[i] { return 0x1000 + i }
+                if name == IMMEDIATE_NAMES[i] { return 0xe000 + i }
+                if i < 15 && name == BRANCH_NAMES[i] { return 0x8000 + i * 256 }
+            }
+            fail Problem { why: "unknown operation $name" }
+        },
+    }
+}
+
+fn reg(text: str) -> u64 fails { Problem } {
+    if text.len != 2 || text.byte(0) != 'r' || text.byte(1) < '0' || text.byte(1) > '7' {
+        fail Problem { why: "expected r0..r7, found $text" }
+    }
+    (text.byte(1) - '0').to_u64()
+}
+
+fn arity(row: Statement, count: u64) fails { Problem } {
+    if row.args.len() != count { fail Problem { why: "${row.name} expects $count operands" } }
+}
+
+fn encode(row: Statement, symbols: Map<str, i64>) -> u64 fails { Problem } {
+    let op = row.base >> 12
+    if op == 0 || row.name == "ret" {
+        arity(row, 0)?
+        return row.base
+    }
+    if op == 8 || op == 9 || op == 10 {
+        arity(row, 1)?
+        let address = target(row.args[0], symbols)?
+        if op != 8 { return row.base + address }
+        let delta = address.to_i64() - row.address.to_i64() - 1
+        return row.base + displacement(delta, 256, "branch")?
+    }
+    if op == 11 || op == 12 { arity(row, 1)? }
+    else if op == 4 || op == 5 { arity(row, 3)? }
+    else { arity(row, 2)? }
+    let dst = reg(row.args[0])?
+    let word = row.base + dst * 512
+    if op == 1 || op == 4 || op == 5 { word += reg(row.args[1])? * 64 }
+    if op == 3 { word += displacement(expression(row.args[1], symbols)?, 512, "addend")? }
+    if op == 4 || op == 5 { word += displacement(expression(row.args[2], symbols)?, 64, "offset")? }
+    if !legal(word) { fail Problem { why: "reserved encoding ${hex4(word)}" } }
+    word
+}

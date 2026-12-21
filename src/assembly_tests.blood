@@ -1,0 +1,61 @@
+namespace firefly
+
+fn assembly_error(source: str) -> str {
+    try {
+        let _ = assemble(source)?
+        ""
+    } catch { Problem { why } => why }
+}
+
+test "relocate code and data with exact line numbers and little loops" {
+    let image = assemble(".equ N, 2\nli r1, table+1\nli r2, N\nloop: ld r3, r1, -1\nadd r0, r3\naddi r1, 1\naddi r2, -1\nbne loop\nhalt\n.org 12\ntable: .word 0x1234, 0b1100\n")?
+    let reference: Vec<u64> = [0x2200, 13, 0x2400, 2, 0x467f, 0x10c1, 0x3201, 0x35ff, 0x82fb, 0, 0, 0, 0x1234, 12]
+    assert image.words.len() == reference.len()
+    for i in 0..reference.len() { assert image.words[i] == reference[i] }
+    assert image.lines[1] == 2
+    assert image.lines[10] == 0
+    assert image.lines[13] == 11
+    let board = boot(image.words)?
+    run(mut board, 15)
+    assert board.stop == "halt"
+    assert board.cpu.r[0] == 0x1240
+}
+
+test "validate branch range from the following word in both directions" {
+    let image = assemble("start: bra far\n.org 127\nbne start\nfar: halt")?
+    assert image.words[0] == 0x807f
+    assert image.words[127] == 0x8280
+    assert assembly_error("bra far\n.org 129\nfar: halt") == "line 1: branch out of range"
+    assert assembly_error("start: nop\n.org 128\nbra start") == "line 3: branch out of range"
+}
+
+test "check signed fields before truncation and reject ambiguous registers" {
+    let image = assemble("addi r1, -256\naddi r7, 255\nld r3, r2, -32\nst r0, r0, 31\n.word -32768, 65535")?
+    assert image.words[0] == 0x3300
+    assert image.words[1] == 0x3eff
+    assert image.words[2] == 0x46a0
+    assert image.words[3] == 0x501f
+    assert image.words[4] == 32768
+    for bad in ["addi r0, 256", "addi r2, -257", "st r0, r1, -33", "ld r0, r1, 32", "jmp 4096", "call -1", "li r0, 65536", ".word -32769", "pop r6", "jr r8", "mov r1, r00"] {
+        assert assembly_error(bad).starts_with("line 1:")
+    }
+}
+
+test "report bad symbols, layouts and syntax at their source" {
+    assert assembly_error("nop\njmp missing") == "line 2: unknown symbol missing"
+    assert assembly_error(".equ x, 12\nx: halt") == "line 2: duplicate symbol x"
+    assert assembly_error("halt\n.org 0") == "line 2: origin moves backwards"
+    assert assembly_error(".org 4095\nli r2, 1") == "line 2: image exceeds RAM"
+    for bad in ["", "only:", "9x: halt", ".word 1,", "li r1 22", "halt r0", "mov r0,, r1", "push", ".fill 0, 4", ".fill 4097, 0", "li r0, 0x", "li r0, 0b02", ".word 3+7+9", "waiter"] {
+        assert assembly_error(bad) != ""
+    }
+}
+
+test "fill accepts a forward value and symbols keep their sign" {
+    let image = assemble(".equ DELTA, -1\njmp start\n.fill 3, start\nstart:\tli r4, DELTA\naddi r4, DELTA\nhalt")?
+    for i in 1..4 { assert image.words[i] == 4 }
+    let board = boot(image.words)?
+    run(mut board, 4)
+    assert board.cpu.r[4] == 65534
+    assert board.stop == "halt"
+}

@@ -1,0 +1,29 @@
+    li r0, 56789
+    li r1, 123
+    call divide
+    halt
+
+divide:
+    cmpi r1, 0
+    beq undefined
+    li r2, 0
+    li r3, 0
+    li r4, 16
+bit:
+    shli r2, 1
+    shli r0, 1
+    adc r3, r3
+    bcs reduce
+    cmp r3, r1
+    bcc advance
+reduce:
+    sub r3, r1
+    ori r2, 1
+advance:
+    addi r4, -1
+    bne bit
+    ret
+undefined:
+    li r2, -1
+    mov r3, r0
+    ret
