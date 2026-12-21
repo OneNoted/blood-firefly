@@ -1,0 +1,76 @@
+namespace firefly
+
+pub fn tools_source() -> str {
+    let source = user_abi()
+    source.push("""
+    next:
+        svc RECV
+        cmpi r0, 0
+        beq done
+        cmpi r0, 1
+        beq processes
+        cmpi r0, 2
+        beq time
+        li r0, lantern
+        svc SCAN
+        jmp reply
+    time:
+        svc TICKS
+        call decimal
+        li r0, 10
+        svc PUT
+    reply:
+        li r0, 1
+        li r1, 0
+        svc SEND
+        jmp next
+    done:
+        svc EXIT
+
+    processes:
+        li r0, header
+        call puts
+        li r5, 1
+    process:
+        mov r0, r5
+        svc QUERY
+        cmpi r0, -1
+        beq reply
+        push r3
+        push r2
+        push r0
+        mov r0, r5
+        addi r0, 48
+        svc PUT
+        li r0, 32
+        svc PUT
+        pop r0
+        addw r0, names-1
+        ld r0, r0, 0
+        call puts
+        li r0, 32
+        svc PUT
+        pop r0
+        call decimal
+        li r0, 32
+        svc PUT
+        pop r0
+        call decimal
+        li r0, 10
+        svc PUT
+        addi r5, 1
+        bra process
+
+    names: .word ready, exited, fault, recv, sleeping, timed
+    ready: .asciz "ready"
+    exited: .asciz "exit"
+    fault: .asciz "fault"
+    recv: .asciz "recv"
+    sleeping: .asciz "sleep"
+    timed: .asciz "timed"
+    header: .asciz "pid state turns ins\\n"
+    lantern: .word 24, 36, 126, 66, 90, 90, 66, 126
+    """)
+    source.push(user_output())
+    source
+}
