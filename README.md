@@ -34,3 +34,9 @@ mise run run -- dis 2000 0003 31ff 82fe 0000
 ```
 
 A listing prints the address, encoded words, decoded operands and original line number in brackets. It skips unoccupied addresses and marks explicit data. Raw disassembly has no source map, so it decodes linearly, preserving illegal words and incomplete instructions as `.word`. Its output can be assembled again.
+
+## Verification
+
+`mise run test` checks the package and runs the native Blood tests. With Python 3 installed, `python3 tests/verify.py` also compares division and every branch condition with independent arithmetic, round-trips the example images through the CLI and checks exit statuses.
+
+Read the [v0.1.0 release notes](docs/releases/v0.1.0.md).
