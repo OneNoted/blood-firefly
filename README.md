@@ -25,3 +25,12 @@ mise run run -- run examples/sort.ff 500
 ```
 
 The assembler prints words suitable for `hex`. The `run` command loads them directly, with a default budget of 10000 cycles. The [division routine](examples/divmod.ff) divides 56789 by 123, leaving the quotient 01cd in r2 and the remainder 0056 in r3. The [insertion sort](examples/sort.ff) orders signed words in RAM and returns the minimum and maximum in r0 and r1.
+
+## Inspect a program
+
+```sh
+mise run run -- list examples/sort.ff
+mise run run -- dis 2000 0003 31ff 82fe 0000
+```
+
+A listing prints the address, encoded words, decoded operands and original line number in brackets. It skips unoccupied addresses and marks explicit data. Raw disassembly has no source map, so it decodes linearly, preserving illegal words and incomplete instructions as `.word`. Its output can be assembled again.

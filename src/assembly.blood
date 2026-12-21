@@ -3,6 +3,7 @@ namespace firefly
 pub struct Image {
     words: Vec<u64> = []
     lines: Vec<u64> = []
+    code: Vec<bool> = []
     symbols: Map<str, i64> = Map.new()
 }
 
@@ -81,6 +82,7 @@ fn emit(mut image: Image, row: Statement) fails { Problem } {
     while image.words.len() < row.address {
         image.words.push(0)
         image.lines.push(0)
+        image.code.push(false)
     }
     if row.name == ".word" {
         for arg in row.args { image.words.push(literal(arg, image.symbols)?) }
@@ -92,7 +94,10 @@ fn emit(mut image: Image, row: Statement) fails { Problem } {
         image.words.push(word)
         if row.count == 2 { image.words.push(literal(row.args[1], image.symbols)?) }
     }
-    for i in 0..row.count { image.lines.push(row.line) }
+    for i in 0..row.count {
+        image.lines.push(row.line)
+        image.code.push(i == 0 && !row.name.starts_with("."))
+    }
 }
 
 pub fn assemble(source: str) -> Image fails { Problem } {

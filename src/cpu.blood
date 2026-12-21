@@ -17,13 +17,17 @@ pub struct Machine {
 
 pub struct Problem { why: str }
 
-pub fn boot(words: Vec<u64>) -> Machine fails { Problem } {
+fn check_words(words: Vec<u64>) fails { Problem } {
     if words.len() == 0 || words.len() > RAM_WORDS { fail Problem { why: "expected 1..4096 words" } }
-    let board = Machine {}
     for i in 0..words.len() {
         if words[i] > 65535 { fail Problem { why: "word $i exceeds 16 bits" } }
-        board.ram[i] = words[i]
     }
+}
+
+pub fn boot(words: Vec<u64>) -> Machine fails { Problem } {
+    check_words(words)?
+    let board = Machine {}
+    for i in 0..words.len() { board.ram[i] = words[i] }
     board
 }
 

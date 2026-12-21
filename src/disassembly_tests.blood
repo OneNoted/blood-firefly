@@ -1,0 +1,32 @@
+namespace firefly
+
+fn roundtrip(words: Vec<u64>) fails { Problem } {
+    let image = assemble(disassemble(words)?)?
+    assert image.words.len() == words.len()
+    for i in 0..words.len() { assert words[i] == image.words[i] }
+}
+
+test "disassemble instruction families without losing operands or signed fields" {
+    roundtrip([0, 1, 0x2e00, 0xabcd, 0x3100, 0x3eff, 0x4fe0, 0x541f, 0x6200, 123, 0x7400, 3, 0x9000, 0xafff, 0xbc00, 0xbe00, 0xcc00, 0xce01])?
+    let words: Vec<u64> = []
+    for i in 0..16 {
+        words.push(0x1b80 + i)
+        if i != 0 && i != 13 {
+            words.push(0xec00 + i)
+            words.push(0x8001)
+        }
+        if i < 15 { words.push(0x80ff + 256 * i) }
+    }
+    roundtrip(words)?
+}
+
+test "illegal words, out-of-RAM branches and missing extensions stay data" {
+    let words: Vec<u64> = [0x80fe, 0x8f11, 0xcc01, 0x6001, 0xf000, 0x6200]
+    assert disassemble(words)? == ".word 0x80fe\n.word 0x8f11\n.word 0xcc01\n.word 0x6001\n.word 0xf000\n.word 0x6200"
+    roundtrip(words)?
+}
+
+test "listing keeps data looking like opcodes and skips unused addresses" {
+    let image = assemble("li r0, 7\n.org 4\n.word 0x2000, 0\nhalt")?
+    assert listing(image) == "0000  2000 0007  li r0, 0x0007  [1]\n0004  2000       .word 0x2000  [3]\n0005  0000       .word 0x0000  [3]\n0006  0000       halt  [4]"
+}
