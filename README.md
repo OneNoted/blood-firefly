@@ -25,6 +25,18 @@ mise run run -- shell
 
 The [shell](docs/shell.md) and its diagnostics service are two isolated guest programs. Use one quoted argument per command, pipe in a script, or run without arguments for a live prompt.
 
+## Keep data between boots
+
+```sh
+mise run run -- disk new field.img
+mise run run -- shell --disk field.img 'put note first light' ls
+mise run run -- shell --ro field.img 'cat note'
+mise run run -- os 10000 --disk field.img examples/os/boots.ff
+mise run run -- disk check field.img
+```
+
+The [disk guide](docs/storage.md) explains the 2 KiB volume, recovery and writeback rules. The guest kernel manages seven files of up to 64 words each. Run the [boot counter](examples/os/boots.ff) twice to see its value increase. Without a disk path each boot has fresh media.
+
 ## Boot the operating system
 
 ```sh
@@ -74,10 +86,10 @@ mise run run -- panel examples/embers.ff 400
 mise run run -- wave examples/rule30.ff 500 > rule30.vcd
 ```
 
-The [device guide](docs/devices.md) covers the serial port, interrupt controller, periodic timer and multiplexed LED matrix. The guest drives individual row and column signals. Firefly integrates their on-time to display a frame and can export transitions for a logic analyzer.
+The [device guide](docs/devices.md) covers the serial port, interrupt controller, periodic timer, disk controller and multiplexed LED matrix. The guest drives individual row and column signals. Firefly integrates their on-time to display a frame and can export transitions for a logic analyzer.
 
 ## Verification
 
-`mise run test` checks the package and runs the native Blood tests. With Python 3 installed, `mise run oracle` compares division and every branch condition against independent arithmetic, round-trips the example images, checks exit statuses reconstructs display frames, serial traffic and interrupt timing from VCD transitions, and compares task scheduling with an independent model.
+`mise run test` checks the package and runs the native Blood tests. With Python 3 installed, `mise run oracle` compares division and branch conditions against independent arithmetic, round-trips example images and checks exit statuses. It also reconstructs display frames, serial traffic and interrupt timing from VCD transitions, models scheduling, exercises the shell and debugger and checks complete disk images byte for byte.
 
-Read the release notes for [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
+Read the release notes for [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
