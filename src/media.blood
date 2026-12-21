@@ -1,0 +1,71 @@
+namespace firefly
+
+pub fn encode_volume(disk: Drive) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    for i in 0..1024 {
+        let word = disk.media[i]
+        bytes.push((word & 255).to_u8())
+        bytes.push((word >> 8).to_u8())
+    }
+    bytes
+}
+
+pub fn decode_volume(bytes: [u8]) -> Drive fails { Problem } {
+    if bytes.len != DISK_BYTES { fail Problem { why: "expected a 2048-byte disk image" } }
+    let disk = Drive {}
+    for i in 0..1024 {
+        disk.media[i] = bytes[2 * i].to_u64() | (bytes[2 * i + 1].to_u64() << 8)
+    }
+    disk
+}
+
+fn read_media(path: str) -> Drive needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let stat = std.sys.Fs.stat(path)?
+    if stat.kind != std.sys.FileKind.File || stat.len != DISK_BYTES {
+        fail Problem { why: "expected a regular 2048-byte disk image" }
+    }
+    let bytes = std.sys.Fs.read(path)?
+    decode_volume(bytes.view_of())?
+}
+
+fn create_media(path: str, disk: Drive) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = encode_volume(disk)
+    let output = std.sys.Fs.open(path, .CreateNew)?
+    try { std.sys.Fs.write_all(output, bytes.view_of())? } catch {
+        error => { let _ = try std.sys.Fs.close(move output); fail error },
+    }
+    std.sys.Fs.close(move output)?
+}
+
+fn describe_volume(directory: Catalog) -> str {
+    let state = if directory.degraded { "degraded" } else { "ok" }
+    let rows: Vec<str> = [
+        "$state catalog=${directory.active} generation=${directory.generation} files=${directory.files.len()}/7",
+    ]
+    for file in directory.files {
+        rows.push("slot=${file.slot} sector=${file.sector} words=${file.length} ${file.name}")
+    }
+    std.text.join(rows, "\n")
+}
+
+fn disk_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    if args.len() == 3 && args[1] == "new" {
+        let disk = format_volume()
+        create_media(args[2], disk)?
+        std.sys.Stdio.println(describe_volume(catalog(disk)?))
+        return 0u8
+    }
+    if args.len() == 3 && args[1] == "check" {
+        let directory = catalog(read_media(args[2])?)?
+        std.sys.Stdio.println(describe_volume(directory))
+        return 0u8
+    }
+    if args.len() == 4 && args[1] == "recover" {
+        let result = recover_volume(read_media(args[2])?)?
+        let directory = catalog(result)?
+        create_media(args[3], result)?
+        std.sys.Stdio.println(describe_volume(directory))
+        return 0u8
+    }
+    fail Problem { why: "expected disk new FILE, disk check FILE or disk recover FILE OUT" }
+}

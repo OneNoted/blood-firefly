@@ -1,0 +1,87 @@
+namespace firefly
+
+fn sample_volume() -> Drive {
+    let disk = format_volume()
+    disk.media[2] = 97
+    disk.media[8] = 2
+    disk.media[9] = 0x0202
+    disk.media[128] = 0x1234
+    disk.media[129] = 0xefce
+    seal_catalog(mut disk, 0)
+    disk
+}
+
+fn volume_error(disk: Drive) -> str {
+    try {
+        let _ = catalog(disk)?
+        ""
+    } catch { Problem { why } => why }
+}
+
+test "decode fixed little-endian media and choose zero after generation 65535" {
+    let disk = sample_volume()
+    let bytes = encode_volume(disk)
+    assert bytes.len() == 2048
+    assert bytes[0] == 0x16
+    assert bytes[1] == 0xf5
+    assert bytes[256] == 0x34
+    assert bytes[257] == 0x12
+    let restored = decode_volume(bytes.view_of())?
+    let directory = catalog(restored)?
+    assert directory.active == 0
+    assert directory.generation == 0
+    assert directory.files.len() == 1
+    assert directory.files[0].name == "a"
+    assert directory.files[0].sector == 2
+    assert directory.files[0].length == 2
+    assert !directory.degraded
+    let error = try { let _ = decode_volume(bytes[0..2047])?; "" } catch { Problem { why } => why }
+    assert error != ""
+}
+
+test "reject checksummed but malformed entries and duplicate names" {
+    for index in [3, 5, 6, 8, 24, 58, 62] {
+        let disk = sample_volume()
+        disk.media[index] = 0x100
+        seal_catalog(mut disk, 0)
+        assert volume_error(disk) != ""
+    }
+    let disk = sample_volume()
+    disk.media[10] = 97
+    seal_catalog(mut disk, 0)
+    assert volume_error(disk) == "duplicate name a"
+    let stray = sample_volume()
+    stray.media[16] = 1
+    seal_catalog(mut stray, 0)
+    assert volume_error(stray) == "nonempty unused slot 1"
+}
+
+test "validate both the content sum and zero padding before exposing files" {
+    let disk = sample_volume()
+    disk.media[129] = 0
+    assert volume_error(disk) == "data checksum for a"
+    let padding = sample_volume()
+    padding.media[130] = 9
+    assert volume_error(padding) == "data padding for a"
+    let repaired = recover_volume(disk)?
+    assert catalog(repaired)?.files.len() == 0
+    assert !catalog(repaired)?.degraded
+    assert repaired.media[128] == 0
+    assert disk.media[128] == 0x1234
+}
+
+test "recover a single sound directory but reject unordered valid generations" {
+    let disk = sample_volume()
+    disk.media[64] = 0
+    assert catalog(disk)?.degraded
+    let repaired = recover_volume(disk)?
+    assert catalog(repaired)?.files[0].name == "a"
+    assert repaired.media[129] == 0xefce
+    assert !catalog(repaired)?.degraded
+    disk.media[0] = 0
+    assert volume_error(disk) == "no valid catalog"
+    let ambiguous = sample_volume()
+    ambiguous.media[65] = 3
+    seal_catalog(mut ambiguous, 1)
+    assert volume_error(ambiguous) == "ambiguous catalog generations"
+}

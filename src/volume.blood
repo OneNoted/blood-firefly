@@ -1,0 +1,132 @@
+namespace firefly
+
+const CATALOG_MAGIC: u64 = 0xf516
+const FILE_SLOTS: u64 = 7
+const DISK_BYTES: u64 = 2048
+
+pub struct FileEntry {
+    name: str
+    slot: u64
+    sector: u64
+    length: u64
+}
+
+pub struct Catalog {
+    active: u64
+    generation: u64
+    degraded: bool = false
+    files: Vec<FileEntry> = []
+}
+
+fn word_sum(disk: Drive, start: u64, count: u64) -> u64 {
+    let sum: u64 = 0
+    for i in 0..count { sum += disk.media[start + i] }
+    sum & 65535
+}
+
+fn seal_catalog(mut disk: Drive, copy: u64) {
+    let start = copy * SECTOR_WORDS
+    let sum = word_sum(disk, start, 63)
+    disk.media[start + 63] = (65536 - sum) & 65535
+}
+
+pub fn format_volume() -> Drive {
+    let disk = Drive {}
+    for copy in 0..2 {
+        disk.media[copy * SECTOR_WORDS] = CATALOG_MAGIC
+        disk.media[copy * SECTOR_WORDS + 1] = (65536 - copy) & 65535
+        seal_catalog(mut disk, copy)
+    }
+    disk
+}
+
+fn header_ok(disk: Drive, copy: u64) -> bool {
+    let start = copy * SECTOR_WORDS
+    disk.media[start] == CATALOG_MAGIC && word_sum(disk, start, SECTOR_WORDS) == 0
+}
+
+fn choose_catalog(disk: Drive, first: bool, second: bool) -> u64 fails { Problem } {
+    if !first && !second { fail Problem { why: "no valid catalog" } }
+    if !second { return 0 }
+    if !first { return 1 }
+    let distance = (65536 + disk.media[1] - disk.media[65]) & 65535
+    if distance == 1 { return 0 }
+    if distance == 65535 { return 1 }
+    fail Problem { why: "ambiguous catalog generations" }
+}
+
+fn file_name(disk: Drive, index: u64) -> str fails { Problem } {
+    let name = ""
+    for i in 0..6 {
+        let c = disk.media[index + i]
+        if c == 0 { continue }
+        if name.len != i || c < 33 || c > 126 { fail Problem { why: "invalid file name" } }
+        name.push_byte(c.to_u8())
+    }
+    name
+}
+
+fn parse_catalog(disk: Drive, active: u64) -> Catalog fails { Problem } {
+    let start = active * SECTOR_WORDS
+    let result = Catalog { active, generation: disk.media[start + 1] }
+    for i in 58..63 {
+        if disk.media[start + i] != 0 { fail Problem { why: "reserved catalog words" } }
+    }
+    for slot in 0..FILE_SLOTS {
+        let index = start + 2 + slot * 8
+        let name = file_name(disk, index)?
+        let meta = disk.media[index + 6]
+        let sum = disk.media[index + 7]
+        if name == "" {
+            if meta != 0 || sum != 0 { fail Problem { why: "nonempty unused slot $slot" } }
+            continue
+        }
+        for file in result.files {
+            if file.name == name { fail Problem { why: "duplicate name $name" } }
+        }
+        let length = meta & 32767
+        if length > SECTOR_WORDS { fail Problem { why: "invalid length for $name" } }
+        let sector = 2 + 2 * slot + (meta >> 15)
+        let data = sector * SECTOR_WORDS
+        if word_sum(disk, data, length) != sum { fail Problem { why: "data checksum for $name" } }
+        for i in length..SECTOR_WORDS {
+            if disk.media[data + i] != 0 { fail Problem { why: "data padding for $name" } }
+        }
+        result.files.push(FileEntry { name: move name, slot, sector, length })
+    }
+    result
+}
+
+pub fn catalog(disk: Drive) -> Catalog fails { Problem } {
+    let first = header_ok(disk, 0)
+    let second = header_ok(disk, 1)
+    let active = choose_catalog(disk, first, second)?
+    let directory = parse_catalog(disk, active)?
+    directory.degraded = !first || !second
+    directory
+}
+
+fn intact(disk: Drive, copy: u64) -> bool {
+    if !header_ok(disk, copy) { return false }
+    try {
+        let _ = parse_catalog(disk, copy)?
+        true
+    } catch { Problem { .. } => false }
+}
+
+pub fn recover_volume(disk: Drive) -> Drive fails { Problem } {
+    let copy = choose_catalog(disk, intact(disk, 0), intact(disk, 1))?
+    let directory = parse_catalog(disk, copy)?
+    let result = Drive {}
+    for file in directory.files {
+        let data = file.sector * SECTOR_WORDS
+        for i in 0..file.length { result.media[data + i] = disk.media[data + i] }
+    }
+    for target in 0..2 {
+        let start = target * SECTOR_WORDS
+        for i in 0..63 { result.media[start + i] = disk.media[copy * SECTOR_WORDS + i] }
+        result.media[start + 1] = (65536 + directory.generation - target) & 65535
+        seal_catalog(mut result, target)
+    }
+    result
+}
