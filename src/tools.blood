@@ -67,13 +67,14 @@ pub fn tools_source() -> str {
         addi r5, 1
         bra process
 
-    names: .word ready, exited, fault, recv, sleeping, timed
+    names: .word ready, exited, fault, recv, sleeping, timed, joining
     ready: .asciz "ready"
     exited: .asciz "exit"
     fault: .asciz "fault"
     recv: .asciz "recv"
     sleeping: .asciz "sleep"
     timed: .asciz "timed"
+    joining: .asciz "join"
     header: .asciz "pid state turns ins\\n"
     lantern: .word 24, 36, 126, 66, 90, 90, 66, 126
     """)

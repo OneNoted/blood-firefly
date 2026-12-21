@@ -41,6 +41,7 @@ fn position(d: Debugger) -> str {
     let more = pc + 1 < size
     let imm = if more { board.ram[at + 1] } else { 0u64 }
     let item = decode(pc, board.ram[at], imm, more)
+    if pid > d.programs.len() { return "$prefix dynamic ${item.text}" }
     let image = if pid == 0 { d.image } else { d.programs[pid - 1] }
     let index = if pid == 0 { at } else { pc }
     if board.user.active && pid == 0 { prefix.push(" base=${hex4(base)}") }

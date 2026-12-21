@@ -18,6 +18,7 @@ The loader assembles the supervisor at physical zero and copies one to four inde
 | 0600–067f | Four 32-word task records |
 | 0680–06bf | Cached disk catalog |
 | 06c0–06c7 | Active copy, filename and translated buffer address |
+| 06c8–06cc | Four parent links and the dynamic task high-water mark |
 | 0800–0fff | Four 512-word user windows in argument order |
 
 User programs assemble at zero and start with r6 at 0200. Code, stack and writable data share the window. Keep space for the stack when laying out the program. The CPU checks logical addresses on every fetch, load and store. A fault ends just that task. The [instruction set](isa.md#protected-execution) describes the context and fault codes. Try `examples/os/bounds.ff` alongside a normal program.
@@ -37,7 +38,7 @@ PIDs start at 1. Issue `svc` with the decimal number below. Unless stated otherw
 | 4 | Identity | Return the calling PID |
 | 5 | Time | Read the low 16 bits of the cycle counter during service |
 
-Unknown services return ffff. All programs share the serial queues. A guest exit value is a word of application data. The CLI exits with 0 when all tasks exit, 1 for a fault, 2 for invalid input and 3 when the machine budget expires. That budget includes supervisor execution and traps.
+Unknown services return ffff. All programs share the serial queues. A guest exit value is a word of application data. The CLI exits with 0 when all tasks exit, 1 for an uncollected fault, 2 for invalid input and 3 when the machine budget expires. That budget includes supervisor execution and traps.
 
 ## Messages and process inspection
 
@@ -123,3 +124,23 @@ mise run run -- debug-os examples/os/boots.ff -- 'watch 0xff36' go drive go driv
 ```
 
 [The counter](../examples/os/boots.ff) reads a single word, adds one, writes the updated value and prints four hexadecimal digits. The first watch stop shows a completed data write to sector 2. At the second stop the directory write to sector 1 has made this value visible on a new boot.
+
+## Starting and joining tasks
+
+```sh
+mise run run -- os 8000 examples/os/duet.ff
+mise run run -- debug-os examples/os/duet.ff -- 'catch call' go go clear 'break 2:4' go tasks 'regs 2' clear go uart
+```
+
+[The duet](../examples/os/duet.ff) starts a child with the number 21. The child prints `=` and exits with twice its argument. Its parent collects 42 and prints that value as an ASCII character. The combined output is `=*`. The debugger stops after the child has printed, while its parent is blocked in a join.
+
+| Call | Inputs | Outputs |
+| --- | --- | --- |
+| 18, spawn | r0 source address, r1 word count, r2 argument | r0 child PID, ffff for an invalid span, fffe when no slot is free |
+| 19, join | r0 child PID | r0 result, r1 state (2 exited, 3 faulted). Invalid joins return ffff and zero respectively |
+
+The supervisor copies 1–512 words of the caller's memory into a fresh user window starting at logical zero. It clears the rest of the window, the record and mailbox, sets r6 to 512 and starts execution with the argument in r0 and the parent PID in r1. Other registers, PC and flags start at zero. Use relative branches or assemble code for a zero origin. Copying does not relocate absolute addresses.
+
+Only a direct parent can collect a child. Join waits if necessary, leaving other tasks runnable. The waiting parent's state is 7 and senders can still queue messages to it. An exit word may be ffff, so check r1 before interpreting the result. A collected child fault is handled and the OS can exit normally. An uncollected fault still makes the OS fail.
+
+The four windows include the boot tasks. Only a collected slot can be reused. Messages keep the numeric sender PID from delivery even after its slot is reused. If a parent exits first, its children finish independently and remain in the final task table. Reusing the parent's old PID gives no right to collect them. Querying a collected slot before reuse returns ffff.

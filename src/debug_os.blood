@@ -15,14 +15,19 @@ fn running_pid(d: Debugger) -> u64 {
 
 fn debug_pid(d: Debugger, text: str) -> u64 fails { Problem } {
     let pid = std.text.parse_u64(text) ?? fail Problem { why: "expected a PID" }
-    if pid == 0 || pid > d.programs.len() { fail Problem { why: "unknown task $pid" } }
+    if d.programs.len() == 0 || pid == 0 || pid > 4 || pid > d.board.ram[OS_COUNT] ||
+        task_info(d.board, pid - 1).state == REAPED {
+        fail Problem { why: "unknown task $pid" }
+    }
     pid
 }
 
 fn resolve(d: Debugger, text: str, length: u64) -> Location fails { Problem } {
     if text.split_once(":") is .Some(pair) {
         let pid = debug_pid(d, pair.before)?
-        let address = literal(pair.after, d.programs[pid - 1].symbols)?
+        let symbols: Map<str, i64> = Map.new()
+        if pid <= d.programs.len() { symbols = d.programs[pid - 1].symbols.clone() }
+        let address = literal(pair.after, symbols)?
         if address + length > PAGE { fail Problem { why: "outside task $pid" } }
         let physical = USER_START + (pid - 1) * PAGE + address
         return Location { pid, logical: address, physical }

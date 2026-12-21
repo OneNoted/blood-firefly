@@ -47,3 +47,5 @@ Unqualified symbols refer to the supervisor. Prefix a label or address with a de
 - `catch call`, `catch timer`, `catch fault` and `catch all` stop immediately after a user trap. `clear` also removes the trap condition.
 
 A trap report gives the cause, PID and saved user PC followed by the current supervisor location. At that boundary the kernel has yet to process the event. In the first example, PID 2 is still listed as ready on the first stop. Once the supervisor handles its invalid write, the second listing shows the fault and the other program's successful exit.
+
+A [spawned task](kernel.md#starting-and-joining-tasks) has no boot-time source map. The trace marks its instructions `dynamic` and decodes them from live RAM. Use numeric addresses such as `break 2:4` after the child has been allocated. A collected slot disappears from `tasks` and cannot be inspected by PID until it is reused. Breakpoints and watches refer to slots and physical addresses, so clear them before reusing a slot for a different program.

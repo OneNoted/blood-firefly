@@ -16,6 +16,9 @@ fn ipc_source() -> str {
         addi r2, -1
         muli r2, STRIDE
         addw r2, TABLE
+        ld r0, r2, STATE
+        cmpi r0, REAPED
+        beq invalid_pid
         ret
     invalid_pid:
         jmp failure
@@ -43,6 +46,8 @@ fn ipc_source() -> str {
         beq deliver
         cmpi r0, TIMED
         beq deliver
+        cmpi r0, JOINING
+        beq enqueue
         cmpi r0, SLEEPING
         beq enqueue
         cmpi r0, READY

@@ -1,0 +1,23 @@
+    li r0, child
+    li r1, end-child
+    li r2, 21
+    svc 18
+    cmpi r0, 4
+    bhi done
+    svc 19
+    cmpi r1, 2
+    bne done
+    svc 1
+    li r0, 10
+    svc 1
+done:
+    svc 0
+
+child:
+    mov r2, r0
+    li r0, 61
+    svc 1
+    mov r0, r2
+    shli r0, 1
+    svc 0
+end:
