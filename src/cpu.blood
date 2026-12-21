@@ -1,0 +1,126 @@
+namespace firefly
+
+pub const RAM_WORDS: u64 = 4096
+
+pub struct Core {
+    pc: u64 = 0
+    r: [u64; 8] = [0, 0, 0, 0, 0, 0, 4096, 0]
+    flags: u64 = 0
+}
+
+pub struct Machine {
+    cpu: Core = Core {}
+    ram: [u64; 4096] = [0; 4096]
+    cycles: u64 = 0
+    stop: str = ""
+}
+
+pub struct Problem { why: str }
+
+pub fn boot(words: Vec<u64>) -> Machine fails { Problem } {
+    if words.len() == 0 || words.len() > RAM_WORDS { fail Problem { why: "expected 1..4096 words" } }
+    let board = Machine {}
+    for i in 0..words.len() {
+        if words[i] > 65535 { fail Problem { why: "word $i exceeds 16 bits" } }
+        board.ram[i] = words[i]
+    }
+    board
+}
+
+fn fetch(board: Machine, address: u64) -> u64 fails { Problem } {
+    if address >= RAM_WORDS { fail Problem { why: "fetch at ${hex4(address)}" } }
+    board.ram[address]
+}
+
+fn load(board: Machine, address: u64) -> u64 fails { Problem } {
+    if address >= RAM_WORDS { fail Problem { why: "read at ${hex4(address)}" } }
+    board.ram[address]
+}
+
+fn store(mut board: Machine, address: u64, value: u64) fails { Problem } {
+    if address >= RAM_WORDS { fail Problem { why: "write at ${hex4(address)}" } }
+    board.ram[address] = value
+}
+
+fn extended(op: u64) -> bool {
+    op == 2 || op == 6 || op == 7 || op == 14
+}
+
+fn legal(word: u64) -> bool {
+    let op = word >> 12
+    let low = word & 511
+    if op == 0 { return word <= 1 }
+    if op == 1 { return (word & 48) == 0 }
+    if op == 2 || op == 6 || op == 7 || op == 11 { return low == 0 }
+    if op == 8 { return (word & 0x0f00) != 0x0f00 }
+    if op == 12 { return low <= 1 && word != 0xcc01 }
+    if op == 14 { return low < 16 && low != 0 && low != 13 }
+    op < 13
+}
+
+fn signed_field(word: u64, size: u64) -> u64 {
+    let field = word & (size - 1)
+    if field < size / 2 { field } else { field + 65536 - size }
+}
+
+fn retire(mut board: Machine) fails { Problem } {
+    let pc = board.cpu.pc
+    let word = fetch(board, pc)?
+    if !legal(word) { fail Problem { why: "illegal ${hex4(word)}" } }
+    let op = word >> 12
+    let dst = (word >> 9) & 7
+    let data = board.cpu.r[dst]
+    let src = board.cpu.r[(word >> 6) & 7]
+    let next = pc + 1
+    let imm: u64 = 0
+    if extended(op) {
+        imm = fetch(board, next)?
+        next += 1
+    }
+    if word == 0 { board.stop = "halt" }
+    else if op == 1 { alu(mut board.cpu, word & 15, dst, src) }
+    else if op == 2 { board.cpu.r[dst] = imm }
+    else if op == 3 { alu(mut board.cpu, 1, dst, signed_field(word, 512)) }
+    else if op >= 4 && op <= 7 {
+        let address = if op < 6 { (src + signed_field(word, 64)) & 65535 } else { imm }
+        if (op & 1) == 0 {
+            let value = load(board, address)?
+            board.cpu.r[dst] = value
+        } else { store(mut board, address, data)? }
+    } else if op == 8 {
+        if condition((word >> 8) & 15, board.cpu.flags) {
+            next = (next + signed_field(word, 256)) & 65535
+        }
+    } else if op == 9 || op == 10 {
+        if op == 10 { board.cpu.r[7] = next }
+        next = word & 4095
+    } else if op == 11 { next = board.cpu.r[dst] }
+    else if op == 12 {
+        let sp = board.cpu.r[6]
+        if (word & 1) == 0 {
+            let address = (sp + 65535) & 65535
+            store(mut board, address, data)?
+            board.cpu.r[6] = address
+        } else {
+            let value = load(board, sp)?
+            board.cpu.r[dst] = value
+            board.cpu.r[6] = (sp + 1) & 65535
+        }
+    } else if op == 14 { alu(mut board.cpu, word & 15, dst, imm) }
+    board.cpu.pc = next
+    board.cycles += 1
+}
+
+pub fn step(mut board: Machine) {
+    if board.stop != "" { return }
+    try { retire(mut board)? } catch {
+        Problem { why } => { board.stop = why },
+    }
+}
+
+pub fn run(mut board: Machine, budget: u64) {
+    for tick in 0..budget {
+        if board.stop != "" { break }
+        step(mut board)
+    }
+}

@@ -1,0 +1,108 @@
+namespace firefly
+
+test "run a countdown loop in separate time slices" {
+    let board = boot([0x2000, 3, 0x31ff, 0x82fe, 0])?
+    run(mut board, 3)
+    assert board.stop == ""
+    assert board.cpu.pc == 2
+    assert board.cpu.r[0] == 2
+    run(mut board, 20)
+    assert board.stop == "halt"
+    assert board.cpu.pc == 5
+    assert board.cycles == 8
+    assert board.cpu.r[0] == 0
+    run(mut board, 1)
+    assert board.cycles == 8
+}
+
+test "call and preserve the return address on a descending stack" {
+    let board = boot([0xa004, 0x7000, 0x00ff, 0, 0xce00, 0xa008, 0xce01, 0xbe00, 0x3007, 0xbe00])?
+    run(mut board, 12)
+    assert board.stop == "halt"
+    assert board.cpu.r[6] == 4096
+    assert board.cpu.r[7] == 1
+    assert board.ram[255] == 7
+    assert board.ram[4095] == 1
+}
+
+test "index a word below the base and wrap the effective address" {
+    let board = boot([0x2200, 16, 0x2000, 0xface, 0x507f, 0x4440, 0x467f, 0x3e01, 0x49ff, 0])?
+    run(mut board, 9)
+    assert board.stop == "halt"
+    assert board.ram[15] == 0xface
+    assert board.cpu.r[2] == 0
+    assert board.cpu.r[3] == 0xface
+    assert board.cpu.r[4] == 0x2200
+}
+
+test "do not partially retire an invalid store or stack pop" {
+    let board = boot([0x3003, 0x7000, 0x1000])?
+    run(mut board, 3)
+    assert board.stop == "write at 1000"
+    assert board.cycles == 1
+    assert board.cpu.pc == 1
+    assert board.cpu.r[0] == 3
+    let empty = boot([0xc001])?
+    run(mut empty, 1)
+    assert empty.stop == "read at 1000"
+    assert empty.cpu.r[6] == 4096
+    assert empty.cycles == 0
+}
+
+test "reject reserved bits and a missing extension on the last word" {
+    for word in [0x00ff, 0x1010, 0x2001, 0x60ff, 0x8f00, 0xb002, 0xcc01, 0xc002, 0xd000, 0xe040, 0xffff] {
+        let board = boot([word])?
+        run(mut board, 1)
+        assert board.stop == "illegal ${hex4(word)}"
+        assert board.cycles == 0
+    }
+    let board = boot([0x9fff])?
+    board.ram[4095] = 0x2000
+    run(mut board, 5)
+    assert board.stop == "fetch at 1000"
+    assert board.cpu.pc == 4095
+    assert board.cycles == 1
+}
+
+test "distinguish signed overflow from unsigned carry and compare without storing" {
+    let cpu = Core {}
+    cpu.r[1] = 0x7fff
+    alu(mut cpu, 1, 1, 1)
+    assert cpu.r[1] == 0x8000
+    assert cpu.flags == 10
+    assert condition(9, cpu.flags) == false
+    alu(mut cpu, 3, 1, 1)
+    assert cpu.r[1] == 0x8000
+    assert cpu.flags == 12
+    assert condition(9, cpu.flags)
+    alu(mut cpu, 1, 1, 0x8000)
+    assert cpu.r[1] == 0
+    assert cpu.flags == 13
+    alu(mut cpu, 11, 1, 0xffff)
+    assert cpu.flags == 5
+    assert cpu.r[1] == 0
+    alu(mut cpu, 12, 1, 1)
+    assert cpu.flags == 2
+    assert cpu.r[1] == 65535
+    alu(mut cpu, 12, 1, 65535)
+    assert cpu.flags == 2
+}
+
+test "shifts and rotates report the last displaced bit" {
+    let cpu = Core {}
+    cpu.r[0] = 0x8001
+    alu(mut cpu, 9, 0, 1)
+    assert cpu.r[0] == 0xc000
+    assert cpu.flags == 6
+    alu(mut cpu, 8, 0, 15)
+    assert cpu.r[0] == 1
+    assert cpu.flags == 4
+    alu(mut cpu, 7, 0, 16)
+    assert cpu.flags == 4
+    alu(mut cpu, 15, 0, 1)
+    assert cpu.r[0] == 0x8000
+    assert cpu.flags == 6
+    alu(mut cpu, 14, 0, 1)
+    assert cpu.r[0] == 1
+    assert cpu.flags == 4
+}

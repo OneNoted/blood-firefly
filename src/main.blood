@@ -1,0 +1,32 @@
+namespace firefly
+
+const USAGE: str = "usage: firefly hex CYCLES WORD..."
+
+fn budget(text: str) -> u64 fails { Problem } {
+    let n = std.text.parse_u64(text) ?? fail Problem { why: "expected decimal cycle count" }
+    if n == 0 || n > 100000 { fail Problem { why: "expected 1..100000 cycles" } }
+    n
+}
+
+fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio } fails { Problem } {
+    if args.len() == 1 && args[0] == "--help" {
+        std.sys.Stdio.println(USAGE)
+        return 0u8
+    }
+    if args.len() < 3 || args[0] != "hex" { fail Problem { why: USAGE } }
+    let limit = budget(args[1])?
+    let words: Vec<u64> = []
+    for i in 2..args.len() { words.push(parse_hex(args[i])?) }
+    let board = boot(words)?
+    run(mut board, limit)
+    std.sys.Stdio.println(report(board))
+    if board.stop == "halt" { 0u8 } else if board.stop == "" { 3u8 } else { 1u8 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio, std.sys.SystemEnv } {
+        try { dispatch(std.os.args())? } catch {
+            Problem { why } => { std.sys.Stdio.eprintln("firefly: $why"); 2u8 },
+        }
+    }
+}
