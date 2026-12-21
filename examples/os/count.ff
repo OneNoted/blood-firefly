@@ -1,0 +1,15 @@
+.equ EXIT, 0
+.equ PUT, 1
+.equ PID, 4
+
+    svc PID
+    mov r1, r0
+    li r2, 24
+count:
+    addi r2, -1
+    bne count
+    mov r0, r1
+    addi r0, 48
+    svc PUT
+    mov r0, r1
+    svc EXIT

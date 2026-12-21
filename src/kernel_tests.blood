@@ -1,0 +1,87 @@
+namespace firefly
+
+fn launch(sources: Vec<str>, quantum: u64) -> Machine fails { Problem } {
+    let images: Vec<Image> = []
+    for source in sources { images.push(assemble(source)?) }
+    boot_os(images, quantum)?
+}
+
+test "guest boot initializes separate stacks and round-robins system calls" {
+    let source = "svc 4\nsta r0, 100\naddi r0, 64\nsvc 1\nlda r0, 100\naddi r0, 96\nsvc 1\nlda r0, 100\nsvc 0"
+    let board = launch([source, source, source, source], 16)?
+    assert board.ram[TABLE] == 0
+    assert board.ram[TABLE + 10] == 0
+    run(mut board, 1600)
+    assert board.stop == "halt"
+    assert terminal(board.serial) == "ABCDabcd"
+    assert board.ram[OS_RESULT] == 1
+    for i in 0..4 {
+        let task = task_info(board, i)
+        assert task.state == EXITED
+        assert task.result == i + 1
+        assert task.dispatches == 4
+        assert task.instructions == 9
+        assert task.preemptions == 0
+        assert board.ram[USER_START + i * PAGE + 100] == i + 1
+        assert board.ram[TABLE + i * STRIDE + 6] == PAGE
+    }
+}
+
+test "the guest timer scheduler preempts a compute loop without losing flags" {
+    let slow = "li r0, 9\nagain: addi r0, -1\nbne again\nli r0, 83\nsvc 1\nsvc 0"
+    let fast = "li r0, 70\nsvc 1\nsvc 0"
+    let board = launch([slow, fast], 2)?
+    run(mut board, 1000)
+    assert board.stop == "halt"
+    assert terminal(board.serial) == "FS"
+    let first = task_info(board, 0)
+    assert first.preemptions == 10
+    assert first.instructions == 22
+    assert first.dispatches == 12
+    assert task_info(board, 1).preemptions == 0
+    assert board.irq.entries == 10
+}
+
+test "a fault terminates only the offending task" {
+    let board = launch(["sta r0, 512", "li r0, 75\nsvc 1\nsvc 0", "halt"], 8)?
+    run(mut board, 800)
+    assert board.stop == "halt"
+    assert terminal(board.serial) == "K"
+    assert task_info(board, 0).state == FAULTED
+    assert task_info(board, 0).result == FAULT_WRITE
+    assert task_info(board, 1).state == EXITED
+    assert task_info(board, 2).result == FAULT_PRIVILEGE
+    assert os_status(board) == 1u8
+}
+
+test "handle input, unknown calls, time and slicing without host dispatch" {
+    let source = "svc 2\nsvc 1\nsvc 2\nmov r1, r0\nsvc 5\nmov r2, r0\nsvc 3\nsvc 255\nsvc 0"
+    let board = launch([source], 8)?
+    feed(mut board.serial, "X")?
+    run(mut board, 50)
+    assert board.stop == ""
+    assert os_status(board) == 3u8
+    run(mut board, 600)
+    assert os_status(board) == 0u8
+    assert terminal(board.serial) == "X"
+    assert board.ram[TABLE + 1] == 65535
+    assert board.ram[TABLE + 2] > 50
+    assert task_info(board, 0).result == 65535
+}
+
+test "reject too many tasks, oversized images and unusable quanta" {
+    let tiny = assemble("svc 0")?
+    for count in [0, 5] {
+        let images: Vec<Image> = []
+        for i in 0..count { images.push(tiny.clone()) }
+        let reason = try { let _ = boot_os(images, 5)?; "" } catch { Problem { why } => why }
+        assert reason == "expected 1..4 tasks"
+    }
+    for q in [0, 65534] {
+        let reason = try { let _ = boot_os([tiny], q)?; "" } catch { Problem { why } => why }
+        assert reason == "invalid quantum"
+    }
+    let huge = assemble(".fill 513, 0")?
+    let reason = try { let _ = boot_os([huge], 5)?; "" } catch { Problem { why } => why }
+    assert reason == "task 1 exceeds 512 words"
+}

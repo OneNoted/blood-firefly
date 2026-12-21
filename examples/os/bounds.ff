@@ -1,0 +1,3 @@
+    li r0, 0xbeef
+    sta r0, 512
+    svc 0

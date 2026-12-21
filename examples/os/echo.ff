@@ -1,0 +1,14 @@
+.equ EXIT, 0
+.equ PUT, 1
+.equ GET, 2
+
+read:
+    svc GET
+    cmpi r0, -1
+    beq done
+    svc PUT
+    addi r1, 1
+    bra read
+done:
+    mov r0, r1
+    svc EXIT

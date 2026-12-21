@@ -1,0 +1,47 @@
+namespace firefly
+
+struct BootOptions {
+    cycles: u64
+    quantum: u64 = 32
+    input: str = ""
+    paths: Vec<str> = []
+}
+
+fn boot_options(args: Vec<str>) -> BootOptions fails { Problem } {
+    let opts = BootOptions { cycles: budget(args[1])? }
+    let i: u64 = 2
+    let flags: Vec<str> = []
+    while i < args.len() && args[i].starts_with("--") {
+        let key = args[i]
+        if i + 1 == args.len() { fail Problem { why: "missing value for $key" } }
+        if flags.contains(key) { fail Problem { why: "duplicate option $key" } }
+        if key == "--input" { opts.input = args[i + 1].clone() }
+        else if key == "--quantum" { opts.quantum = budget(args[i + 1])? }
+        else { fail Problem { why: "unknown option $key" } }
+        flags.push(key.clone())
+        i += 2
+    }
+    let remaining = args.len() - i
+    if remaining < 1 || remaining > 4 { fail Problem { why: "expected 1..4 tasks" } }
+    for j in i..args.len() { opts.paths.push(args[j].clone()) }
+    opts
+}
+
+fn read_program(path: str) -> Image needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let source = read_source(path)?
+    try { assemble(source)? } catch {
+        Problem { why } => fail Problem { why: "$path: $why" },
+    }
+}
+
+fn run_os(opts: BootOptions) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let images: Vec<Image> = []
+    for path in opts.paths { images.push(read_program(path)?) }
+    let board = boot_os(images, opts.quantum)?
+    feed(mut board.serial, opts.input)?
+    run(mut board, opts.cycles)
+    print_terminal(board.serial)
+    std.sys.Stdio.println(task_table(board))
+    std.sys.Stdio.println(report(board))
+    os_status(board)
+}

@@ -1,6 +1,6 @@
 namespace firefly
 
-const USAGE: str = "usage: firefly asm FILE\n       firefly list FILE\n       firefly dis WORD...\n       firefly run FILE [CYCLES [INPUT]]\n       firefly panel FILE [CYCLES [INPUT]]\n       firefly wave FILE CYCLES [INPUT]\n       firefly hex CYCLES WORD..."
+const USAGE: str = "usage: firefly asm FILE\n       firefly list FILE\n       firefly dis WORD...\n       firefly run FILE [CYCLES [INPUT]]\n       firefly panel FILE [CYCLES [INPUT]]\n       firefly wave FILE CYCLES [INPUT]\n       firefly hex CYCLES WORD...\n       firefly kernel\n       firefly os CYCLES [--quantum N] [--input TEXT] FILE..."
 
 fn budget(text: str) -> u64 fails { Problem } {
     let n = std.text.parse_u64(text) ?? fail Problem { why: "expected decimal cycle count" }
@@ -17,6 +17,12 @@ fn exit_status(board: Machine) -> u8 {
     if board.stop == "halt" { 0u8 } else if board.stop == "" { 3u8 } else { 1u8 }
 }
 
+fn print_terminal(port: Serial) needs { std.sys.Stdio } {
+    if port.tx.len() == 0 { return }
+    let text = terminal(port)
+    std.sys.Stdio.println(std.text.strip_suffix(text, "\n") ?? text)
+}
+
 fn execute(words: Vec<u64>, limit: u64, input: str, mode: str) -> u8 needs { std.sys.Stdio } fails { Problem } {
     let board = boot(words)?
     feed(mut board.serial, input)?
@@ -26,10 +32,7 @@ fn execute(words: Vec<u64>, limit: u64, input: str, mode: str) -> u8 needs { std
         return exit_status(board)
     }
     run(mut board, limit)
-    if board.serial.tx.len() > 0 {
-        let text = terminal(board.serial)
-        std.sys.Stdio.println(std.text.strip_suffix(text, "\n") ?? text)
-    }
+    print_terminal(board.serial)
     if mode == "panel" { std.sys.Stdio.println(panel(board)) }
     std.sys.Stdio.println(report(board))
     exit_status(board)
@@ -47,7 +50,12 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Pr
         std.sys.Stdio.println(USAGE)
         return 0u8
     }
+    if args.len() == 1 && args[0] == "kernel" {
+        std.sys.Stdio.println(kernel_source())
+        return 0u8
+    }
     if args.len() < 2 { fail Problem { why: USAGE } }
+    if args[0] == "os" { return run_os(boot_options(args)?)? }
     if args[0] == "hex" && args.len() >= 3 {
         let limit = budget(args[1])?
         return execute(parse_words(args, 2)?, limit, "", "hex")?
@@ -59,12 +67,12 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Pr
     if (args[0] == "run" || args[0] == "panel" || args[0] == "wave") && args.len() <= 4 {
         if args[0] == "wave" && args.len() < 3 { fail Problem { why: USAGE } }
         let limit = if args.len() >= 3 { budget(args[2])? } else { 10000u64 }
-        let image = assemble(read_source(args[1])?)?
+        let image = read_program(args[1])?
         let input = if args.len() == 4 { args[3].clone() } else { "" }
         return execute(image.words, limit, input, args[0])?
     }
     if (args[0] == "asm" || args[0] == "list") && args.len() == 2 {
-        let image = assemble(read_source(args[1])?)?
+        let image = read_program(args[1])?
         if args[0] == "list" {
             std.sys.Stdio.println(listing(image))
             return 0u8

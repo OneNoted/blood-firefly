@@ -1,0 +1,156 @@
+namespace firefly
+
+pub const PAGE: u64 = 512
+const OS_COUNT: u64 = 0x05f0
+const OS_QUANTUM: u64 = 0x05f1
+const OS_RESULT: u64 = 0x05f2
+const OS_END: u64 = 0x05f3
+const TABLE: u64 = 0x0600
+const STRIDE: u64 = 32
+const READY: u64 = 1
+const EXITED: u64 = 2
+const FAULTED: u64 = 3
+
+fn boot_source() -> str {
+    """
+    .equ COUNT, $OS_COUNT
+    .equ QUANTUM, $OS_QUANTUM
+    .equ RESULT, $OS_RESULT
+    .equ LIMIT, $OS_END
+    .equ TABLE, $TABLE
+    .equ STRIDE, $STRIDE
+    .equ READY, $READY
+    .equ EXITED, $EXITED
+    .equ FAULTED, $FAULTED
+    .equ CAUSE, 12
+    .equ DETAIL, 13
+    .equ STATE, 16
+    .equ PID, 17
+    .equ STATUS, 18
+    .equ PREEMPTS, 19
+    .equ TIMER, $TIMER_PERIOD
+    .equ CLOCK, $TIMER_TICKS
+    .equ SERIAL, $UART_STATUS
+    .equ DATA, $UART_DATA
+
+    boot:
+        li r6, $USER_START
+        li r5, TABLE
+        li r1, 1
+        lda r2, COUNT
+        li r3, $USER_START
+        li r4, $PAGE
+    initialize:
+        st r4, r5, 6
+        st r3, r5, 10
+        st r4, r5, 11
+        li r0, READY
+        st r0, r5, STATE
+        st r1, r5, PID
+        addi r1, 1
+        add r3, r4
+        addi r5, STRIDE
+        addi r2, -1
+        bne initialize
+        sta r5, LIMIT
+    """
+}
+
+fn scheduler_source() -> str {
+    """
+    schedule:
+        lda r4, COUNT
+    advance:
+        addi r5, STRIDE
+        lda r0, LIMIT
+        cmp r5, r0
+        bcc inspect
+        li r5, TABLE
+    inspect:
+        ld r0, r5, STATE
+        cmpi r0, READY
+        beq dispatch
+        addi r4, -1
+        bne advance
+        li r0, 1
+        sta r0, RESULT
+        halt
+
+    dispatch:
+        lda r0, QUANTUM
+        addi r0, 2
+        sta r0, TIMER
+        enter r5
+        li r0, 0
+        sta r0, TIMER
+        ld r0, r5, CAUSE
+        cmpi r0, $TRAP_CALL
+        beq syscall
+        cmpi r0, $TRAP_TIMER
+        beq preempt
+        li r0, FAULTED
+        ld r1, r5, DETAIL
+        jmp finish
+    preempt:
+        ld r0, r5, PREEMPTS
+        addi r0, 1
+        st r0, r5, PREEMPTS
+        jmp schedule
+
+    finish:
+        st r0, r5, STATE
+        st r1, r5, STATUS
+        jmp schedule
+    """
+}
+
+fn service_source() -> str {
+    """
+    syscall:
+        ld r0, r5, DETAIL
+        cmpi r0, 5
+        bhi failure
+        li r1, services
+        add r1, r0
+        ld r0, r1, 0
+        jr r0
+    services:
+        .word exit, putc, getc, success, getpid, ticks
+
+    exit:
+        li r0, EXITED
+        ld r1, r5, 0
+        jmp finish
+    putc:
+        lda r0, SERIAL
+        andi r0, 2
+        beq failure
+        ld r0, r5, 0
+        sta r0, DATA
+        jmp success
+    getc:
+        lda r0, DATA
+        jmp respond
+    getpid:
+        ld r0, r5, PID
+        jmp respond
+    ticks:
+        lda r0, CLOCK
+        jmp respond
+    failure:
+        li r0, -1
+        jmp respond
+    success:
+        li r0, 0
+    respond:
+        st r0, r5, 0
+        jmp schedule
+    """
+}
+
+pub fn kernel_source() -> str {
+    let source = boot_source()
+    source.push(scheduler_source())
+    source.push(service_source())
+    source
+}
