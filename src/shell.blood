@@ -187,6 +187,8 @@ fn shell_commands() -> str {
     request:
         li r0, 2
         svc SEND
+        cmpi r0, -2
+        beq request
         cmpi r0, 0
         bne unknown
         cmpi r1, CAT
@@ -205,11 +207,15 @@ fn shell_commands() -> str {
         bne forward
     response:
         svc RECV
+        cmpi r1, 2
+        bne response
         jmp prompt
     quit:
         li r0, 2
         li r1, 0
         svc SEND
+        cmpi r0, -2
+        beq quit
         svc EXIT
 
     commands:
@@ -217,7 +223,8 @@ fn shell_commands() -> str {
         .word name_ps, request, PROCESSES, name_time, request, TIME
         .word name_led, request, DISPLAY, name_ls, request, LIST
         .word name_cat, request, CAT, name_put, request, SAVE
-        .word name_rm, request, REMOVE, name_exit, quit, 0, 0
+        .word name_rm, request, REMOVE, name_run, request, RUN
+        .word name_exit, quit, 0, 0
     name_help: .asciz "help"
     name_echo: .asciz "echo"
     name_sum: .asciz "sum"
@@ -228,8 +235,9 @@ fn shell_commands() -> str {
     name_cat: .asciz "cat"
     name_put: .asciz "put"
     name_rm: .asciz "rm"
+    name_run: .asciz "run"
     name_exit: .asciz "exit"
-    usage: .asciz "help echo sum ps time led ls cat put rm exit\\n"
+    usage: .asciz "help echo sum ps time led ls cat put rm run exit\\n"
     rejected: .asciz "line rejected\\n"
     error: .asciz "?\\n"
     """

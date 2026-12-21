@@ -1,0 +1,48 @@
+namespace firefly
+
+fn launcher_source() -> str {
+    """
+    launch:
+        cmpi r0, 3
+        bcc not_app
+        lda r1, ARG
+        cmpi r1, $APP_MAGIC
+        bne not_app
+        addi r0, -2
+        lda r1, ARG+1
+        cmp r0, r1
+        bne not_app
+        li r0, ARG+2
+        li r2, 0
+        svc SPAWN
+        cmpi r0, 4
+        bhi no_window
+        svc JOIN
+        mov r5, r0
+        li r0, fault
+        cmpi r1, 3
+        beq status
+        cmpi r5, 0
+        beq launched
+        li r0, exited
+    status:
+        call puts
+        li r0, 32
+        svc PUT
+        mov r0, r5
+        call decimal
+        li r0, 10
+        svc PUT
+    launched:
+        jmp reply
+    no_window:
+        li r0, full
+        bra launch_error
+    not_app:
+        li r0, wrong_format
+    launch_error:
+        call puts
+        jmp reply
+    wrong_format: .asciz "not code\\n"
+    """
+}

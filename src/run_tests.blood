@@ -1,0 +1,99 @@
+namespace firefly
+
+fn with_program(disk: Drive, name: str, source: str) -> Drive fails { Problem } {
+    let board = install_program(disk, name, assemble(source)?.words)?
+    restart_drive(board.drive)
+}
+
+test "run installed code repeatedly, collect faults and continue with the same shell" {
+    let disk = with_program(format_volume(), "check", "li r0, 0xffff\nsvc 0")?
+    disk = with_program(disk, "bad", "sta r0, 512")?
+    disk = with_program(disk, "show", "li r0, data\nsvc 13\nsvc 0\ndata: .fill 8, 0x55")?
+    disk.read_only = true
+    let board = file_session(disk, "run check\nrun bad\nrun show\nrun check\necho alive")?
+    assert terminal(board.serial) == "exit 65535\nfault 5\nexit 65535\nalive\n"
+    assert board.matrix.frames == 1
+    assert board.matrix.unsafe_edges == 0
+    assert board.drive.writes == 0
+    assert tasks(board).len() == 2
+    assert board.ram[OS_COUNT] == 3
+}
+
+test "reject short files, missing names and incorrect headers without creating a child" {
+    let input = "put a\nput b hi\nput c abcdef\nrun\nrun a\nrun b\nrun c\nrun d\nrun c extra"
+    let board = file_session(format_volume(), input)?
+    assert terminal(board.serial) == "?\nnot code\nnot code\nnot code\nmissing\n?\n"
+    assert board.ram[OS_COUNT] == 2
+    let disk = with_program(format_volume(), "abc", "svc 0")?
+    disk.media[129] = 2
+    disk.media[73] += 1
+    seal_catalog(mut disk, 1)
+    let bad = file_session(disk, "run abc")?
+    assert terminal(bad.serial) == "not code\n"
+    assert bad.ram[OS_COUNT] == 2
+}
+
+test "an application can write a file through the same mounted catalog" {
+    let app = """
+        li r0, key
+        li r1, msg
+        li r2, 4
+        svc 16
+        svc 0
+    key: .asciz "mail"
+    msg: .ascii "sent"
+    """
+    let disk = with_program(format_volume(), "sender", app)?
+    let board = file_session(disk, "run sender\ncat mail\nrm sender\nrun sender")?
+    assert terminal(board.serial) == "exit 4\nsent\nmissing\n"
+    assert board.drive.writes == 3
+    assert catalog(board.drive)?.files[0].name == "mail"
+}
+
+test "unrelated IPC cannot acknowledge a running command" {
+    let app = """
+        li r0, 1
+        li r1, 0
+        svc 6
+        li r0, 2
+        svc 6
+        li r0, 3000
+        svc 10
+        li r0, 76
+        svc 1
+        svc 0
+    """
+    let disk = with_program(format_volume(), "delay", app)?
+    let board = file_session(disk, "run delay\necho ater\nsum 2 3")?
+    assert terminal(board.serial) == "Later\n5\n"
+    assert board.ram[TABLE + STRIDE + 21] == 0
+}
+
+test "a shell application can join its own child in the fourth window" {
+    let app = parent_program("addi r0, 1\nsvc 0", "svc 19\nsvc 0")
+    let disk = with_program(format_volume(), "parent", app)?
+    let board = file_session(disk, "run parent\nrun parent")?
+    assert terminal(board.serial) == "exit 42\nexit 42\n"
+    assert board.ram[OS_COUNT] == 4
+    assert tasks(board).len() == 2
+}
+
+test "drain intervening messages before a new command and shutdown" {
+    let source = """
+        li r4, 4
+    send:
+        li r0, 2
+        li r1, 0
+        svc 6
+        addi r4, -1
+        bne send
+        li r0, 0
+        svc 0
+    """
+    let disk = with_program(format_volume(), "sender", source)?
+    let final = file_session(disk, "run sender")?
+    assert final.ram[TABLE + STRIDE + 21] == 0
+    let board = file_session(disk, "run sender\nrun sender\nexit")?
+    assert terminal(board.serial) == ""
+    assert board.ram[TABLE + STRIDE + 21] == 0
+}

@@ -29,6 +29,8 @@ pub fn tools_source() -> str {
         li r0, 1
         li r1, 0
         svc SEND
+        cmpi r0, -2
+        beq reply
         jmp next
     done:
         svc EXIT
@@ -41,7 +43,7 @@ pub fn tools_source() -> str {
         mov r0, r5
         svc QUERY
         cmpi r0, -1
-        beq reply
+        beq advance_pid
         push r3
         push r2
         push r0
@@ -64,8 +66,11 @@ pub fn tools_source() -> str {
         call decimal
         li r0, 10
         svc PUT
+    advance_pid:
         addi r5, 1
-        bra process
+        cmpi r5, 4
+        bls process
+        jmp reply
 
     names: .word ready, exited, fault, recv, sleeping, timed, joining
     ready: .asciz "ready"
@@ -79,6 +84,7 @@ pub fn tools_source() -> str {
     lantern: .word 24, 36, 126, 66, 90, 90, 66, 126
     """)
     source.push(file_tools())
+    source.push(launcher_source())
     source.push(user_output())
     source
 }

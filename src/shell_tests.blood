@@ -45,5 +45,5 @@ test "the guest shell and tools both fit below their private stacks" {
     let shell = assemble(shell_source())?
     let tools = assemble(tools_source())?
     assert shell.words.len() <= 432
-    assert tools.words.len() <= 416
+    assert tools.words.len() <= 432
 }

@@ -22,6 +22,7 @@ In the scripted form each argument supplies one command. The CLI joins the argum
 | `put NAME [TEXT]` | Replace a file with the remaining text, or create an empty file without text |
 | `cat NAME` | Transmit each word's low byte and append a newline |
 | `rm NAME` | Remove the file |
+| `run NAME` | Start an installed program and wait for its result |
 | `exit` | Stop the service task and exit, ignoring the rest of the input |
 
 The shell accepts 63 printable ASCII characters per line. A tab becomes a space. Backspace and delete remove one character. Carriage returns are ignored. Invalid bytes or an overlong line cause `line rejected` and discard the line, so a valid prefix cannot run accidentally. Unknown commands and invalid arguments print `?`. Input is limited to 4,096 bytes and a script gets 100000 machine cycles including the kernel.
@@ -34,7 +35,7 @@ mise run run -- app tools > service.ff
 mise run run -- os 12000 --quantum 16 --input ps reader.ff service.ff
 ```
 
-The shell uses logical words 432–495 for its line and leaves 16 words at the top of its page for the stack. The service task uses words 416–479 for command arguments and file data, with a private stack above that. Neither can address the other's memory.
+The shell uses logical words 432–495 for its line and leaves 16 words at the top of its page for the stack. The service task uses words 432–495 for command arguments and file data, with a private stack above that. Neither can address the other's memory.
 
 ## Working with files
 
@@ -49,4 +50,20 @@ The first session lists `note 11` and `count 2`. The second prints `first light`
 
 Names have one to six visible ASCII characters with no spaces. The first space after a name in `put` separates the text. Additional spaces become part of the file. The line limit applies to the whole command. A one-letter name leaves 57 characters for the text. A task using [file calls](kernel.md#file-services) can store a full 64 words.
 
-A request starts with a command number. For `put`, `cat` and `rm`, PID 1 then sends the arguments one character per message through the same bounded mailbox and ends with a zero word. The service task splits the name from its text, issues a file call and replies after it has printed any result. Errors appear as `?`, `missing`, `full`, `read only` or `damaged`. An empty listing prints no rows.
+A request starts with a command number. For `put`, `cat`, `rm` and `run`, PID 1 then sends the arguments one character per message through the same bounded mailbox and ends with a zero word. The service task splits the name from its text, issues a file call and replies after it has printed any result. Errors appear as `?`, `missing`, `full`, `read only` or `damaged`. An empty listing prints no rows.
+
+## Launching applications
+
+```sh
+mise run run -- disk new apps.img
+mise run run -- disk install apps.img meter examples/os/signal.ff
+mise run run -- disk install apps.img duet examples/os/duet.ff
+mise run run -- disk install apps.img bounds examples/os/bounds.ff
+mise run run -- shell --ro apps.img 'run meter' 'run bounds' 'run duet' ps
+```
+
+The display program prints `ready` and scans a bitmap. The bounds test attempts to store beyond its private page, so the shell reports `fault 5`. The duet starts another child in the fourth window and prints `=*`. After the parent collects the children, `ps` shows the two original shell tasks.
+
+The worker reads an [application](storage.md#installing-a-program) into its own page, checks both header words, then [spawns and joins](kernel.md#starting-and-joining-tasks) a child with argument zero. A nonzero exit word prints as `exit N`. Missing files, data files and occupied windows report `missing`, `not code` and `full`. A program that never finishes can exhaust the session budget or deadlock it.
+
+Programs share the mounted files, terminal queues and display with the shell. In particular a program reading serial input can consume subsequent lines of a script. Only execute applications whose behavior you intend. Use a read-only mount to keep applications from changing the disk. If a child writes data and then faults, the shell can collect the fault and still save those completed writes on clean shutdown.
