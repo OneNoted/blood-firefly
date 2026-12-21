@@ -12,6 +12,7 @@ pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
         d.breakpoint = .None
         d.watch = .None
         d.trap_kind = ""
+        d.trap_detail = .None
         d.skip_break = false
         return "cleared"
     }
@@ -32,13 +33,7 @@ pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
     if op == "block" { return dump_block(d.board.drive, arg)? }
     if op == "mem" { return inspect_memory(d, arg)? }
     if op == "regs" { return saved_regs(d, arg)? }
-    if op == "catch" && d.programs.len() != 0 {
-        if arg != "call" && arg != "timer" && arg != "fault" && arg != "all" {
-            fail Problem { why: "expected call, timer, fault or all" }
-        }
-        d.trap_kind = arg.clone()
-        return "catch $arg"
-    }
+    if op == "catch" && d.programs.len() != 0 { return set_catch(mut d, arg)? }
     if op == "feed" || op == "line" {
         let text = if op == "line" { "$arg\n" } else { arg.clone() }
         feed(mut d.board.serial, text)?
@@ -57,12 +52,7 @@ pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
         d.skip_break = false
         return "break ${hex4(address)}"
     }
-    if op == "watch" {
-        let address = resolve(d, arg, 1)?.physical
-        let initial = peek(d.board, address)?
-        d.watch = .Some { value: address }
-        return "watch ${hex4(address)} = ${hex4(initial)}"
-    }
+    if op == "watch" { return set_watch(mut d, arg)? }
     fail Problem { why: "unknown debug command: $command" }
 }
 

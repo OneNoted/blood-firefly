@@ -54,6 +54,7 @@ fn trap_report(d: Debugger, pid: u64) -> str {
         else if cause == TRAP_TIMER { "timer" }
         else { "fault" }
     if d.trap_kind != "all" && d.trap_kind != name { return "" }
+    if d.trap_detail is .Some(number) { if detail != number { return "" } }
     let prefix = if cause == TRAP_TIMER { name } else { "$name $detail" }
     "$prefix pid=$pid pc=${hex4(d.board.ram[base + 8])}"
 }

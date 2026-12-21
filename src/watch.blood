@@ -1,0 +1,56 @@
+namespace firefly
+
+pub struct Watch { address: u64, mode: str = "" }
+
+fn set_watch(mut d: Debugger, arg: str) -> str fails { Problem } {
+    let text = arg.clone()
+    let mode = ""
+    if arg.split_once(" ") is .Some(pair) {
+        if pair.before == "read" || pair.before == "write" || pair.before == "access" {
+            mode = pair.before.clone()
+            text = pair.after.clone()
+        }
+    }
+    let address = resolve(d, text, 1)?.physical
+    let initial = peek(d.board, address)?
+    d.watch = .Some { value: Watch { address, mode: mode.clone() } }
+    if mode != "" { return "watch $mode ${hex4(address)}" }
+    "watch ${hex4(address)} = ${hex4(initial)}"
+}
+
+fn watch_report(board: Machine, watch: Watch, before: u64) -> str fails { Problem } {
+    let address = watch.address
+    if watch.mode == "" {
+        let after = peek(board, address)?
+        if before == after { return "" }
+        return "watch ${hex4(address)} ${hex4(before)} -> ${hex4(after)}"
+    }
+    let bus = board.bus
+    if bus.kind == 0 || bus.physical != address { return "" }
+    let mode = if bus.kind == BUS_READ { "read" } else { "write" }
+    if watch.mode != mode && watch.mode != "access" { return "" }
+    let text = "$mode ${hex4(address)} = ${hex4(bus.value)} from=${hex4(bus.pc)}"
+    if bus.logical != bus.physical { text.push(" logical=${hex4(bus.logical)}") }
+    text
+}
+
+fn set_catch(mut d: Debugger, arg: str) -> str fails { Problem } {
+    let kind = arg.clone()
+    let detail: Option<u64> = .None
+    if arg.split_once(" ") is .Some(pair) {
+        kind = pair.before.clone()
+        let number = std.text.parse_u64(pair.after) ?? fail Problem { why: "expected a trap number" }
+        if kind == "call" {
+            if number > 255 { fail Problem { why: "expected call 0..255" } }
+        } else if kind == "fault" {
+            if number < 1 || number > 5 { fail Problem { why: "expected fault 1..5" } }
+        } else { fail Problem { why: "only call and fault accept a number" } }
+        detail = .Some { value: number }
+    }
+    if kind != "call" && kind != "timer" && kind != "fault" && kind != "all" {
+        fail Problem { why: "expected call, timer, fault or all" }
+    }
+    d.trap_kind = move kind
+    d.trap_detail = move detail
+    "catch $arg"
+}

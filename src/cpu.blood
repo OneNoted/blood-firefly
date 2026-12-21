@@ -12,6 +12,7 @@ pub struct Machine {
     cpu: Core = Core {}
     ram: [u64; 4096] = [0; 4096]
     user: Domain = Domain {}
+    bus: Transfer = Transfer {}
     serial: Serial = Serial {}
     drive: Drive = Drive {}
     matrix: Matrix = Matrix {}
@@ -93,9 +94,9 @@ fn retire(mut board: Machine) fails { Problem, Protection, InputWait } {
     else if op >= 4 && op <= 7 {
         let address = if op < 6 { (src + signed_field(word, 64)) & 65535 } else { imm }
         if (op & 1) == 0 {
-            let value = load(mut board, address)?
+            let value = read_data(mut board, address)?
             board.cpu.r[dst] = value
-        } else { store(mut board, address, data)? }
+        } else { write_data(mut board, address, data)? }
     } else if op == 8 {
         if condition((word >> 8) & 15, board.cpu.flags) {
             next = (next + signed_field(word, 256)) & 65535
@@ -108,10 +109,10 @@ fn retire(mut board: Machine) fails { Problem, Protection, InputWait } {
         let sp = board.cpu.r[6]
         if (word & 1) == 0 {
             let address = (sp + 65535) & 65535
-            store(mut board, address, data)?
+            write_data(mut board, address, data)?
             board.cpu.r[6] = address
         } else {
-            let value = load(mut board, sp)?
+            let value = read_data(mut board, sp)?
             board.cpu.r[dst] = value
             board.cpu.r[6] = (sp + 1) & 65535
         }
@@ -121,6 +122,7 @@ fn retire(mut board: Machine) fails { Problem, Protection, InputWait } {
 
 pub fn step(mut board: Machine) {
     if board.stop != "" || board.serial.stalled { return }
+    if board.bus.kind != 0 { board.bus = Transfer {} }
     try {
         if board.user.active && board.timer.pending { trap(mut board, TRAP_TIMER, 0) }
         else if board.irq.enabled && board.timer.pending { interrupt(mut board) }

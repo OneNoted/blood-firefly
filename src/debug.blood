@@ -7,8 +7,9 @@ pub struct Debugger {
     image: Image
     programs: Vec<Image> = []
     trap_kind: str = ""
+    trap_detail: Option<u64> = .None
     breakpoint: Option<Location> = .None
-    watch: Option<u64> = .None
+    watch: Option<Watch> = .None
     checkpoint: Option<Checkpoint> = .None
     skip_break: bool = false
     spent: u64 = 0
@@ -76,7 +77,9 @@ fn advance_debug(mut d: Debugger, count: u64, trace: bool, single: bool) -> str 
         d.skip_break = false
         if trace { rows.push(position(d)) }
         let before: u64 = 0
-        if d.watch is .Some(address) { before = peek(d.board, address)? }
+        if d.watch is .Some(watch) {
+            if watch.mode == "" { before = peek(d.board, watch.address)? }
+        }
         let pid = if d.trap_kind != "" { running_pid(d) } else { 0u64 }
         step(mut d.board)
         d.spent += 1
@@ -84,12 +87,9 @@ fn advance_debug(mut d: Debugger, count: u64, trace: bool, single: bool) -> str 
             let event = trap_report(d, pid)
             if event != "" { reason = event; break }
         }
-        if d.watch is .Some(address) {
-            let after = peek(d.board, address)?
-            if before != after {
-                reason = "watch ${hex4(address)} ${hex4(before)} -> ${hex4(after)}"
-                break
-            }
+        if d.watch is .Some(watch) {
+            let event = watch_report(d.board, watch, before)?
+            if event != "" { reason = event; break }
         }
     }
     rows.push(debug_stop(d, reason))

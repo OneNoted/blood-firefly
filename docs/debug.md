@@ -13,7 +13,10 @@ Each quoted argument is one debugger command. Without commands the debugger prin
 | `regs` | Show the current register bank and flags |
 | `break ADDRESS` | Stop before the next fetch at this RAM address |
 | `watch ADDRESS` | Stop after a step changes the word at a RAM or device address |
-| `clear` | Remove the breakpoint and watch |
+| `watch read ADDRESS` | Stop after a data read from the given physical location |
+| `watch write ADDRESS` | Stop after a data write, even if the value is unchanged |
+| `watch access ADDRESS` | Stop on a read or a write |
+| `clear` | Remove the breakpoint, watch and trap condition |
 | `go [N]` | Run up to N cycles, default 10000 |
 | `step` | Advance one cycle, including interrupt entry or idle time |
 | `trace N` | List up to 64 consecutive events while advancing |
@@ -27,7 +30,7 @@ Each quoted argument is one debugger command. Without commands the debugger prin
 
 Use decimal or 0x-prefixed addresses, labels or simple expressions such as `data+1`. Printed addresses and register values are hexadecimal. A trace decodes live RAM. The word `changed` indicates that the opcode or its extension differs from the original image, or lies outside it.
 
-The session keeps one breakpoint and one watch. Setting another of the same kind replaces it. Continuing from a breakpoint allows the stopped instruction to execute once. A watch compares values, so writing an unchanged word does not stop execution. Restoring recovers RAM, CPU state, serial queues, timer, display and complete disk state, while retaining the current breakpoint and watch settings.
+The session keeps one breakpoint and one watch. Setting another of the same kind replaces it. Continuing from a breakpoint allows the stopped instruction to execute once. The plain `watch ADDRESS` form compares values, so writing an unchanged word does not stop execution. Restoring recovers RAM, CPU state, serial queues, timer, display and complete disk state, while retaining the current breakpoint and watch settings.
 
 Each invocation accepts up to 64 commands and 100000 steps total, including replays. A guest fault returns status 1 if the session ends on it. A deliberate pause or budget boundary in the debugger is a successful inspection.
 
@@ -49,3 +52,13 @@ Unqualified symbols refer to the supervisor. Prefix a label or address with a de
 A trap report gives the cause, PID and saved user PC followed by the current supervisor location. At that boundary the kernel has yet to process the event. In the first example, PID 2 is still listed as ready on the first stop. Once the supervisor handles its invalid write, the second listing shows the fault and the other program's successful exit.
 
 A [spawned task](kernel.md#starting-and-joining-tasks) has no boot-time source map. The trace marks its instructions `dynamic` and decodes them from live RAM. Use numeric addresses such as `break 2:4` after the child has been allocated. A collected slot disappears from `tasks` and cannot be inspected by PID until it is reused. Breakpoints and watches refer to slots and physical addresses, so clear them before reusing a slot for a different program.
+
+## Following a file update
+
+```sh
+mise run run -- debug-os examples/os/boots.ff -- 'catch call 16' go 'watch write 0xff31' go drive go drive clear go uart
+```
+
+The first stop follows the guest file write request. Each of the next two stops catches the command store, once for the new data and once for the new directory. At both stops three cycles of the controller transfer remain. Use `catch call N` to select service 0–255 or `catch fault N` for one [fault code](isa.md#protected-execution) in 1–5.
+
+The access forms of `watch` report the value actually transferred and the PC of the instruction in `from`. A relocated access shows the logical address as well. The PC after `cycle` belongs to the next event. These watches see successful loads, stores, pushes and pops. They ignore instruction fetches, internal context swaps, sector completions, stalled loads and rejected accesses. A plain value watch can also see changes made by a device.
