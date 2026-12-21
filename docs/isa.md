@@ -1,6 +1,6 @@
 # Firefly instruction set
 
-All registers and memory locations hold unsigned 16-bit words. Addresses count words. RAM spans 0000 through 0fff. Other addresses fault. Boot copies the image to address zero and clears unused memory, PC, flags and registers, except for r6 which starts at 1000. This is the empty stack pointer. The stack grows down. Code and data share writable memory.
+All registers and memory locations hold unsigned 16-bit words. Addresses count words. RAM spans 0000 through 0fff. See the [device map](devices.md) for I/O above RAM. Unmapped addresses fault. Boot copies the image to address zero and clears unused memory, PC, flags and registers, except for r6 which starts at 1000. This is the empty stack pointer. The stack grows down. Code and data share writable memory.
 
 A successful instruction costs one cycle, including a two-word instruction or halt. The PC advances by the instruction length before relative branches or link writes. Unmapped reads, writes and fetches and reserved encodings stop the machine without retiring the instruction or modifying registers. A jump to an unmapped address succeeds and the next fetch faults. Arithmetic and address calculations wrap modulo 65536.
 

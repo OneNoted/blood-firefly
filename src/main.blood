@@ -1,6 +1,6 @@
 namespace firefly
 
-const USAGE: str = "usage: firefly asm FILE\n       firefly list FILE\n       firefly dis WORD...\n       firefly run FILE [CYCLES]\n       firefly hex CYCLES WORD..."
+const USAGE: str = "usage: firefly asm FILE\n       firefly list FILE\n       firefly dis WORD...\n       firefly run FILE [CYCLES [INPUT]]\n       firefly hex CYCLES WORD..."
 
 fn budget(text: str) -> u64 fails { Problem } {
     let n = std.text.parse_u64(text) ?? fail Problem { why: "expected decimal cycle count" }
@@ -13,9 +13,14 @@ fn read_source(path: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.I
     std.sys.Fs.read_text(path)?
 }
 
-fn execute(words: Vec<u64>, limit: u64) -> u8 needs { std.sys.Stdio } fails { Problem } {
+fn execute(words: Vec<u64>, limit: u64, input: str) -> u8 needs { std.sys.Stdio } fails { Problem } {
     let board = boot(words)?
+    feed(mut board.serial, input)?
     run(mut board, limit)
+    if board.serial.tx.len() > 0 {
+        let text = terminal(board.serial)
+        std.sys.Stdio.println(std.text.strip_suffix(text, "\n") ?? text)
+    }
     std.sys.Stdio.println(report(board))
     if board.stop == "halt" { 0u8 } else if board.stop == "" { 3u8 } else { 1u8 }
 }
@@ -35,16 +40,17 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Pr
     if args.len() < 2 { fail Problem { why: USAGE } }
     if args[0] == "hex" && args.len() >= 3 {
         let limit = budget(args[1])?
-        return execute(parse_words(args, 2)?, limit)?
+        return execute(parse_words(args, 2)?, limit, "")?
     }
     if args[0] == "dis" {
         std.sys.Stdio.println(disassemble(parse_words(args, 1)?)?)
         return 0u8
     }
-    if args[0] == "run" && args.len() <= 3 {
-        let limit = if args.len() == 3 { budget(args[2])? } else { 10000u64 }
+    if args[0] == "run" && args.len() <= 4 {
+        let limit = if args.len() >= 3 { budget(args[2])? } else { 10000u64 }
         let image = assemble(read_source(args[1])?)?
-        return execute(image.words, limit)?
+        let input = if args.len() == 4 { args[3].clone() } else { "" }
+        return execute(image.words, limit, input)?
     }
     if (args[0] == "asm" || args[0] == "list") && args.len() == 2 {
         let image = assemble(read_source(args[1])?)?

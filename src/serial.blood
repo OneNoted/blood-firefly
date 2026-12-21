@@ -1,0 +1,54 @@
+namespace firefly
+
+pub const UART_STATUS: u64 = 0xff00
+pub const UART_DATA: u64 = 0xff01
+pub const UART_LEFT: u64 = 0xff02
+pub const UART_SENT: u64 = 0xff03
+pub const UART_CAPACITY: u64 = 4096
+
+pub struct Serial {
+    rx: Vec<u8> = []
+    cursor: u64 = 0
+    tx: Vec<u8> = []
+}
+
+pub fn feed(mut port: Serial, text: str) fails { Problem } {
+    let remaining = port.rx.len() - port.cursor
+    if text.len > UART_CAPACITY - remaining { fail Problem { why: "serial receive full" } }
+    let bytes: Vec<u8> = []
+    for i in port.cursor..port.rx.len() { bytes.push(port.rx[i]) }
+    for i in 0..text.len { bytes.push(text.byte(i)) }
+    port.rx = move bytes
+    port.cursor = 0
+}
+
+pub fn drain(mut port: Serial) -> Vec<u8> {
+    let bytes = move port.tx
+    port.tx = []
+    bytes
+}
+
+pub fn terminal(port: Serial) -> str {
+    let text = ""
+    for byte in port.tx {
+        if byte == '\n' || (byte >= 32 && byte < 127) {
+            text.push_byte(byte)
+        } else {
+            let code = hex4(byte.to_u64())
+            text.push("\\x${code[2..4]}")
+        }
+    }
+    text
+}
+
+fn serial_status(port: Serial) -> u64 {
+    let status: u64 = 0
+    if port.cursor < port.rx.len() { status += 1 }
+    if port.tx.len() < UART_CAPACITY { status += 2 }
+    status
+}
+
+fn transmit(mut port: Serial, value: u64) fails { Problem } {
+    if port.tx.len() >= UART_CAPACITY { fail Problem { why: "serial transmit full" } }
+    port.tx.push((value & 255).to_u8())
+}

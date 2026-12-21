@@ -11,6 +11,7 @@ pub struct Core {
 pub struct Machine {
     cpu: Core = Core {}
     ram: [u64; 4096] = [0; 4096]
+    serial: Serial = Serial {}
     cycles: u64 = 0
     stop: str = ""
 }
@@ -29,21 +30,6 @@ pub fn boot(words: Vec<u64>) -> Machine fails { Problem } {
     let board = Machine {}
     for i in 0..words.len() { board.ram[i] = words[i] }
     board
-}
-
-fn fetch(board: Machine, address: u64) -> u64 fails { Problem } {
-    if address >= RAM_WORDS { fail Problem { why: "fetch at ${hex4(address)}" } }
-    board.ram[address]
-}
-
-fn load(board: Machine, address: u64) -> u64 fails { Problem } {
-    if address >= RAM_WORDS { fail Problem { why: "read at ${hex4(address)}" } }
-    board.ram[address]
-}
-
-fn store(mut board: Machine, address: u64, value: u64) fails { Problem } {
-    if address >= RAM_WORDS { fail Problem { why: "write at ${hex4(address)}" } }
-    board.ram[address] = value
 }
 
 fn extended(op: u64) -> bool {
@@ -88,7 +74,7 @@ fn retire(mut board: Machine) fails { Problem } {
     else if op >= 4 && op <= 7 {
         let address = if op < 6 { (src + signed_field(word, 64)) & 65535 } else { imm }
         if (op & 1) == 0 {
-            let value = load(board, address)?
+            let value = load(mut board, address)?
             board.cpu.r[dst] = value
         } else { store(mut board, address, data)? }
     } else if op == 8 {
@@ -106,7 +92,7 @@ fn retire(mut board: Machine) fails { Problem } {
             store(mut board, address, data)?
             board.cpu.r[6] = address
         } else {
-            let value = load(board, sp)?
+            let value = load(mut board, sp)?
             board.cpu.r[dst] = value
             board.cpu.r[6] = (sp + 1) & 65535
         }

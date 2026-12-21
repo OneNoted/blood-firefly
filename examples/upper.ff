@@ -1,0 +1,18 @@
+.equ PORT, 0xff00
+
+    li r1, PORT
+poll:
+    ld r2, r1, 0
+    andi r2, 1
+    beq done
+    ld r0, r1, 1
+    cmpi r0, 97
+    bcc emit
+    cmpi r0, 122
+    bhi emit
+    subi r0, 32
+emit:
+    st r0, r1, 1
+    bra poll
+done:
+    halt

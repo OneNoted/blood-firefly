@@ -1,0 +1,30 @@
+namespace firefly
+
+fn fetch(board: Machine, address: u64) -> u64 fails { Problem } {
+    if address >= RAM_WORDS { fail Problem { why: "fetch at ${hex4(address)}" } }
+    board.ram[address]
+}
+
+pub fn peek(board: Machine, address: u64) -> u64 fails { Problem } {
+    if address < RAM_WORDS { return board.ram[address] }
+    if address == UART_STATUS { return serial_status(board.serial) }
+    if address == UART_DATA {
+        if board.serial.cursor == board.serial.rx.len() { return 65535 }
+        return board.serial.rx[board.serial.cursor].to_u64()
+    }
+    if address == UART_LEFT { return board.serial.rx.len() - board.serial.cursor }
+    if address == UART_SENT { return board.serial.tx.len() }
+    fail Problem { why: "read at ${hex4(address)}" }
+}
+
+fn load(mut board: Machine, address: u64) -> u64 fails { Problem } {
+    let value = peek(board, address)?
+    if address == UART_DATA && value != 65535 { board.serial.cursor += 1 }
+    value
+}
+
+fn store(mut board: Machine, address: u64, value: u64) fails { Problem } {
+    if address < RAM_WORDS { board.ram[address] = value; return }
+    if address == UART_DATA { transmit(mut board.serial, value)?; return }
+    fail Problem { why: "write at ${hex4(address)}" }
+}
