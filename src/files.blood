@@ -2,6 +2,10 @@ namespace firefly
 
 fn file_source() -> str {
     """
+    file_buffer:
+        ld r1, r5, 2
+        cmpi r1, 64
+        bhi file_invalid
     file_span:
         ld r2, r5, 1
         jmp check_span
@@ -98,10 +102,7 @@ fn file_source() -> str {
         ret
 
     file_read:
-        ld r1, r5, 2
-        cmpi r1, 64
-        bhi file_invalid
-        call file_span
+        call file_buffer
         sta r2, BUFFER
         call read_key
         call mount

@@ -1,0 +1,108 @@
+namespace firefly
+
+fn update_source() -> str {
+    """
+    writable:
+        lda r0, $DISK_STATUS
+        andi r0, 2
+        bne protected
+        ret
+    protected:
+        li r0, -6
+        jmp respond
+
+    file_remove:
+        call writable
+        call read_key
+        call mount
+        call find_file
+        cmpi r4, 0
+        beq no_file
+        li r0, 0
+        mov r1, r4
+        li r2, 8
+    erase_slot:
+        st r0, r1, 0
+        addi r1, 1
+        addi r2, -1
+        bne erase_slot
+        jmp publish
+    no_file:
+        jmp missing
+
+    file_put:
+        call writable
+        call file_buffer
+        sta r2, BUFFER
+        call read_key
+        call mount
+        call find_file
+        cmpi r4, 0
+        beq create_file
+        ld r3, r4, 6
+        andi r3, 0x8000
+        xori r3, 0x8000
+        bra allocate
+    create_file:
+        li r4, ENTRIES
+    find_space:
+        ld r3, r4, 0
+        cmpi r3, 0
+        beq allocate
+        addi r4, 8
+        cmpi r4, LAST
+        bcc find_space
+        li r0, -3
+        jmp respond
+    allocate:
+        ld r2, r5, 2
+        or r3, r2
+        st r3, r4, 6
+        li r0, KEY
+        mov r1, r4
+        li r2, 6
+        call copy_words
+        lda r0, BUFFER
+        li r1, STAGE
+        ld r2, r5, 2
+        call copy_words
+        li r0, 0
+    clear_tail:
+        cmpi r1, STAGE+64
+        beq stage_ready
+        st r0, r1, 0
+        addi r1, 1
+        bra clear_tail
+    stage_ready:
+        li r0, STAGE
+        ld r2, r5, 2
+        call sum_words
+        st r1, r4, 7
+        call data_sector
+        li r1, 2
+        call sector_io
+
+    publish:
+        lda r0, CATALOG+1
+        addi r0, 1
+        sta r0, CATALOG+1
+        li r0, CATALOG
+        li r2, 63
+        call sum_words
+        li r0, 0
+        sub r0, r1
+        sta r0, CATALOG+63
+        li r0, CATALOG
+        li r1, STAGE
+        li r2, 64
+        call copy_words
+        li r0, 2
+        lda r1, ACTIVE
+        sub r0, r1
+        li r1, 2
+        call sector_io
+        addi r0, 1
+        sta r0, ACTIVE
+        jmp file_length
+    """
+}

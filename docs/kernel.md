@@ -108,3 +108,18 @@ A fresh boot includes a formatted, volatile [volume](storage.md). The first vali
 Names are NUL-terminated sequences of one to six visible ASCII words. The terminator must fit in the task's page. A list operation writes six name words with zero padding followed by a zero. A read validates the entire declared span, then verifies the checksum and trailing padding before copying any words. Only the file contents are copied.
 
 Both calls return ffff for invalid arguments, fffe for a missing name or empty slot, fffc for insufficient destination space and fffb for a damaged volume or payload. Programs can branch with `cmpi r0, 64` and `bhi error` to distinguish all errors from lengths.
+
+| Call | Inputs | Success in r0 |
+| --- | --- | --- |
+| 16, put file | r0 name address, r1 source address, r2 length of 0–64 words | Word count written |
+| 17, remove file | r0 name address | Zero |
+
+Writing replaces a whole file. Creation takes the lowest free slot. An existing file can be replaced even when every slot is in use. An attempt to create an eighth file returns fffd. Both calls return fffa if write protection is active. Only the name is used for removal. A missing file returns fffe.
+
+Each call runs to completion in the supervisor. There is no implicit lock across multiple calls. Two tasks performing a read followed by a write can observe the same initial value. Use IPC to assign a single task responsibility for updating shared application state.
+
+```sh
+mise run run -- debug-os examples/os/boots.ff -- 'watch 0xff36' go drive go drive go tasks uart
+```
+
+[The counter](../examples/os/boots.ff) reads a single word, adds one, writes the updated value and prints four hexadecimal digits. The first watch stop shows a completed data write to sector 2. At the second stop the directory write to sector 1 has made this value visible on a new boot.
