@@ -15,6 +15,9 @@ usage: firefly compile FILE
        firefly debug-shell [--symbols NAME FILE]... [--signal SPEC] [--disk FILE | --ro FILE] [COMMAND ...] [-i]
        firefly disk new|check FILE
        firefly disk recover FILE OUT
+       firefly disk import FILE NAME SOURCE [--words] [--replace]
+       firefly disk export FILE NAME DEST [--words]
+       firefly disk dump FILE NAME
        firefly disk install FILE NAME SOURCE
        firefly disk dis FILE NAME
        firefly kernel

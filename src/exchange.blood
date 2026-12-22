@@ -1,0 +1,68 @@
+namespace firefly
+
+struct ExchangeOptions {
+    wide: bool = false
+    replace: bool = false
+}
+
+fn exchange_options(args: Vec<str>) -> ExchangeOptions fails { Problem } {
+    if args.len() < 5 || args[2] == "" || args[4] == "" {
+        fail Problem { why: "expected disk import|export IMAGE NAME PATH [--words] [--replace]" }
+    }
+    validate_file_name(args[3])?
+    let opts = ExchangeOptions {}
+    for i in 5..args.len() {
+        let key = args[i]
+        if key == "--words" && !opts.wide { opts.wide = true }
+        else if key == "--replace" && args[1] == "import" && !opts.replace { opts.replace = true }
+        else { fail Problem { why: "invalid or repeated option $key" } }
+    }
+    opts
+}
+
+fn read_payload(path: str, wide: bool) -> Vec<u64> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let stat = std.sys.Fs.stat(path)?
+    if stat.kind != std.sys.FileKind.File { fail Problem { why: "$path: expected a regular file" } }
+    let limit = if wide { FILE_WORDS * 2 } else { FILE_WORDS }
+    if stat.len > limit { fail Problem { why: "input exceeds $limit bytes" } }
+    let bytes = read_prefix(path, limit + 1)?
+    if bytes.view_of().len != stat.len { fail Problem { why: "input length changed during read" } }
+    transfer_words(bytes.view_of(), wide)?
+}
+
+fn exchange_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let opts = exchange_options(args)?
+    let name = args[3]
+    let disk = read_media(args[2])?
+    if args[1] == "import" {
+        let words = read_payload(args[4], opts.wide)?
+        let board = import_file(disk, name, words, opts.replace)?
+        save_disk(board, DiskOption { path: args[2] }, disk)?
+        std.sys.Stdio.println("imported $name words=${words.len()}")
+    } else {
+        let words = export_file(disk, name)?
+        let bytes = transfer_bytes(words, opts.wide)?
+        create_output(args[4], bytes.view_of())?
+        std.sys.Stdio.println("exported $name words=${words.len()}")
+    }
+}
+
+fn display_word(word: u64) -> u8 {
+    if word >= 32 && word <= 126 { word.to_u8() } else { '.' }
+}
+
+fn dump_file(name: str, words: Vec<u64>) -> str {
+    let rows: Vec<str> = ["$name words=${words.len()}"]
+    for row in 0..(words.len()+7)/8 {
+        let base = row * 8
+        let text = "${hex4(base)} "
+        let chars = ""
+        for i in base..base+8 {
+            if i >= words.len() { text.push("     "); continue }
+            text.push(" ${hex4(words[i])}")
+            chars.push_byte(display_word(words[i]))
+        }
+        rows.push("$text  |$chars|")
+    }
+    std.text.join(rows, "\n")
+}

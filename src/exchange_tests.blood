@@ -1,0 +1,30 @@
+namespace firefly
+
+test "parse explicit file representations and replacement requests only for imports" {
+    let args = ["disk", "import", "test.img", "curve", "log.bin", "--replace", "--words"]
+    let opts = exchange_options(args)?
+    assert opts.replace && opts.wide
+    let out = exchange_options(["disk", "export", "test.img", "curve", "out"])?
+    assert !out.replace && !out.wide
+    for bad in [
+        ["disk", "import", "t", "name"],
+        ["disk", "import", "t", "a b", "in"],
+        ["disk", "import", "t", "a", "", "--words"],
+        ["disk", "import", "t", "a", "in", "--words", "--words"],
+        ["disk", "import", "t", "a", "in", "--bytes"],
+        ["disk", "export", "t", "a", "out", "--replace"],
+        ["disk", "export", "t", "a", "out", "--words", "--words"],
+    ] {
+        let rejected = try { let _ = exchange_options(bad)?; false } catch { Problem { .. } => true }
+        assert rejected
+    }
+}
+
+test "dump eight words per row with word offsets, printable characters and no control bytes" {
+    let words: Vec<u64> = [0, 27, 32, 65, 122, 126, 127, 256, 65535, 33]
+    let text = dump_file("sample", words)
+    assert text.starts_with("sample words=10\n0000  0000 001b 0020 0041 007a 007e 007f 0100  |.. Az~..|")
+    assert text.contains("\n0008  ffff 0021")
+    assert text.ends_with("|.!|")
+    assert dump_file("zero", []) == "zero words=0"
+}

@@ -60,11 +60,8 @@ fn inspect_buffer(d: Debugger, args: str) -> str fails { Problem } {
     let rows: Vec<str> = []
     for i in view.index..view.index+view.count {
         let word = d.board.ram[base + i]
-        let ch = "."
-        if word >= 32 && word <= 126 {
-            ch = ""
-            ch.push_byte(word.to_u8())
-        }
+        let ch = ""
+        ch.push_byte(display_word(word))
         rows.push("${view.buffer.name}[$i] ${hex4(word)} $word |$ch|")
     }
     std.text.join(rows, "\n")
