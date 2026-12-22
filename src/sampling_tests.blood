@@ -1,0 +1,80 @@
+namespace firefly
+
+fn burst(address: u64, channel: u64, interval: u64) -> str {
+    "li r0, $address\nli r1, $channel\nli r2, $interval\nsvc 24\nsvc 0"
+}
+
+test "sample eight words at the boundary without clobbering another task or its arguments" {
+    let board = launch([burst(504, 1, 512), burst(504, 3, 4)], 8)?
+    attach_signal(mut board, parse_signal("1:917")?)
+    run(mut board, 5500)
+    assert os_status(board) == 0u8
+    for i in 0..2 {
+        assert task_info(board, i).result == 8
+        assert board.ram[USER_START + i * PAGE] == 0x2000
+        assert board.ram[USER_START + i * PAGE + 503] == 0
+    }
+    assert board.ram[TABLE + 1] == 1
+    assert board.ram[TABLE + 2] == 512
+    for i in 0..8 {
+        assert board.ram[USER_START + 504 + i] == 917
+        assert board.ram[USER_START + PAGE + 504 + i] <= 1023
+    }
+    assert board.analog.adc.channel == 3
+    assert board.analog.adc.count == 0
+    assert board.analog.adc.total == 8
+    assert board.analog.adc.lost == 0
+}
+
+test "invalid user spans and settings leave the converter and destination untouched" {
+    let programs = [burst(505, 2, 4), burst(504, 4, 4), burst(504, 1, 3), burst(504, 2, 513)]
+    let board = launch(programs, 8)?
+    for i in 0..4 { board.ram[USER_START + i * PAGE + 511] = 1234 }
+    run(mut board, 1600)
+    assert os_status(board) == 0u8
+    assert !board.analog.enabled
+    assert board.analog.adc.interval == 16
+    assert board.analog.adc.channel == 0
+    for i in 0..4 {
+        assert task_info(board, i).result == 65535
+        assert board.ram[USER_START + i * PAGE + 511] == 1234
+    }
+}
+
+test "a pending bare conversion survives a user service request" {
+    let board = launch([burst(504, 1, 8)], 8)?
+    store(mut board, ADC_INTERVAL, 65535)?
+    store(mut board, ADC_TRIGGER, 2)?
+    run(mut board, 800)
+    assert os_status(board) == 0u8
+    assert task_info(board, 0).result == 65535
+    assert board.analog.adc.count == 1
+    assert board.analog.adc.remaining == 1
+}
+
+test "guest scope observes a saturated output after a bounded settling interval" {
+    let source = """
+        buffer samples[8];
+        fn main() -> u16 {
+            if pwm(64) != 0 { return 1; }
+            sleep(1050);
+            if sample(samples, 0, 4) != 8 { return 2; }
+            if pwm(0) != 0 { return 3; }
+            return samples[7];
+        }
+        """
+    let board = wick_run(source, "")?
+    assert task_info(board, 0).result == 1023
+    assert board.analog.duty == 0
+    let invalid = wick_run("fn main() -> u16 { return pwm(get()); }", "A")?
+    assert task_info(invalid, 0).result == 65535
+    assert !invalid.analog.enabled
+}
+
+test "reject constant conversion errors and undersized Wick buffers at their source" {
+    for call in ["pwm(65)", "sample(b, 4, 10)", "sample(b, 1, 3)", "sample(b, 3, 513)"] {
+        let why = wick_error("buffer b[8]; fn main() -> u16 { return $call; }")
+        assert why.contains("out of range")
+    }
+    assert wick_error("buffer b[7]; fn main() -> u16 { return sample(b, 0, 4); }").contains("eight words")
+}

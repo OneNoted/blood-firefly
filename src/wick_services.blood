@@ -29,6 +29,8 @@ fn wick_service(name: str) -> WService {
         "spawn" => WService { number: 18, types: ["buffer", "u16", "u16"] },
         "join" => WService { number: 19, types: ["u16"] },
         "launch" => WService { number: 22, types: ["text", "u16"] },
+        "pwm" => WService { number: 23, types: ["u16"] },
+        "sample" => WService { number: 24, types: ["buffer", "u16", "u16"] },
         _ => WService { number: 256 },
     }
 }
@@ -66,13 +68,24 @@ fn wick_span(m: WModule, node: WNode) -> Option<WSpan> {
     .None
 }
 
+fn wick_setting(n: WNode, low: u64, high: u64) fails { Problem } {
+    if n.known && (n.value < low || n.value > high) {
+        fail wick_problem(n.at, "setting out of range, expected $low..$high")
+    }
+}
+
 fn wick_check_service(m: WModule, node: WNode) fails { Problem } {
     let name = node.at.text
     if name == "read_file" || name == "put_file" || name == "remove_file" || name == "launch" {
         wick_file_name(m.nodes[node.args[0]].at)?
     }
-    if name == "scan" && wick_size(m, node.args[0]) < 8 {
-        fail wick_problem(node.at, "scan needs eight words")
+    if (name == "scan" || name == "sample") && wick_size(m, node.args[0]) < 8 {
+        fail wick_problem(node.at, "$name needs eight words")
+    }
+    if name == "pwm" { wick_setting(m.nodes[node.args[0]], 0, 64)? }
+    if name == "sample" {
+        wick_setting(m.nodes[node.args[1]], 0, 3)?
+        wick_setting(m.nodes[node.args[2]], 4, 512)?
     }
     if name == "list_file" && wick_size(m, node.args[1]) < 7 {
         fail wick_problem(node.at, "list_file needs seven words")

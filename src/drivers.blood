@@ -54,5 +54,42 @@ fn driver_source() -> str {
         bne refresh
         sta r4, $LED_CAPTURE
         jmp success
+
+    pwm:
+        ld r0, r5, 0
+        cmpi r0, 64
+        bhi reject
+        sta r0, $PWM_DUTY
+        jmp success
+
+    sample:
+        li r1, 8
+        call span
+        ld r0, r5, 1
+        cmpi r0, 3
+        bhi reject
+        ld r3, r5, 2
+        cmpi r3, 4
+        bcc reject
+        cmpi r3, 512
+        bhi reject
+        lda r4, $ADC_TRIGGER
+        cmpi r4, 0
+        bne reject
+        sta r0, $ADC_INPUT
+        sta r3, $ADC_INTERVAL
+        sta r1, $ADC_TRIGGER
+    converting:
+        lda r0, $ADC_TRIGGER
+        cmpi r0, 0
+        bne converting
+    drain_adc:
+        lda r0, $ADC_DATA
+        st r0, r2, 0
+        addi r2, 1
+        addi r1, -1
+        bne drain_adc
+        li r0, 8
+        jmp respond
     """
 }
