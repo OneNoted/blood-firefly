@@ -77,6 +77,7 @@ fn debug_launch(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
     for path in opts.paths { images.push(read_program(path)?) }
     let d = debug_os(images, opts.quantum)?
     attach_disk(mut d.board, opts.disk)?
+    attach_signal(mut d.board, opts.signal)
     feed(mut d.board.serial, opts.input)?
     run_debug(mut d, args, i)?
 }

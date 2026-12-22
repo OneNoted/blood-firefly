@@ -7,6 +7,7 @@ pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
     if command == "where" { return position(d) }
     if command == "tasks" && d.programs.len() != 0 { return task_table(d.board) }
     if command == "regs" { return registers(d.board.cpu) }
+    if command == "analog" { return analog_status(d.board.analog) }
     if command == "drive" { return drive_status(d.board.drive) }
     if command == "panel" { return panel(d.board) }
     if command == "uart" { return terminal(d.board.serial) }
@@ -37,6 +38,11 @@ pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
     if op == "source" { return wick_source_window(d, arg)? }
     if op == "stack" { return wick_stack_report(d, arg)? }
     if op == "locals" { return wick_locals(d, arg)? }
+    if op == "signal" {
+        let signal = parse_signal(arg)?
+        attach_signal(mut d.board, signal)
+        return "signal ${signal.points.len()} points every ${signal.interval} cycles"
+    }
     if op == "profile" { return debug_profile(mut d, budget(arg)?)? }
     if op == "vcd" { return debug_capture(mut d, budget(arg)?)? }
     if op == "block" { return dump_block(d.board.drive, arg)? }

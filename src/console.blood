@@ -45,6 +45,7 @@ fn run_shell(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { P
     let opts = console_options(args)?
     let board = boot_shell()?
     attach_disk(mut board, opts.disk)?
+    attach_signal(mut board, opts.signal)
     let initial = board.drive.clone()
     if args.len() == opts.start { interact(mut board, 100000)? }
     else {

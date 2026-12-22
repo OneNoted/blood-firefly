@@ -33,6 +33,7 @@ pub struct Analog {
     level: u64 = 0
     charge: u64 = 0
     external: u64 = 0
+    signal: Stimulus = Stimulus {}
     adc: Converter = Converter {}
 }
 
@@ -108,6 +109,7 @@ fn analog_tick(mut chip: Analog, cycle: u64) {
     if phase == 0 { chip.active = chip.duty }
     chip.level = if phase < chip.active { 1u64 } else { 0u64 }
     chip.charge = (127 * chip.charge + chip.level * (1023 << 16) + 64) >> 7
+    if chip.signal.points.len() > 1 { chip.external = signal_level(chip.signal, cycle) }
     if chip.adc.remaining == 0 { return }
     if chip.adc.elapsed == 0 { chip.adc.held = analog_input(chip, cycle) }
     chip.adc.elapsed += 1

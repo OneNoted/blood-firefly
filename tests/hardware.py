@@ -84,7 +84,7 @@ def capture(*args):
     vcd = firefly(*args, "vcd 4096")
     assert vcd.startswith("$timescale")
     samples = list(parse_vcd(vcd))
-    assert len(samples[0]) == 32
+    assert len(samples[0]) == 44
     assert samples[0]["event"] == samples[0]["bus_kind"] == 0
     for before, after in zip(samples, samples[1:]):
         assert after["cycles"] == before["cycles"] + 1

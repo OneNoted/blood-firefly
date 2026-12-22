@@ -5,6 +5,7 @@ struct BootOptions {
     cycles: u64
     quantum: u64 = 32
     input: str = ""
+    signal: Stimulus = Stimulus {}
     disk: DiskOption = DiskOption {}
     paths: Vec<str> = []
 }
@@ -20,6 +21,7 @@ fn boot_options(args: Vec<str>) -> BootOptions fails { Problem } {
         if i + 1 == args.len() { fail Problem { why: "missing value for $key" } }
         if flags.contains(key) { fail Problem { why: "duplicate option $key" } }
         if key == "--input" && !pack { opts.input = args[i + 1].clone() }
+        else if key == "--signal" && !pack { opts.signal = parse_signal(args[i + 1])? }
         else if wants_disk(key) && !pack { parse_disk(mut opts.disk, args, i)? }
         else if key == "--quantum" { opts.quantum = budget(args[i + 1])? }
         else { fail Problem { why: "unknown option $key" } }
@@ -49,6 +51,7 @@ fn run_os(opts: BootOptions) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { P
         return 0u8
     }
     attach_disk(mut board, opts.disk)?
+    attach_signal(mut board, opts.signal)
     let initial = board.drive.clone()
     feed(mut board.serial, opts.input)?
     run(mut board, opts.cycles)

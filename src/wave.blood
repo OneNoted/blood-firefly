@@ -1,25 +1,30 @@
 namespace firefly
 
-const SIGNAL_IDS: str = "abcdefghijklmnopqrstuvwxyzABCDEF"
-const SIGNAL_BITS: [u64; 32] = [
+const SIGNAL_IDS: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQR"
+const SIGNAL_BITS: [u64; 44] = [
     8, 8, 8, 16, 1, 1, 1, 13, 13, 8,
     16, 4, 1, 1, 16, 4, 2, 3, 16, 16,
     3, 2, 16, 12, 16, 8, 2, 16, 16, 16, 1, 32,
+    7, 7, 1, 10, 10, 2, 16, 16, 10, 5, 16, 16,
 ]
-const SIGNAL_NAMES: [str; 32] = [
+const SIGNAL_NAMES: [str; 44] = [
     "rows", "shift", "latch", "frames", "pending", "handler", "waiting",
     "rx_consumed", "tx_count", "tx_data",
     "pc", "flags", "user", "enabled", "countdown",
     "sector", "command", "remaining", "reads", "writes",
     "event", "origin", "event_pc", "context", "instruction", "detail",
     "bus_kind", "bus_address", "bus_value", "bus_logical", "retired", "cycles",
+    "pwm_duty", "pwm_active", "pwm_pin", "pwm_filter", "external",
+    "adc_input", "adc_interval", "adc_remaining", "adc_held", "adc_count", "adc_total", "adc_lost",
 ]
 
 fn pin(flag: bool) -> u64 { if flag { 1u64 } else { 0u64 } }
 
-fn sample(board: Machine, event: Cycle) -> [u64; 32] {
+fn sample(board: Machine, event: Cycle) -> [u64; 44] {
     let bus = if event.kind == 0 { Transfer {} } else { board.bus }
     let count = board.serial.tx.len()
+    let chip = board.analog
+    let adc = chip.adc
     let last = if count == 0 { 0u64 } else { board.serial.tx[count - 1].to_u64() }
     [
         board.matrix.row, board.matrix.shift, board.matrix.latch, board.matrix.frames & 65535,
@@ -30,6 +35,8 @@ fn sample(board: Machine, event: Cycle) -> [u64; 32] {
         board.drive.reads & 65535, board.drive.writes & 65535,
         event.kind, event.mode, event.pc, event.context, event.word, event.detail,
         bus.kind, bus.physical, bus.value, bus.logical, pin(event.retired), board.cycles & 0xffffffff,
+        chip.duty, chip.active, chip.level, filtered(chip), chip.external,
+        adc.channel, adc.interval, adc.remaining, adc.held, adc.count, adc.total & 65535, adc.lost & 65535,
     ]
 }
 
@@ -50,7 +57,7 @@ pub fn wave(mut board: Machine, limit: u64) -> str fails { Problem } {
 }
 
 fn waveform(mut board: Machine, limit: u64, detailed: bool) -> str fails { Problem } {
-    let count = if detailed { 32u64 } else { 10u64 }
+    let count = if detailed { SIGNAL_IDS.len } else { 10u64 }
     if limit == 0 || limit > 4096 { fail Problem { why: "expected 1..4096 waveform cycles" } }
     let rows: Vec<str> = ["$$timescale 1 ns $$end", "$$scope module firefly $$end"]
     for i in 0..count {

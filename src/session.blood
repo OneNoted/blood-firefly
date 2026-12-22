@@ -7,6 +7,7 @@ struct DiskOption {
 
 struct ConsoleOptions {
     start: u64 = 1
+    signal: Stimulus = Stimulus {}
     disk: DiskOption = DiskOption {}
 }
 
@@ -23,8 +24,14 @@ fn parse_disk(mut option: DiskOption, args: Vec<str>, i: u64) fails { Problem } 
 
 fn console_options(args: Vec<str>) -> ConsoleOptions fails { Problem } {
     let opts = ConsoleOptions {}
-    while opts.start < args.len() && wants_disk(args[opts.start]) {
-        parse_disk(mut opts.disk, args, opts.start)?
+    while opts.start < args.len() {
+        let key = args[opts.start]
+        if wants_disk(key) { parse_disk(mut opts.disk, args, opts.start)? }
+        else if key == "--signal" {
+            if opts.signal.points.len() != 0 { fail Problem { why: "duplicate option --signal" } }
+            if opts.start + 1 >= args.len() { fail Problem { why: "missing value for --signal" } }
+            opts.signal = parse_signal(args[opts.start + 1])?
+        } else { break }
         opts.start += 2
     }
     if opts.start < args.len() && args[opts.start] == "--" { opts.start += 1 }
