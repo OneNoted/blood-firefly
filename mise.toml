@@ -33,4 +33,5 @@ run = [
     "python3 tests/pixels.py",
     "python3 tests/source_debug.py",
     "python3 tests/installed_debug.py",
+    "python3 tests/reverse.py",
 ]
