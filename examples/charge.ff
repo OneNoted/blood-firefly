@@ -1,0 +1,40 @@
+.equ TX, 0xff01
+.equ DUTY, 0xff80
+.equ INTERVAL, 0xff85
+.equ TRIGGER, 0xff86
+.equ DATA, 0xff88
+
+    li r0, 32
+    sta r0, DUTY
+    li r0, 64
+    sta r0, INTERVAL
+    li r4, 16
+    sta r4, TRIGGER
+wait_ready:
+    lda r0, TRIGGER
+    cmpi r0, 0
+    bne wait_ready
+read_sample:
+    lda r3, DATA
+    mov r0, r3
+    shri r0, 8
+    call digit
+    mov r0, r3
+    shri r0, 4
+    call digit
+    mov r0, r3
+    call digit
+    li r0, 10
+    sta r0, TX
+    addi r4, -1
+    bne read_sample
+    halt
+
+digit:
+    andi r0, 15
+    addw r0, digits
+    ld r0, r0, 0
+    sta r0, TX
+    ret
+
+digits: .ascii "0123456789ABCDEF"

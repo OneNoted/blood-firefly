@@ -16,6 +16,7 @@ pub struct Machine {
     serial: Serial = Serial {}
     drive: Drive = Drive {}
     matrix: Matrix = Matrix {}
+    analog: Analog = Analog {}
     timer: Timer = Timer {}
     irq: Interrupt = Interrupt {}
     retired: u64 = 0
@@ -135,6 +136,7 @@ pub fn step(mut board: Machine) {
         Protection { code } => { trap(mut board, TRAP_FAULT, code) },
         Problem { why } => { board.stop = why; return },
     }
+    if board.analog.enabled { analog_tick(mut board.analog, board.cycles) }
     board.cycles += 1
     if board.timer.period != 0 { tick(mut board.timer) }
     if board.drive.remaining != 0 { disk_tick(mut board.drive) }

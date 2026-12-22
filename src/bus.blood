@@ -32,6 +32,9 @@ pub fn peek(board: Machine, address: u64) -> u64 fails { Problem } {
     if address >= DISK_SELECT && address < DISK_BUFFER + SECTOR_WORDS {
         return disk_peek(board.drive, address)?
     }
+    if address >= PWM_DUTY && address <= ADC_EXTERNAL {
+        return analog_peek(board.analog, address)?
+    }
     fail Problem { why: "read at ${hex4(address)}" }
 }
 
@@ -41,6 +44,10 @@ fn load(mut board: Machine, address: u64) -> u64 fails { Problem, Protection, In
     if address == UART_DATA {
         if value == 65535 && board.serial.attached { fail InputWait {} }
         if value != 65535 { board.serial.cursor += 1 }
+    }
+    if address == ADC_DATA && board.analog.adc.count != 0 {
+        board.analog.adc.head = (board.analog.adc.head + 1) & 15
+        board.analog.adc.count -= 1
     }
     value
 }
@@ -63,6 +70,10 @@ fn store(mut board: Machine, address: u64, value: u64) fails { Problem, Protecti
     }
     if address >= DISK_SELECT && address < DISK_BUFFER + SECTOR_WORDS {
         disk_store(mut board.drive, address, value)?
+        return
+    }
+    if address >= PWM_DUTY && address <= ADC_EXTERNAL {
+        analog_write(mut board.analog, address, value)?
         return
     }
     fail Problem { why: "write at ${hex4(address)}" }
