@@ -99,7 +99,7 @@ fn main() -> u16 {
 }
 ```
 
-A buffer has 1–512 unsigned words. A literal list or a quoted byte string supplies exactly that many initial values. It occupies space in the load image. Without an initializer the kernel's zeroed task memory supplies the storage after the image. `check` includes it in `bss`, and the compiler reserves space for the deepest call before accepting the layout. Buffers have symbol names in the listing's assembly and in the debugger. Inspect the first example with `mem 1:history 8`.
+A buffer has 1–512 unsigned words. A literal list or a quoted byte string supplies exactly that many initial values. It occupies space in the load image. Without an initializer the kernel's zeroed task memory supplies the storage after the image. `check` includes it in `bss`, and the compiler reserves space for the deepest call before accepting the layout. Buffers have symbol names in the listing's assembly and in the debugger. Inspect the first example with `buffer 1:history`, or use `watch write 1:history[7]` to stop on a specific element. The [installed program debugger](debug.md#following-an-installed-program) accepts the same commands with a verified Wick source map.
 
 Use `len(buffer)` for its constant capacity. Indexing starts at zero and takes an unsigned expression. Out-of-range constants are compile errors. A bad dynamic index exits with 65533. For `buffer[index] = expression;` the index is checked before evaluating the right side. The compiler may omit a check when a mask or loop comparison proves the entire index range fits.
 

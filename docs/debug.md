@@ -63,6 +63,8 @@ This stops at the first call of `decimal`. After entering the function you can i
 | `source PID[:LINE]` | Show the current or selected line with up to two neighbors in each direction |
 | `stack PID` | Show the current frame and its callers, with call sites and stack pointers |
 | `locals PID [DEPTH]` | Inspect visible typed variables at depth zero or in a caller |
+| `buffers PID` | List buffer names, lengths, logical addresses, data placement and declaration lines |
+| `buffer PID:NAME [N]` | Show up to 16 words by default or exactly 1–32 on request |
 | `into PID [N]` | Advance to another source line, entering user functions |
 | `next PID [N]` | Advance to another source line in this function or a caller |
 | `finish PID [N]` | Continue until execution reaches a caller or the task exits |
@@ -71,7 +73,13 @@ Before boot, `into` and `next` stop at the first body instruction for the reques
 
 Frame zero is the current function. Caller locations identify the instructions that called the next frame. Values show their declared types and current locations as registers, constants or hexadecimal logical stack addresses. Registers are reconstructed across saved links, including while a task is suspended. A changed instruction, an invalid return site or an inconsistent stack pointer can prevent a stack walk.
 
-Only `.wick` files loaded into `debug-os` retain typed symbols. Generated assembly has its own instruction lines. A declaration folded away by the compiler may have no executable instruction for a breakpoint. Use `list FILE` to find available lines and `break PID:FUNCTION` to stop at the entry before any setup.
+Typed symbols come from boot-time Wick tasks or verified Wick source registered for an installed application. Generated assembly has its own instruction lines. A declaration folded away by the compiler may have no executable instruction for a breakpoint. Use `list FILE` to find available lines and `break PID:FUNCTION` to stop at the entry before any setup.
+
+Use `buffer 1:readings[2] 3` to see the three words beginning at index two. Columns show the index, hexadecimal and decimal representations and the printable ASCII character, using a dot for other values. `mem` and `watch` also accept checked indexed addresses. A request using brackets must fit in the declared buffer. A plain assembly address or expression is checked against the whole task window.
+
+```sh
+mise run run -- debug-os --signal 128:0,1023 examples/wick/scope.wick -- 'break 1:@9' go 'buffers 1' 'buffer 1:readings[2] 3'
+```
 
 ## Debugging the operating system
 
@@ -90,7 +98,21 @@ Unqualified symbols refer to the supervisor. Prefix a label or address with a de
 
 A trap report gives the cause, PID and saved user PC followed by the current supervisor location. At that boundary the kernel has yet to process the event. In the first example, PID 2 is still listed as ready on the first stop. Once the supervisor handles its invalid write, the second listing shows the fault and the other program's successful exit.
 
-A [spawned task](kernel.md#starting-and-joining-tasks) has no boot-time source map. The trace marks its instructions `dynamic` and decodes them from live RAM. Use numeric addresses such as `break 2:4` after the child has been allocated. A collected slot disappears from `tasks` and cannot be inspected by PID until it is reused. Breakpoints and watches refer to slots and physical addresses, so clear them before reusing a slot for a different program.
+A child [spawned from memory](kernel.md#starting-and-joining-tasks) has no source map. The trace marks its instructions `dynamic` and decodes them from live RAM. Use numeric addresses such as `break 2:4` after the child has been allocated. A collected slot disappears from `tasks`. PID-qualified breakpoints and watches belong to that process instance. Physical addresses continue to refer to the same words even after a new process occupies the slot.
+
+## Following an installed program
+
+```sh
+mise run run -- disk new samples.img
+mise run run -- disk install samples.img settle examples/wick/settle.wick
+mise run run -- debug-shell --disk samples.img --symbols settle examples/wick/settle.wick 'feed run settle 732' 'break-file settle @67' 'go 40000' modules 'stack 3' 'locals 3 1' 'buffer 3:readings'
+```
+
+The [calibration program](lab.md#find-an-operating-point) has stopped inside `average`. The top frame accumulates samples. In its caller, the target is 732 and the first trial duty is 32. To watch the first computed mean appear in the trial log, repeat the session with `-i` appended. Type `clear`, then `watch write 3:curve[4]` and `go`.
+
+Supply one `--symbols NAME FILE` option per installed application before the commands in `debug-shell` or before the boot tasks in `debug-os`. The debugger reassembles or recompiles the file and rejects any mismatch with the installed words before execution. The guest loader still reads and validates the application through the disk controller. At process publication the debugger compares the name, length and complete payload with the registered image. A program replaced with different code during the session runs without the old source mapping.
+
+`modules` reports registered names and the PID and publication cycle of each loaded instance. `break-file NAME TARGET` accepts a label, an instruction address or a source line beginning with `@`. It can stop before the first instruction, even when the child does not exist yet. It remains active for later launches under that name. Use `clear` to remove it. Only one execution breakpoint is active at a time. An assembly map supports labels and line breakpoints. A Wick map adds typed locals, buffer views, stack inspection and source stepping.
 
 ## Following a file update
 
@@ -139,8 +161,8 @@ mise run run -- debug-os examples/os/boots.ff -- 'catch call 16' go mark 'profil
 
 The first line accounts for all cycles. Add retired instructions, idle cycles, IRQ entries, user preemptions and fault traps to recover the total. A system call retires an instruction. A pending timer preempting a user, an interrupt entry from the supervisor and a CPU waiting between instructions each count separately. A stopped supervisor or suspended input load consumes no cycles.
 
-The next lines split retirements between the supervisor, interrupt handler and users. `covered` counts physical instruction addresses that retired at least once. RAM and I/O counts refer to explicit data transfers. For an OS session, the per-PID breakdown includes child activity even after collection. Counts for successive occupants of a reused window are combined. The `svc` row lists call number and frequency.
+The next lines split retirements between the supervisor, interrupt handler and users. `covered` counts physical instruction addresses that retired at least once. RAM and I/O counts refer to explicit data transfers. For an OS session, the per-PID breakdown includes child activity even after collection. Counts for successive occupants of a reused window are combined. `file=NAME` identifies a registered image. `file=mixed` means a slot was used by different maps or both mapped and unregistered code in the interval. The `svc` row lists call number and frequency.
 
-The five most frequent physical addresses appear first by descending count, then by ascending address. Line numbers refer to the original source map. Dynamic tasks have a logical PC in place of a line number. For the duet, the leading entries are the supervisor loop that clears the child's page. The two user programs retire 19 instructions between them.
+The five most frequent physical addresses appear first by descending count, then by ascending address. Line numbers refer to the original source map. Unmapped or mixed dynamic tasks have a logical PC in place of a line number. For the duet, the leading entries are the supervisor loop that clears the child's page. The two user programs retire 19 instructions between them.
 
-The three-instruction quantum makes it easy to measure the cost of clearing memory. The original loop checked the address after each word. With that loop the duet took 3,262 simulated cycles and performed 587 RAM writes. Storing eight zero words per pass and then clearing the remainder brings the same run to 1,501 cycles. It still makes 587 RAM writes, retires the same 19 user instructions and produces `=*`. These figures describe this program and quantum in the simulator.
+The three-instruction quantum makes it easy to measure the cost of clearing memory. The original loop checked the address after each word. With that loop the duet took 3,262 simulated cycles and performed 587 RAM writes. Storing eight zero words per pass and then clearing the remainder brings the same run to 1,512 cycles in this release. It still makes 587 RAM writes, retires the same 19 user instructions and produces `=*`. These figures describe this program and quantum in the simulator.
