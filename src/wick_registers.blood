@@ -40,6 +40,13 @@ fn w_leaf(n: WNode) -> bool {
     n.known || n.kind == "name" || n.kind == "text"
 }
 
+fn w_register(g: WGen, n: WNode) -> Option<u64> {
+    if n.kind != "name" || n.known || n.ty == "buffer" { return .None }
+    let slot = g.fun.locals[n.binding].slot
+    if slot < 3 { return .Some { value: slot + 3 } }
+    .None
+}
+
 fn w_load(mut g: WGen, n: WNode, dst: u64) {
     g.out.line = n.at.line
     if n.ty == "buffer" {
@@ -107,10 +114,11 @@ fn w_operand(mut g: WGen, op: u64, dst: u64, rhs: WNode) {
         return
     }
     let reg: u64 = 1
-    if rhs.kind == "name" {
-        let slot = g.fun.locals[rhs.binding].slot
-        if slot < 3 { reg = slot + 3 }
-        else { w_load(mut g, rhs, reg) }
+    if w_register(g, rhs) is .Some(saved) { reg = saved }
+    else if rhs.kind == "name" {
+        let line = g.out.line
+        w_load(mut g, rhs, reg)
+        g.out.line = line
     }
     w_line(mut g.out, "${ALU_NAMES[op]} r$dst, r$reg")
 }

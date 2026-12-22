@@ -13,7 +13,14 @@ fn w_compare(op: str, signed: bool) -> str fails { Problem } {
 }
 
 fn w_pair(m: WModule, mut g: WGen, n: WNode) fails { Problem } {
+    let left = m.nodes[n.args[0]]
     let right = m.nodes[n.args[1]]
+    if w_leaf(left) && !w_leaf(right) {
+        w_expr(m, mut g, n.args[1])?
+        w_move(mut g, 1, 0)
+        w_load(mut g, left, 0)
+        return
+    }
     w_expr(m, mut g, n.args[0])?
     if w_leaf(right) { w_load(mut g, right, 1); return }
     w_push(mut g, 0)
@@ -26,13 +33,26 @@ fn w_binary(m: WModule, mut g: WGen, node: WNode) fails { Problem } {
     let left = m.nodes[node.args[0]]
     let right = m.nodes[node.args[1]]
     let op = w_alu(node.at.text, left.ty == "i16")?
-    let dst: u64 = 0
-    if !w_leaf(right) { w_pair(m, mut g, node)? }
-    else if op == 3 && left.kind == "name" && !left.known && g.fun.locals[left.binding].slot < 3 {
-        dst = g.fun.locals[left.binding].slot + 3
-    } else {
-        w_expr(m, mut g, node.args[0])?
+    if op == 3 && w_leaf(left) && !w_leaf(right) {
+        w_expr(m, mut g, node.args[1])?
+        let reg: u64 = 1
+        if w_register(g, left) is .Some(saved) { reg = saved }
+        else { w_load(mut g, left, 1) }
+        g.out.line = node.at.line
+        w_line(mut g.out, "cmp r$reg, r0")
+        return
     }
+    let commutes = op == 1 || op == 4 || op == 5 || op == 6 || op == 10
+    if commutes && w_leaf(left) && !w_leaf(right) {
+        w_expr(m, mut g, node.args[1])?
+        g.out.line = node.at.line
+        w_operand(mut g, op, 0, left)
+        return
+    }
+    let dst: u64 = 0
+    if op == 3 { dst = w_register(g, left) ?? 0 }
+    if !w_leaf(right) { w_pair(m, mut g, node)? }
+    else if dst == 0 { w_expr(m, mut g, node.args[0])? }
     g.out.line = node.at.line
     w_operand(mut g, op, dst, right)
 }

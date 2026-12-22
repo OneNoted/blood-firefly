@@ -96,15 +96,17 @@ fn w_read_index(m: WModule, mut g: WGen, n: WNode) fails { Problem } {
 
 fn w_write_index(m: WModule, mut g: WGen, n: WNode, rhs: u64) fails { Problem } {
     let index = m.nodes[n.args[0]]
+    let reg = w_register(g, m.nodes[rhs]) ?? 0
     if index.known {
-        w_expr(m, mut g, rhs)?
+        if reg == 0 { w_expr(m, mut g, rhs)? }
         g.out.line = n.at.line
-        w_line(mut g.out, "sta r0, ${n.at.text}+${index.value}")
+        w_line(mut g.out, "sta r$reg, ${n.at.text}+${index.value}")
         return
     }
     if w_adjacent_copy(m, mut g, n, m.nodes[rhs]) { return }
     w_index(m, mut g, n)?
-    if w_leaf(m.nodes[rhs]) {
+    if reg != 0 { w_line(mut g.out, "st r$reg, r0, 0") }
+    else if w_leaf(m.nodes[rhs]) {
         w_load(mut g, m.nodes[rhs], 1)
         w_line(mut g.out, "st r1, r0, 0")
     } else {

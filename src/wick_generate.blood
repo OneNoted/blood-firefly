@@ -17,9 +17,14 @@ fn w_assign(m: WModule, mut g: WGen, n: WNode) fails { Problem } {
         if expr.kind == "binary" && wick_integer(expr.ty) && expr.at.text != "/" && expr.at.text != "%" {
             let lhs = m.nodes[expr.args[0]]
             let rhs = m.nodes[expr.args[1]]
-            if lhs.kind == "name" && lhs.binding == binding && w_leaf(rhs) {
+            if lhs.kind == "name" && lhs.binding == binding {
                 let op = w_alu(expr.at.text, expr.ty == "i16")?
-                w_operand(mut g, op, reg, rhs)
+                if w_leaf(rhs) { w_operand(mut g, op, reg, rhs) }
+                else {
+                    w_expr(m, mut g, expr.args[1])?
+                    g.out.line = expr.at.line
+                    w_line(mut g.out, "${ALU_NAMES[op]} r$reg, r0")
+                }
                 return
             }
         }
