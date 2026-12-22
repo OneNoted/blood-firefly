@@ -1,7 +1,8 @@
+import os
 from pathlib import Path
 from random import Random
 from struct import pack
-from subprocess import run
+from subprocess import PIPE, Popen, run
 from tempfile import TemporaryDirectory
 
 from extents import encode
@@ -125,8 +126,52 @@ def editor(folder):
     assert disk.read_bytes() == before
 
 
+def interactive(folder):
+    if os.name != "posix":
+        return
+    from select import select
+    from tty import setraw
+
+    disk = folder / "tty.img"
+    firefly("disk", "new", disk)
+    firefly("disk", "install", disk, "edit", "examples/wick/edit.wick")
+    master, slave = os.openpty()
+    try:
+        setraw(slave)
+        with Popen([BINARY, "run", "--", "shell", "--disk", disk], cwd=ROOT,
+                   stdin=slave, stdout=PIPE, stderr=PIPE) as process:
+            try:
+                for command, expected in (
+                    (b"", b"firefly> "),
+                    (b"run edit\n", b"pid 3> "),
+                    (b"note\n", b"pid 3> "),
+                    (b"+hello\n", b"pid 3> "),
+                    (b"p\n", b"hello\npid 3> "),
+                    (b"x\n", b"firefly> "),
+                ):
+                    if command:
+                        os.write(master, command)
+                    output = b""
+                    while len(output) < len(expected):
+                        assert select([process.stdout], [], [], 5)[0]
+                        chunk = os.read(process.stdout.fileno(), 128)
+                        assert chunk
+                        output += chunk
+                    assert output == expected
+                os.write(master, b"exit\n")
+                assert process.communicate(timeout=10) == (b"", b"")
+                assert process.returncode == 0
+            finally:
+                if process.poll() is None:
+                    process.kill()
+    finally:
+        os.close(master)
+        os.close(slave)
+    assert shell(disk, "cat note") == "hello"
+
+
 if __name__ == "__main__":
     with TemporaryDirectory(dir=ROOT) as folder:
-        for case in (binary, words, editor):
+        for case in (binary, words, editor, interactive):
             case(Path(folder))
     print("Byte and word transfers, full media, seven editor transcripts, CRLF, cancellation and write failures passed.")

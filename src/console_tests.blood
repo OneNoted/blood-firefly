@@ -51,3 +51,26 @@ test "split shell input in mid-command without changing guest execution" {
     assert report(board) == report(reference)
     assert task_table(board) == task_table(reference)
 }
+
+test "the prompt follows the owner of the suspended serial read" {
+    let source = "svc 2\nsvc 1\nsvc 2\nli r0, 0\nsvc 0"
+    let board = boot_shell()?
+    board.drive = install_program(format_volume(), "read", assemble(source)?.words)?.drive
+    attach(mut board.serial)
+    run(mut board, 5000)
+    assert console_prompt(board) == "firefly> "
+    feed(mut board.serial, "run read\n")?
+    run(mut board, 20000)
+    assert console_prompt(board) == "pid 3> "
+    feed(mut board.serial, "a")?
+    run(mut board, 5000)
+    assert console_prompt(board) == "pid 3> "
+    assert terminal(board.serial) == "a"
+    feed(mut board.serial, "\n")?
+    run(mut board, 5000)
+    assert console_prompt(board) == "firefly> "
+    disconnect(mut board.serial)
+    run(mut board, 5000)
+    assert os_status(board) == 0u8
+    assert console_prompt(board) == ""
+}
