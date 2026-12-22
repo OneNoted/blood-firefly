@@ -12,6 +12,7 @@ pub struct Debugger {
     breakpoint: Option<Location> = .None
     watch: Option<Watch> = .None
     checkpoint: Option<Checkpoint> = .None
+    past: Replay = Replay {}
     skip_break: bool = false
     spent: u64 = 0
 }
@@ -97,8 +98,12 @@ fn advance_until(mut d: Debugger, count: u64, trace: bool, single: bool, plan: W
             if watching && watch.mode == "" { before = peek(d.board, watch.address)? }
         }
         let pid = if d.trap_kind != "" { running_pid(d) } else { 0u64 }
-        step(mut d.board)
-        if d.board.bus.pc == d.loader.publish { observe_launch(d.board, mut d.loader) }
+        if d.past.segments.len() > 0 {
+            let _ = tracked_cycle(mut d.board, mut d.loader, mut d.past)
+        } else {
+            step(mut d.board)
+            if d.board.bus.pc == d.loader.publish { observe_launch(d.board, mut d.loader) }
+        }
         d.spent += 1
         if pid != 0 && !d.board.user.active {
             let event = trap_report(d, pid)

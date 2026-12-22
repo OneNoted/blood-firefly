@@ -2,6 +2,7 @@ namespace firefly
 
 const DEBUG_HELP: str = """
     where   step   go [cycles]   trace N   profile N   mark   restore   clear
+    record   record off   history   back [cycles]   rewind CYCLE
     break ADDRESS   watch [read|write|access] ADDRESS   catch all|timer|call [N]|fault [N]
     modules   break-file NAME ADDRESS
     regs [PID]   mem ADDRESS COUNT   tasks   drive   block N   panel   uart

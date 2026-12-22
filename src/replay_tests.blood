@@ -1,0 +1,114 @@
+namespace firefly
+
+test "reverse execution undoes memory serial and halt while keeping forward stop rules" {
+    let source = "li r0, 65\nsta r0, 200\nsta r0, 0xff01\nhalt"
+    let d = debug_program(source)?
+    assert inspect(mut d, "history")? == "recording off"
+    assert debug_error(mut d, "back") != ""
+    let _ = inspect(mut d, "record")?
+    let _ = inspect(mut d, "watch write 200")?
+    let _ = inspect(mut d, "go")?
+    assert d.board.cycles == 2
+    let _ = inspect(mut d, "go")?
+    assert d.board.stop == "halt"
+    assert inspect(mut d, "back")?.starts_with("back cycle=3")
+    assert d.board.stop == ""
+    assert terminal(d.board.serial) == "A"
+    assert inspect(mut d, "back 2")?.starts_with("back cycle=1")
+    assert terminal(d.board.serial) == ""
+    assert d.board.ram[200] == 0
+    assert inspect(mut d, "go")?.starts_with("write 00c8")
+    assert inspect(mut d, "rewind 0")?.starts_with("rewind cycle=0")
+    assert d.board.cpu.r[0] == 0
+    assert d.spent == 9
+}
+
+test "rolling history never silently clamps a request or refunds the session budget" {
+    let d = debug_program("li r0, 2500\nloop: addi r0, -1\nbne loop\nhalt")?
+    let _ = inspect(mut d, "record")?
+    let _ = inspect(mut d, "go 4200")?
+    let state = inspect(mut d, "history")?
+    assert state == "recording first=512 now=4200 segments=8 spent=4200"
+    assert inspect(mut d, "record")? == state
+    for cmd in ["rewind 0", "rewind 511", "rewind 4200", "rewind 4300", "back 4201", "back 0", "back ?"] {
+        assert debug_error(mut d, cmd) != ""
+        assert inspect(mut d, "history")? == state
+    }
+    let _ = inspect(mut d, "rewind 1111")?
+    assert d.board.cpu.r[0] == 1945
+    assert d.spent == 4287
+    assert inspect(mut d, "history")? == "recording first=512 now=1111 segments=2 spent=4287"
+    d.spent = 99999
+    assert debug_error(mut d, "back") != ""
+    assert d.board.cycles == 1111
+    let _ = inspect(mut d, "rewind 1024")?
+    assert d.spent == 99999
+    assert inspect(mut d, "record off")? == "recording off"
+    assert debug_error(mut d, "back") != ""
+}
+
+test "serial changes start new segments and a rewind can branch before later input" {
+    let source = "li r1, 7\nlda r0, 0xff01\nsta r0, 0xff01\nlda r0, 0xff01\nsta r0, 0xff01\nhalt"
+    let d = debug_program(source)?
+    for cmd in ["record", "attach", "go", "feed A", "go", "feed B", "go"] {
+        let _ = inspect(mut d, cmd)?
+    }
+    assert terminal(d.board.serial) == "AB"
+    let _ = inspect(mut d, "rewind 3")?
+    assert terminal(d.board.serial) == "A"
+    let _ = inspect(mut d, "go")?
+    assert terminal(d.board.serial) == "AB"
+    let _ = inspect(mut d, "rewind 2")?
+    let _ = inspect(mut d, "feed C")?
+    let _ = inspect(mut d, "go")?
+    assert terminal(d.board.serial) == "AC"
+    let _ = inspect(mut d, "rewind 0")?
+    assert d.board.serial.attached
+    assert d.board.serial.rx.len() == 0
+}
+
+test "restoring a manual checkpoint starts a clean history without changing filters" {
+    let d = debug_program("li r0, 3\nloop: addi r0, -1\nbne loop\nhalt")?
+    for cmd in ["record", "break loop", "go", "mark", "go", "go", "back 2", "restore"] {
+        let _ = inspect(mut d, cmd)?
+    }
+    assert d.board.cycles == 1
+    assert debug_error(mut d, "rewind 0") != ""
+    assert inspect(mut d, "go")?.starts_with("break cycle=3")
+    assert inspect(mut d, "back")?.starts_with("back cycle=2")
+}
+
+test "replay across a profiler and waveform preserves signal changes and timing" {
+    let d = debug_program("li r0, 1000\nloop: addi r0, -1\nbne loop\nhalt")?
+    for cmd in ["record", "signal 8:100", "profile 550", "signal 8:300", "vcd 12"] {
+        let _ = inspect(mut d, cmd)?
+    }
+    let after = inspect(mut d, "analog")?
+    let _ = inspect(mut d, "back 12")?
+    let _ = inspect(mut d, "go 12")?
+    assert inspect(mut d, "analog")? == after
+    let _ = inspect(mut d, "back 13")?
+    let _ = inspect(mut d, "go 13")?
+    assert inspect(mut d, "analog")? != after
+    assert d.board.cycles == 562
+}
+
+test "rewinding over a guest publication distinguishes the new child from its old identity" {
+    let d = debug_install(join_program(), "inc", debug_child()?)?
+    let _ = inspect(mut d, "record")?
+    let _ = inspect(mut d, "break-file inc @3")?
+    let first = inspect(mut d, "go")?
+    assert first.contains("pid=2 file=inc line=3")
+    let birth = d.loader.live.birth[1]
+    let id = d.loader.live.instance[1]
+    assert id != 0
+    let _ = inspect(mut d, "rewind $birth")?
+    assert d.loader.live.instance[1] == id
+    assert inspect(mut d, "modules")?.contains("inc pid=2")
+    let _ = inspect(mut d, "rewind ${birth - 1}")?
+    assert d.loader.live.binding[1] == 0
+    assert inspect(mut d, "modules")?.contains("inc waiting")
+    assert inspect(mut d, "go")? == first
+    assert d.loader.live.instance[1] != id
+    assert d.loader.live.birth[1] == birth
+}
