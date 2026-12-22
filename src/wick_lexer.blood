@@ -1,0 +1,116 @@
+namespace firefly
+
+struct WToken {
+    tag: str
+    text: str
+    value: u64 = 0
+    line: u64
+    column: u64
+}
+
+fn wick_problem(at: WToken, why: str) -> Problem {
+    Problem { why: "${at.line}:${at.column}: $why" }
+}
+
+fn wick_digit(c: u8) -> bool {
+    c >= '0' && c <= '9'
+}
+
+fn wick_letter(c: u8) -> bool {
+    c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+}
+
+fn wick_quoted(source: str, start: u64, mut token: WToken) fails { Problem } {
+    let quote = source.byte(start)
+    let i = start + 1
+    let escaped = false
+    while i < source.len {
+        let c = source.byte(i)
+        if c < 32 || c > 126 { fail wick_problem(token, "expected printable ASCII in literal") }
+        if !escaped && c == quote {
+            token.text = source[start..i+1]
+            let data = if quote == '"' { token.text.clone() } else {
+                let body = source[start+1..i]
+                if body == "\\'" { "\"'\"" }
+                else if body == "\"" { "\"\\\"\"" }
+                else { "\"$body\"" }
+            }
+            let bytes = try { ascii_data(data, false)? } catch {
+                Problem { why } => fail wick_problem(token, why),
+            }
+            if quote == '"' {
+                token.tag = "text"
+                token.value = bytes.len()
+            } else {
+                if bytes.len() != 1 { fail wick_problem(token, "expected one character") }
+                token.tag = "number"
+                token.value = bytes[0]
+            }
+            return
+        }
+        escaped = !escaped && c == '\\'
+        i += 1
+    }
+    fail wick_problem(token, "unterminated literal")
+}
+
+fn wick_pair(op: str) -> bool {
+    op == "->" || op == "==" || op == "!=" || op == ">>" || op == "<<" ||
+        op == ">=" || op == "<=" || op == "&&" || op == "||"
+}
+
+fn wick_token(source: str, start: u64, line: u64, column: u64) -> WToken fails { Problem } {
+    let token = WToken { tag: "punct", text: "", line, column }
+    let c = source.byte(start)
+    if wick_digit(c) || wick_letter(c) {
+        let i = start + 1
+        while i < source.len && (wick_digit(source.byte(i)) || wick_letter(source.byte(i))) { i += 1 }
+        token.text = source[start..i]
+        if wick_digit(c) {
+            token.tag = "number"
+            token.value = try { atom(token.text, Map.new())?.to_u64() } catch {
+                Problem { why } => fail wick_problem(token, why),
+            }
+        } else {
+            if token.text.len > 64 { fail wick_problem(token, "name exceeds 64 bytes") }
+            token.tag = "name"
+        }
+    } else if c == '"' || c == 39 {
+        wick_quoted(source, start, mut token)?
+    } else {
+        if c > 127 || !"{}()[],:;=+-*/%&|^~!<>".contains(source[start..start+1]) {
+            fail wick_problem(token, "unexpected byte")
+        }
+        let pair = start + 1 < source.len && source.byte(start + 1) < 128 && wick_pair(source[start..start+2])
+        let size = if pair { 2u64 } else { 1u64 }
+        token.text = source[start..start+size]
+    }
+    token
+}
+
+fn wick_tokens(source: str) -> Vec<WToken> fails { Problem } {
+    if source.len > 16384 { fail Problem { why: "Wick source exceeds 16 KiB" } }
+    let tokens: Vec<WToken> = []
+    let line: u64 = 1
+    let origin: u64 = 0
+    let i: u64 = 0
+    while i < source.len {
+        let c = source.byte(i)
+        if c == '\n' {
+            line += 1
+            origin = i + 1
+            i += 1
+        } else if c == ' ' || c == '\r' || c == '\t' {
+            i += 1
+        } else if c == '/' && i + 1 < source.len && source.byte(i + 1) == '/' {
+            while i < source.len && source.byte(i) != '\n' { i += 1 }
+        } else {
+            if tokens.len() == 4096 { fail Problem { why: "Wick source exceeds 4096 tokens" } }
+            let token = wick_token(source, i, line, i - origin + 1)?
+            i += token.text.len
+            tokens.push(token)
+        }
+    }
+    tokens.push(WToken { tag: "end", text: "", line, column: i - origin + 1 })
+    tokens
+}

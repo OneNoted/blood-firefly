@@ -1,0 +1,59 @@
+namespace firefly
+
+fn lex_error(source: str) -> str {
+    try {
+        let _ = wick_tokens(source)?
+        ""
+    } catch { Problem { why } => why }
+}
+
+test "wick tokens retain byte columns, raw spellings and an explicit end" {
+    let source = "let _k2: u16 = 0xfe; // ignored\r\n\tok = _k2 >= 0b11 && true;\n"
+    let words = wick_tokens(source)?
+    assert words.len() == 16
+    assert words[1].tag == "name"
+    assert words[1].text == "_k2"
+    assert words[5].value == 254
+    assert words[7].line == 2
+    assert words[7].column == 2
+    assert words[10].text == ">="
+    assert words[11].value == 3
+    assert words[12].text == "&&"
+    assert words[15].tag == "end"
+    assert words[15].line == 3
+    assert words[15].column == 1
+}
+
+test "wick distinguishes operator pairs and escaped bytes inside quotes" {
+    let tokens = wick_tokens("-> << <= < >> >= > == != ! || | & / % 'x' '\\x00' '\\n' '\\'' '\"' \"a\\\"//\"")?
+    assert tokens.len() == 22
+    assert tokens[0].text == "->"
+    assert tokens[3].text == "<"
+    assert tokens[6].text == ">"
+    assert tokens[15].value == 120
+    assert tokens[16].value == 0
+    assert tokens[17].value == 10
+    assert tokens[18].value == 39
+    assert tokens[19].value == 34
+    assert tokens[20].tag == "text"
+    assert tokens[20].value == 4
+}
+
+test "wick points at malformed literals and invalid source bytes" {
+    for source in ["65536", "0b2", "0xfg", "777name", "''", "'ab'", "'x", "\"\\q\"", "\"a\n\"", "ß", "@"] {
+        assert lex_error("x\n  $source").starts_with("2:3: ")
+    }
+    assert lex_error(" // end of source") == ""
+    assert lex_error("10//✓") == ""
+}
+
+test "wick bounds the lexer independent of assembly input" {
+    let text = ""
+    for i in 0..65 { text.push("b") }
+    assert lex_error(text) == "1:1: name exceeds 64 bytes"
+    text = ""
+    for i in 0..4097 { text.push(";") }
+    assert lex_error(text).contains("4096 tokens")
+    for i in 0..3 { text.push(text.clone()) }
+    assert lex_error(text).contains("16 KiB")
+}
