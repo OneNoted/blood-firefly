@@ -11,6 +11,7 @@ struct WAssembly {
     rows: Vec<WRow> = []
     line: u64 = 0
     labels: u64 = 0
+    frames: Vec<WFrame> = []
 }
 
 pub struct WickProgram {
@@ -49,7 +50,7 @@ fn w_inverse(branch: str) -> str fails { Problem } {
     }
 }
 
-fn wick_relax(mut a: WAssembly, stack: u64) fails { Problem } {
+fn wick_relax(mut a: WAssembly, stack: u64) -> Vec<u64> fails { Problem } {
     for pass in 0..PAGE+1 {
         let plan = Layout {}
         let addresses: Vec<u64> = []
@@ -71,18 +72,18 @@ fn wick_relax(mut a: WAssembly, stack: u64) fails { Problem } {
                 changed = true
             }
         }
-        if !changed { return }
+        if !changed { addresses.push(plan.cursor); return addresses }
     }
     fail Problem { why: "branch layout did not converge" }
 }
 
 fn wick_link(input: WAssembly, stack: u64) -> WickProgram fails { Problem } {
-    wick_link_storage(input, stack, 0)?
+    wick_link_storage(input, stack, 0, "")?
 }
 
-fn wick_link_storage(input: WAssembly, stack: u64, bss: u64) -> WickProgram fails { Problem } {
+fn wick_link_storage(input: WAssembly, stack: u64, bss: u64, original: str) -> WickProgram fails { Problem } {
     let a = input.clone()
-    wick_relax(mut a, stack + bss)?
+    let addresses = wick_relax(mut a, stack + bss)?
     let source = ""
     let origins: Vec<u64> = [0]
     for i in 0..a.rows.len() {
@@ -102,5 +103,7 @@ fn wick_link_storage(input: WAssembly, stack: u64, bss: u64) -> WickProgram fail
         let line = image.lines[i]
         image.lines[i] = origins[line]
     }
+    let info = wick_debug_info(original, image, a.frames, addresses)?
+    image.wick = info
     WickProgram { source, image, stack, bss }
 }

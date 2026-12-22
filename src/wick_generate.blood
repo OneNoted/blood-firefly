@@ -75,7 +75,19 @@ fn w_stmt(m: WModule, mut g: WGen, id: u64) fails { Problem } {
     g.out.line = n.at.line
     if g.out.rows.len() > 1536 { fail wick_problem(n.at, "program exceeds 512-word task page") }
     if n.kind == "block" {
-        for child in n.args { w_stmt(m, mut g, child)? }
+        for child in n.args {
+            w_stmt(m, mut g, child)?
+            let decl = m.nodes[child]
+            if decl.kind == "let" || decl.kind == "var" {
+                g.fun.locals[decl.binding].begin = g.out.rows.len()
+            }
+        }
+        for child in n.args {
+            let decl = m.nodes[child]
+            if decl.kind == "let" || decl.kind == "var" {
+                g.fun.locals[decl.binding].limit = g.out.rows.len()
+            }
+        }
     } else if n.kind == "if" { w_if(m, mut g, n)? }
     else if n.kind == "while" { w_loop(m, mut g, n)? }
     else if n.kind == "break" { w_line(mut g.out, "jmp ${g.leave}") }
@@ -110,11 +122,13 @@ fn w_generate_function(m: WModule, mut g: WGen, id: u64) -> WAssembly fails { Pr
     for i in 0..saved { w_line(mut a, "push r${i + 3}") }
     if spills > 0 { w_line(mut a, "addi r6, -$spills") }
     for i in 0..f.params.len() { w_line(mut a, "mov r${i + 3}, r$i") }
+    let body = a.rows.len()
     for i in 0..g.out.rows.len() {
         let row = g.out.rows[i]
         if i + 1 == g.out.rows.len() && row.text == "jmp ${g.epilogue}" { continue }
         a.rows.push(row)
     }
+    let epilogue = a.rows.len()
     if !main {
         w_line(mut a, "${g.epilogue}:")
         if spills > 0 { w_line(mut a, "addi r6, $spills") }
@@ -122,6 +136,7 @@ fn w_generate_function(m: WModule, mut g: WGen, id: u64) -> WAssembly fails { Pr
         if link { w_line(mut a, "pop r7") }
         w_line(mut a, "ret")
     }
+    w_record_frame(mut a, g.fun, body, epilogue, link)
     g.depths[id] = saved + spills + g.peak
     if link { g.depths[id] += 1 }
     a
@@ -138,11 +153,14 @@ pub fn compile_wick(source: str) -> WickProgram fails { Problem } {
     }
     let linked = functions[m.entry].clone()
     for i in 0..functions.len() {
-        if i != m.entry {
-            for row in functions[i].rows { linked.rows.push(row) }
-        }
+        if i != m.entry { w_append_function(mut linked, functions[i]) }
     }
-    if g.divide { w_division(mut linked) }
+    if g.divide {
+        let start = linked.rows.len()
+        w_division(mut linked)
+        let count = linked.rows.len() - start
+        linked.frames.push(WFrame { name: "__w_div", start, body: 0, epilogue: count, limit: count })
+    }
     if g.bounds {
         linked.line = 0
         w_line(mut linked, "__w_bounds:")
@@ -151,5 +169,5 @@ pub fn compile_wick(source: str) -> WickProgram fails { Problem } {
     }
     w_text_data(mut linked, g.strings)?
     let bss = w_buffer_data(mut linked, m.buffers)
-    wick_link_storage(linked, g.depths[m.entry], bss)?
+    wick_link_storage(linked, g.depths[m.entry], bss, source)?
 }

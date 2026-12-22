@@ -4,6 +4,7 @@ pub struct Image {
     words: Vec<u64> = []
     lines: Vec<u64> = []
     code: Vec<bool> = []
+    wick: WickInfo = WickInfo {}
     symbols: Map<str, i64> = Map.new()
 }
 

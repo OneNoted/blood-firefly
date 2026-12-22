@@ -1,0 +1,84 @@
+namespace firefly
+
+fn debug_sample() -> str {
+    """
+    fn main() -> u16 {
+        let start = 10;
+        return mix(start, get(), get());
+    }
+    fn mix(a: u16, b: u16, c: u16) -> u16 {
+        let t = a + b;
+        var k: i16 = -2;
+        if t > 0 {
+            let yes = t != 1;
+            k = k + i16(u16(yes));
+        }
+        let count = t / c;
+        return count + u16(k);
+    }
+    """
+}
+
+test "wick debug symbols track lexical lifetimes, spills and runtime helpers" {
+    let code = compile_wick(debug_sample())?
+    let info = code.image.wick
+    assert info.frames.len() == 3
+    assert info.frames[0].name == "main"
+    assert info.frames[0].locals[0].known
+    assert info.frames[0].locals[0].value == 10
+    let mix = info.frames[1]
+    assert mix.name == "mix"
+    assert mix.start == wick_address(code, "mix")?
+    assert mix.body > mix.start
+    assert mix.epilogue < mix.limit
+    assert mix.linked
+    assert mix.locals[3].slot == 3
+    assert mix.locals[5].name.text == "yes"
+    assert mix.locals[5].limit <= mix.locals[6].begin
+    assert mix.locals[5].slot == mix.locals[6].slot
+    assert info.frames[2].name == "__w_div"
+    assert info.source[4].starts_with("fn mix")
+    let plain = assemble(code.source)?
+    assert plain.wick.frames.len() == 0
+    for i in 0..plain.words.len() { assert plain.words[i] == code.image.words[i] }
+}
+
+test "wick stack metadata reconstructs live caller pointers at every user instruction" {
+    let code = compile_wick(debug_sample())?
+    let board = boot_os([code.image], 3)?
+    feed(mut board.serial, "4\x02")?
+    let tops: [u64; 8] = [0; 8]
+    tops[0] = PAGE
+    let depth: u64 = 0
+    let runtime: u64 = 0
+    for i in 0..16000 {
+        if board.stop != "" { break }
+        if board.user.active && next_event(board) == "fetch" {
+            let pc = board.cpu.pc
+            assert board.cpu.r[6] + code.image.wick.depth[pc] == tops[depth]
+            if depth == 2 { runtime += 1 }
+            let word = code.image.words[pc]
+            if word >> 12 == 10 {
+                depth += 1
+                tops[depth] = board.cpu.r[6]
+            } else if word == 0xbe00 { depth -= 1 }
+        }
+        step(mut board)
+    }
+    assert board.stop == "halt"
+    assert runtime > 100
+    assert depth == 0
+    assert task_info(board, 0).result == 30
+}
+
+test "wick symbol addresses follow widened branches and elided return jumps" {
+    let padding = ""
+    for i in 0..50 { padding.push("put(1);") }
+    let code = compile_wick("fn main() -> u16 { if get() == 1 { $padding } return f(); } fn f() -> u16 { let n = 2; return n; }")?
+    let f = code.image.wick.frames[1]
+    assert code.source.contains("__w_skip")
+    assert f.start == wick_address(code, "f")?
+    assert f.locals[0].begin == f.body
+    assert f.locals[0].limit == f.epilogue
+    assert f.limit == code.image.words.len()
+}

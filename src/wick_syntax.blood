@@ -17,6 +17,8 @@ struct WLocal {
     ty: str
     writable: bool
     slot: u64
+    begin: u64 = 0
+    limit: u64 = 0
     known: bool = false
     value: u64 = 0
 }
