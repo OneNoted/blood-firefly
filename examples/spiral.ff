@@ -1,0 +1,32 @@
+.equ PINS, 0xff90
+    li r1, 31
+    li r2, 0
+leg:
+    li r3, pulses
+    add r3, r2
+    ld r4, r3, 0
+    mov r0, r4
+    andi r0, 26
+    mov r5, r1
+walk:
+    sta r0, PINS
+    nop
+    sta r4, PINS
+    nop
+    sta r0, PINS
+    addi r5, -1
+    bne walk
+    addi r2, 1
+    andi r2, 3
+    mov r5, r2
+    andi r5, 1
+    bne leg
+    addi r1, -2
+    bpl leg
+    li r0, 0
+    sta r0, PINS
+    lda r0, 0xff93
+    lda r1, 0xff96
+    halt
+pulses:
+    .word 17, 20, 19, 28

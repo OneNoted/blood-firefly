@@ -16,6 +16,7 @@ pub struct Machine {
     serial: Serial = Serial {}
     drive: Drive = Drive {}
     matrix: Matrix = Matrix {}
+    plotter: Plotter = Plotter {}
     analog: Analog = Analog {}
     timer: Timer = Timer {}
     irq: Interrupt = Interrupt {}

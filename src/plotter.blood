@@ -1,0 +1,114 @@
+namespace firefly
+
+pub const PLOT_PINS: u64 = 0xff90
+pub const PLOT_POSITION: u64 = 0xff91
+pub const PLOT_LIMITS: u64 = 0xff92
+pub const PLOT_FAULTS: u64 = 0xff93
+pub const PLOT_MISSED: u64 = 0xff94
+pub const PLOT_MOVES: u64 = 0xff95
+pub const PLOT_MARKS: u64 = 0xff96
+pub const PLOT_ROW: u64 = 0xff97
+pub const PLOT_LEFT: u64 = 0xff98
+pub const PLOT_RIGHT: u64 = 0xff99
+pub const PLOT_CLEAR: u64 = 0xff9a
+
+pub struct Axis {
+    at: u64 = 0
+    direction_ready: u64 = 0
+    low_ready: u64 = 0
+    next_edge: u64 = 0
+}
+
+pub struct Plotter {
+    x: Axis = Axis {}
+    y: Axis = Axis {}
+    pins: u64 = 0
+    moves: u64 = 0
+    missed: u64 = 0
+    faults: u64 = 0
+    marks: u64 = 0
+    row: u64 = 0
+    paper: [u64; 32] = [0; 32]
+}
+
+fn switches(axis: Axis) -> u64 {
+    if axis.at == 0 { 1u64 } else if axis.at == 31 { 2u64 } else { 0u64 }
+}
+
+fn plot_limits(p: Plotter) -> u64 {
+    switches(p.x) | (switches(p.y) << 2)
+}
+
+fn plot_peek(p: Plotter, address: u64) -> u64 fails { Problem } {
+    if address == PLOT_PINS { return p.pins }
+    if address == PLOT_POSITION { return (p.y.at << 8) | p.x.at }
+    if address == PLOT_LIMITS { return plot_limits(p) }
+    if address == PLOT_FAULTS { return p.faults }
+    if address == PLOT_MISSED { return p.missed & 65535 }
+    if address == PLOT_MOVES { return p.moves & 65535 }
+    if address == PLOT_MARKS { return p.marks }
+    if address == PLOT_ROW { return p.row }
+    if address == PLOT_LEFT { return p.paper[p.row] >> 16 }
+    if address == PLOT_RIGHT { return p.paper[p.row] & 65535 }
+    if address == PLOT_CLEAR { return 0 }
+    fail Problem { why: "read at ${hex4(address)}" }
+}
+
+fn axis_pins(mut axis: Axis, old: u64, pins: u64, now: u64) -> u64 {
+    if ((old ^ pins) & 2) != 0 { axis.direction_ready = now + 2 }
+    if (old & 1) != 0 && (pins & 1) == 0 { axis.low_ready = now + 2 }
+    if (old & 1) != 0 || (pins & 1) == 0 { return 0 }
+    let error: u64 = 0
+    if now < axis.direction_ready { error |= 1 }
+    if now < axis.low_ready || now < axis.next_edge { error |= 4 }
+    axis.next_edge = now + 6
+    if error != 0 { return error }
+    if (pins & 2) != 0 {
+        if axis.at == 0 { return 16 }
+        axis.at -= 1
+    } else {
+        if axis.at == 31 { return 16 }
+        axis.at += 1
+    }
+    0
+}
+
+fn mark_paper(mut p: Plotter) {
+    let mask = 0x80000000u64 >> p.x.at
+    if (p.paper[p.y.at] & mask) == 0 {
+        p.paper[p.y.at] |= mask
+        p.marks += 1
+    }
+}
+
+fn plot_pins(mut p: Plotter, pins: u64, now: u64) {
+    if (pins & 16) != 0 && (p.pins & 16) == 0 { mark_paper(mut p) }
+    let x = axis_pins(mut p.x, p.pins, pins, now)
+    let y = axis_pins(mut p.y, p.pins >> 2, pins >> 2, now)
+    p.faults |= x | (y << 1)
+    if (p.pins & 1) == 0 && (pins & 1) != 0 {
+        if x == 0 { p.moves += 1 } else { p.missed += 1 }
+    }
+    if (p.pins & 4) == 0 && (pins & 4) != 0 {
+        if y == 0 { p.moves += 1 } else { p.missed += 1 }
+    }
+    p.pins = pins
+    if (pins & 16) != 0 { mark_paper(mut p) }
+}
+
+fn plot_write(mut p: Plotter, address: u64, value: u64, now: u64) fails { Problem } {
+    if address == PLOT_PINS {
+        if value > 31 { fail Problem { why: "invalid plotter pins" } }
+        plot_pins(mut p, value, now)
+    } else if address == PLOT_FAULTS {
+        if value > 63 { fail Problem { why: "invalid plotter fault mask" } }
+        p.faults &= 63 ^ value
+    } else if address == PLOT_ROW {
+        if value >= 32 { fail Problem { why: "plotter row outside paper" } }
+        p.row = value
+    } else if address == PLOT_CLEAR {
+        if value != 1 || (p.pins & 21) != 0 { fail Problem { why: "raise pen and lower step pins before clearing" } }
+        p.paper = [0; 32]
+        p.marks = 0
+    } else { fail Problem { why: "write at ${hex4(address)}" } }
+}

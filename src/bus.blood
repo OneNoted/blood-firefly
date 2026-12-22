@@ -35,6 +35,9 @@ pub fn peek(board: Machine, address: u64) -> u64 fails { Problem } {
     if address >= PWM_DUTY && address <= ADC_EXTERNAL {
         return analog_peek(board.analog, address)?
     }
+    if address >= PLOT_PINS && address <= PLOT_CLEAR {
+        return plot_peek(board.plotter, address)?
+    }
     fail Problem { why: "read at ${hex4(address)}" }
 }
 
@@ -74,6 +77,10 @@ fn store(mut board: Machine, address: u64, value: u64) fails { Problem, Protecti
     }
     if address >= PWM_DUTY && address <= ADC_EXTERNAL {
         analog_write(mut board.analog, address, value)?
+        return
+    }
+    if address >= PLOT_PINS && address <= PLOT_CLEAR {
+        plot_write(mut board.plotter, address, value, board.cycles)?
         return
     }
     fail Problem { why: "write at ${hex4(address)}" }
