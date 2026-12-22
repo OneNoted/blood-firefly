@@ -1,0 +1,56 @@
+namespace firefly
+
+struct WickStep {
+    pid: u64 = 0
+    op: str = ""
+    targets: Vec<u64> = []
+    pc: u64 = 0
+    line: u64 = 0
+    scheduler: u64 = 0
+}
+
+fn wick_step_event(d: Debugger, plan: WickStep, moved: bool) -> str fails { Problem } {
+    let pid = plan.pid
+    if !d.board.user.active && d.board.cpu.pc == plan.scheduler {
+        let task = task_info(d.board, pid - 1)
+        if task.state == EXITED || task.state == FAULTED {
+            return "${state_name(task)} pid=$pid result=${hex4(task.result)}"
+        }
+    }
+    if running_pid(d) != pid || next_event(d.board) != "fetch" { return "" }
+    let image = d.programs[pid - 1]
+    let pc = d.board.cpu.pc
+    if pc >= image.lines.len() || image.lines[pc] == 0 { return "" }
+    let frame = wick_debug_frame(image, pc)?
+    if pc < frame.body || pc >= frame.epilogue { return "" }
+    if plan.targets.len() == 0 { return plan.op }
+    if frame.start != plan.targets[0] {
+        if plan.op == "into" || plan.targets.contains(frame.start) { return plan.op }
+        return ""
+    }
+    if plan.op == "finish" { return "" }
+    if image.lines[pc] != plan.line || (moved && pc <= plan.pc) { return plan.op }
+    ""
+}
+
+fn wick_step(mut d: Debugger, op: str, arg: str) -> str fails { Problem } {
+    let pid: u64 = 0
+    let limit: u64 = 10000
+    if arg.split_once(" ") is .Some(pair) {
+        pid = debug_pid(d, pair.before)?
+        limit = budget(pair.after)?
+    } else { pid = debug_pid(d, arg)? }
+    let image = debug_wick_image(d, pid)?
+    let schedule = d.image.symbols.get("schedule") ?? fail Problem { why: "missing scheduler" }
+    let plan = WickStep { pid, op, scheduler: schedule.to_u64() }
+    let task = task_info(d.board, pid - 1)
+    if task.state == 0 || (!task.running && task.dispatches == 0 && task.instructions == 0 && task.pc == 0) {
+        if op == "finish" { fail Problem { why: "task has not started" } }
+    } else {
+        let chain = wick_callers(d, pid)?
+        for item in chain { plan.targets.push(item.frame.start) }
+        plan.pc = chain[0].cpu.pc
+        plan.line = image.lines[plan.pc]
+    }
+    advance_until(mut d, limit, false, false, plan)?
+}

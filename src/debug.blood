@@ -61,7 +61,12 @@ fn debug_stop(d: Debugger, reason: str) -> str {
 }
 
 fn advance_debug(mut d: Debugger, count: u64, trace: bool, single: bool) -> str fails { Problem } {
+    advance_until(mut d, count, trace, single, WickStep {})?
+}
+
+fn advance_until(mut d: Debugger, count: u64, trace: bool, single: bool, plan: WickStep) -> str fails { Problem } {
     let rows: Vec<str> = []
+    let moved = false
     let reason = if single { "step" } else { "limit" }
     for i in 0..count {
         if d.board.stop != "" || d.board.serial.stalled { break }
@@ -73,6 +78,11 @@ fn advance_debug(mut d: Debugger, count: u64, trace: bool, single: bool) -> str 
                 reason = "break"
                 break
             }
+        }
+        if plan.pid != 0 {
+            let event = wick_step_event(d, plan, moved)?
+            if event != "" { reason = event; break }
+            if running_pid(d) == plan.pid && next_event(d.board) == "fetch" { moved = true }
         }
         d.skip_break = false
         if trace { rows.push(position(d)) }
