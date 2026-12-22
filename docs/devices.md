@@ -100,3 +100,28 @@ mise run run -- debug examples/sector.ff 'watch 0xff31' go drive go drive 'block
 ```
 
 [The sector test](../examples/sector.ff) writes a string to sector 15, clears its first staged word, reads the sector and transmits the recovered data. Watch the command register to distinguish submission from completion. The debugger's `drive` command reports controller status and `block N` dumps a sector without starting a transfer.
+
+## PWM and sampling
+
+| Address | Access | Meaning |
+| --- | --- | --- |
+| ff80 | R/W | Requested duty, 0–64 cycles |
+| ff81 | R | Duty latched at the most recent period boundary |
+| ff82 | R | Output pin in the last completed cycle, 0 or 1 |
+| ff83 | R | Filtered pin level, 0–1023 |
+| ff84 | R/W | Channel, 0 filter, 1 external, 2 pin, 3 test triangle |
+| ff85 | R/W | Interval between sample starts, 4–65535 cycles, initially 16 |
+| ff86 | R/W | Write a burst length 1–16, ffff for continuous acquisition or zero to stop. Read the remaining count or ffff while continuous |
+| ff87 | R | Number of queued samples, 0–16 |
+| ff88 | R | Consume the oldest sample, ffff if empty |
+| ff89 | R | Low 16 bits of samples dropped since the last start |
+| ff8a | R | Low 16 bits of completed conversions including dropped samples |
+| ff8b | R | Most recent external input, 0–1023 |
+
+Number cycles from zero. The first cycle of each 64-cycle period applies the most recent requested duty, including a write during that cycle. The pin is high when the cycle within the period is less than the active duty. A zero duty leaves it low. Full duty holds it high.
+
+The filter uses a charge q, initially zero, with 65536 units per converter count. Once per cycle, set q to the integer part of `(127 × q + target + 64) / 128` where target is 67043328 for a high pin and zero otherwise. The filtered code is q divided by 65536, rounded to nearest with ties going up.
+
+Conversion starts in the command cycle after that cycle's PWM and filter update. Channel 2 maps low and high to 0 and 1023. For channel 3 let p be the cycle modulo 256. The test code is `min(1023, 8 × min(p, 256 − p))`. The [measurement bench](lab.md) explains how to supply channel 1.
+
+The converter holds its sampled code until the end of the fourth cycle including the trigger cycle. A burst of N codes with interval P completes in `4 + (N − 1) × P` cycles. A FIFO read before completion on that same cycle consumes only a previous result. A full FIFO drops the new code and increments the loss count. A stop cancels pending conversions and retains completed data. Starting an idle converter empties the queue and clears the counters. Changing the channel, interval or starting again while busy faults. The PWM control remains writable during sampling.

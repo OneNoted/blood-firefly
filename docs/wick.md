@@ -116,6 +116,7 @@ Scalar functions in this table use `u16` arguments and return `u16` unless indic
 | `state(pid)` | Task state or 65535 if unavailable |
 | `send(pid, word)` | Return zero on delivery, 65534 on full or 65535 on invalid destination |
 | `recv()`, `poll()`, `timed(cycles)` | Blocking, nonblocking or timed payload receive |
+| `pwm(duty)` | Request 0–64 high cycles per PWM period. Returns zero or 65535 |
 | `join(pid)` | Wait for a child and collect its result |
 | `launch("name", arg)` | Start an installed child with one unsigned argument. Returns a PID from 1 to 4 or an error word |
 
@@ -129,11 +130,14 @@ The following calls take buffer names directly. Pass a quoted file name of one t
 | --- | --- |
 | `write(buf, n)` | Write the first n low bytes in a single serial transfer |
 | `scan(buf)` | Display the first eight words as row patterns |
+| `sample(buf, channel, interval)` | Read eight 10-bit codes. Returns 8 or 65535 |
 | `read_file("name", buf)` | Load the file if it fits the buffer, up to 448 words |
 | `list_file(slot, buf)` | Fill seven words with the padded name and return the file length |
 | `put_file("name", buf, n)` | Replace an entire file with the first n words, up to 448 |
 | `remove_file("name")` | Delete the named file |
 | `spawn(buf, n, arg)` | Start n machine words from the buffer in a separate page with arg in r0 |
+
+The [measurement driver](kernel.md#measurement-services) accepts channel numbers 0–3 and intervals 4–512. The compiler rejects constant settings outside the hardware limits. Dynamic settings are checked by the kernel.
 
 The compiler selects the extended read and write calls for buffers above 64 words. Static buffer sizes must cover each fixed transfer. Dynamic lengths above capacity exit with 65533 before the system call. A file larger than the supplied read capacity returns 65532 without a partial copy. The compiler checks the span passed to `spawn`. The child executes its contents as machine code under normal user restrictions.
 

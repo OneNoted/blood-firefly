@@ -24,6 +24,8 @@ Each quoted argument is one debugger command. Without commands the debugger prin
 | `feed TEXT` | Append input bytes to the serial port |
 | `uart` | Show accumulated serial output without draining |
 | `panel` | Inspect LED exposure |
+| `analog` | Read PWM state, converter settings, counters and queued codes without advancing |
+| `signal P:L0,L1,...` | Start a new [external input waveform](lab.md#choose-a-waveform) on the next cycle |
 | `drive` | Show transfer state, sector and completion counters |
 | `block N` | Read one media sector in hexadecimal without starting a transfer |
 | `mark`, `restore` | Save or restore one machine snapshot |
@@ -115,6 +117,9 @@ Timestamp zero records the initial state with no bus transfer. Each later timest
 | --- | --- |
 | `pc`, `flags`, `user`, `enabled`, `countdown` | CPU and timer state after the step |
 | `sector`, `command`, `remaining`, `reads`, `writes` | Selected sector, active command, remaining cycles and completed transfers |
+| `pwm_duty`, `pwm_active`, `pwm_pin`, `pwm_filter`, `external` | Requested and latched duty, output bit, filtered and external levels |
+| `adc_input`, `adc_interval`, `adc_remaining`, `adc_held` | Channel, sample interval, remaining conversions and most recently sampled level |
+| `adc_count`, `adc_total`, `adc_lost` | FIFO depth, completed and dropped conversions |
 | `event` | 0 initial, 1 ordinary retirement, 2 idle, 3 IRQ entry, 4 system call, 5 preemption, 6 user fault |
 | `origin`, `context` | Mode before the step (0 supervisor, 1 user, 2 handler) and physical user descriptor address |
 | `event_pc`, `instruction`, `detail`, `retired` | PC before the step, fetched word for retirements or faults, trap detail and retirement bit |

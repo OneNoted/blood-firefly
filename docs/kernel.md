@@ -98,6 +98,12 @@ mise run run -- os 500 examples/os/signal.ff
 
 [The signal task](../examples/os/signal.ff) sends a line and displays a strength meter without accessing any device register directly.
 
+## Measurement services
+
+`svc 23` requests a PWM duty of r0 cycles in a period of 64. It returns zero on success or ffff if the duty exceeds 64. A duty change takes effect at the next period boundary.
+
+`svc 24` collects eight samples into consecutive words at r0. Set r1 to channel 0–3 and r2 to an interval of 4–512 cycles. The kernel checks the full user span, both settings and converter availability before changing any register. An invalid request or busy converter returns ffff. Otherwise the driver waits for the burst to finish, drains the FIFO and returns 8. The longest burst takes 3588 cycles plus setup, polling and copying. Other tasks wait during this service. The [device map](devices.md#pwm-and-sampling) describes the channels and conversion timing.
+
 ## File services
 
 A fresh boot includes a formatted, volatile [volume](storage.md). The first valid file request loads both catalog sectors through the [disk controller](devices.md#sector-controller). The guest chooses the newer generation, validates names and lengths and caches the chosen catalog in supervisor RAM. Later calls share the cache. To see the seven-slot scan on an empty volume, run `mise run run -- os 5000 examples/os/directory.ff`.

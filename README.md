@@ -57,6 +57,15 @@ mise run run -- shell --disk panel.img 'put levels 21438567' 'run bars'
 
 The kernel loads up to 446 words directly into a free protected window. The shell can supply an initial word with `run NAME 42`. The [display examples](docs/programs.md) include a scrolling cellular automaton whose history survives reboot. Use `disk dis panel.img bars` to inspect the installed words as assembly. Two [Wick display tasks](docs/programs.md#wick-display-tasks) save a scrolling history and evolve a glider on an eight-by-eight torus.
 
+## Measure a signal
+
+```sh
+mise run run -- os 18000 --signal 128:0,1023 examples/wick/scope.wick
+mise run run -- run examples/charge.ff 1800
+```
+
+The [measurement bench](docs/lab.md) combines a simulated PWM pin, a low-pass circuit, a timed converter and guest software. Install the scope and the calibration tool together to measure a repeating input and save the trial readings from a feedback loop.
+
 ## Boot the operating system
 
 ```sh
@@ -116,4 +125,4 @@ The [device guide](docs/devices.md) covers the serial port, interrupt controller
 
 The Wick suite compares both constant-folded expressions and runtime computations with host integers, then runs the same code from source, system images and guest files.
 
-Read the release notes for [v0.11.0](docs/releases/v0.11.0.md), [v0.10.0](docs/releases/v0.10.0.md), [v0.9.0](docs/releases/v0.9.0.md), [v0.8.0](docs/releases/v0.8.0.md), [v0.7.0](docs/releases/v0.7.0.md), [v0.6.0](docs/releases/v0.6.0.md), [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
+Read the release notes for [v0.12.0](docs/releases/v0.12.0.md), [v0.11.0](docs/releases/v0.11.0.md), [v0.10.0](docs/releases/v0.10.0.md), [v0.9.0](docs/releases/v0.9.0.md), [v0.8.0](docs/releases/v0.8.0.md), [v0.7.0](docs/releases/v0.7.0.md), [v0.6.0](docs/releases/v0.6.0.md), [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
