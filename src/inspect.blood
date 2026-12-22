@@ -39,6 +39,8 @@ pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
     if op == "into" || op == "next" || op == "finish" { return wick_step(mut d, op, arg)? }
     if op == "source" { return wick_source_window(d, arg)? }
     if op == "stack" { return wick_stack_report(d, arg)? }
+    if op == "buffers" { return wick_buffers(d, arg)? }
+    if op == "buffer" { return inspect_buffer(d, arg)? }
     if op == "locals" { return wick_locals(d, arg)? }
     if op == "signal" {
         let signal = parse_signal(arg)?

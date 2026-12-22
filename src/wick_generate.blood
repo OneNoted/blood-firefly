@@ -169,5 +169,7 @@ pub fn compile_wick(source: str) -> WickProgram fails { Problem } {
     }
     w_text_data(mut linked, g.strings)?
     let bss = w_buffer_data(mut linked, m.buffers)
-    wick_link_storage(linked, g.depths[m.entry], bss, source)?
+    let program = wick_link_storage(linked, g.depths[m.entry], bss, source)?
+    wick_storage(mut program.image, m.buffers)?
+    program
 }

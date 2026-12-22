@@ -36,6 +36,8 @@ fn resolve(d: Debugger, text: str, length: u64) -> Location fails { Problem } {
         let symbols = program_image(d, pid).symbols
         let address = if pair.after.starts_with("@") {
             wick_line_address(d, pid, pair.after[1..pair.after.len])?
+        } else if pair.after.contains("[") {
+            wick_buffer_address(d, pid, pair.after, length)?
         } else { literal(pair.after, symbols)? }
         if address + length > PAGE { fail Problem { why: "outside task $pid" } }
         let physical = USER_START + (pid - 1) * PAGE + address

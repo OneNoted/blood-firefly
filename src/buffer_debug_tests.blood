@@ -1,0 +1,58 @@
+namespace firefly
+
+fn debug_buffers() -> Image fails { Problem } {
+    compile_wick("""
+        buffer log[40];
+        buffer label[4] = [65, 27, 65535, 90];
+        fn main(arg: u16) -> u16 {
+            log[39] = arg;
+            label[1] = 'B';
+            return log[39];
+        }
+        """)?.image
+}
+
+test "list named data and zero storage in declaration order and print only visible ASCII" {
+    let image = debug_buffers()?
+    let d = debug_os([image], 8)?
+    let storage = inspect(mut d, "buffers 1")?
+    assert storage.starts_with("log[40] bss")
+    assert storage.contains("line=1\nlabel[4] image")
+    assert storage.ends_with("line=2")
+    let words = inspect(mut d, "buffer 1:label")?
+    assert words == "label[0] 0041 65 |A|\nlabel[1] 001b 27 |.|\nlabel[2] ffff 65535 |.|\nlabel[3] 005a 90 |Z|"
+    assert inspect(mut d, "buffer 1:log")?.ends_with("log[15] 0000 0 |.|")
+    assert inspect(mut d, "buffer 1:log[38]")? == "log[38] 0000 0 |.|\nlog[39] 0000 0 |.|"
+    assert d.board.cycles == 0
+}
+
+test "watch an indexed word of an installed program and inspect it across a restore" {
+    let d = debug_install(join_program(), "inc", debug_buffers()?)?
+    let _ = inspect(mut d, "break-file inc main")?
+    let _ = inspect(mut d, "go")?
+    let _ = inspect(mut d, "clear")?
+    let _ = inspect(mut d, "mark")?
+    let _ = inspect(mut d, "watch write 2:log[39]")?
+    assert inspect(mut d, "go")?.contains(" = 0029 ")
+    assert inspect(mut d, "buffer 2:log[39]")? == "log[39] 0029 41 |)|"
+    let _ = inspect(mut d, "watch 2:label[1]")?
+    assert inspect(mut d, "go")?.contains("001b -> 0042")
+    assert inspect(mut d, "mem 2:label[0] 2")?.ends_with("0041 0042")
+    let _ = inspect(mut d, "restore")?
+    assert inspect(mut d, "mem 2:label[0] 2")?.ends_with("0041 001b")
+    assert inspect(mut d, "buffer 2:log[39]")? == "log[39] 0000 0 |.|"
+}
+
+test "buffer views reject malformed and overflowing offsets before accessing adjacent storage" {
+    let d = debug_os([debug_buffers()?, assemble("svc 0")?], 8)?
+    for command in [
+        "buffer 1", "buffer 1:label[3] 2", "buffer 1:label[-1]", "buffer 1:log[40]",
+        "buffer 1:log[18446744073709551615]", "buffer 1:label[]", "buffer 1:label[1][2]",
+        "buffer 1:log[1", "buffer 1:main", "buffer 1:log 0", "buffer 1:log 33",
+        "buffers 2", "buffer 2:label", "watch 1:log[40]", "mem 1:label[2] 3",
+    ] {
+        assert debug_error(mut d, command) != ""
+    }
+    assert d.board.cycles == 0
+    assert inspect(mut d, "buffer 1:log[8] 32")?.ends_with("log[39] 0000 0 |.|")
+}

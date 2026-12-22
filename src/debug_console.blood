@@ -8,6 +8,7 @@ const DEBUG_HELP: str = """
     analog   signal PERIOD:LEVEL[,LEVEL...]
     attach   feed TEXT   line TEXT   eof
     source PID[:LINE]   locals PID [DEPTH]   stack PID   break PID:@LINE
+    buffers PID   buffer PID:NAME[INDEX] [COUNT]
     into PID [cycles]   next PID [cycles]   finish PID [cycles]
     help   quit
     """

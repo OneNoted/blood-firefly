@@ -12,11 +12,29 @@ struct WFrame {
     locals: Vec<WLocal> = []
 }
 
+struct WStorage {
+    name: str
+    base: u64
+    size: u64
+    line: u64
+}
+
 struct WickInfo {
     floor: u64 = 0
+    buffers: Vec<WStorage> = []
     source: Vec<str> = []
     frames: Vec<WFrame> = []
     depth: Vec<u64> = []
+}
+
+fn wick_storage(mut image: Image, buffers: Vec<WBuffer>) fails { Problem } {
+    for buf in buffers {
+        let name = buf.name.text
+        let address = image.symbols.get(name) ?? fail wick_problem(buf.name, "missing buffer address")
+        let base = address.to_u64()
+        if base + buf.size > image.wick.floor { fail wick_problem(buf.name, "buffer overlaps stack") }
+        image.wick.buffers.push(WStorage { name, base, size: buf.size, line: buf.name.line })
+    }
 }
 
 fn w_record_frame(mut a: WAssembly, f: WFunction, body: u64, epilogue: u64, linked: bool, saved: u64) {
