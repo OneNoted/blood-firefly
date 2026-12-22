@@ -1,0 +1,78 @@
+buffer name[7];
+buffer text[128];
+
+fn main() -> u16 {
+    var pos = 0;
+    var c = input();
+    while c != '\n' {
+        if pos == 6 || c < 33 || c > 126 { return reject(1, c); }
+        name[pos] = c;
+        pos = pos + 1;
+        c = input();
+    }
+    var left = read_file(name, text);
+    if left == 65534 { left = 0; }
+    if left > len(text) { return left; }
+    pos = 0;
+    while pos < left {
+        if text[pos] > 255 { return 4; }
+        pos = pos + 1;
+    }
+    var right = len(text);
+    var cmd = input();
+    while cmd != 65535 {
+        if cmd == '+' {
+            c = 0;
+            while c != '\n' {
+                c = input();
+                if c == 65535 { return 0; }
+                if left == right { return reject(2, c); }
+                text[left] = c;
+                left = left + 1;
+            }
+        } else if cmd != '\n' {
+            c = input();
+            if c != '\n' && c != 65535 { return reject(3, c); }
+            if cmd == 'q' { return 0; }
+            if cmd == 't' {
+                while left > 0 {
+                    left = left - 1;
+                    right = right - 1;
+                    text[right] = text[left];
+                }
+            } else {
+                let one = cmd == 'n' || cmd == '-';
+                if !one && cmd != 'x' && cmd != 'p' { return 3; }
+                while right < len(text) {
+                    c = text[right];
+                    right = right + 1;
+                    if cmd != '-' {
+                        text[left] = c;
+                        left = left + 1;
+                    }
+                    if one && c == '\n' { break; }
+                }
+                if cmd == 'p' { write(text, left); }
+                if cmd == 'x' {
+                    let result = put_file(name, text, left);
+                    if result != left { return result; }
+                    return 0;
+                }
+            }
+        }
+        cmd = input();
+    }
+    return 0;
+}
+
+fn reject(code: u16, current: u16) -> u16 {
+    var c = current;
+    while c != '\n' && c != 65535 { c = input(); }
+    return code;
+}
+
+fn input() -> u16 {
+    let c = get();
+    if c == '\r' { return get(); }
+    return c;
+}
