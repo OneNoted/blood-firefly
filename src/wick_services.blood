@@ -22,13 +22,13 @@ fn wick_service(name: str) -> WService {
         "print" => WService { number: 12, types: ["text"] },
         "write" => WService { number: 12, types: ["buffer", "u16"] },
         "scan" => WService { number: 13, types: ["buffer"] },
-        "read_file" => WService { number: 14, types: ["text", "buffer"] },
+        "read_file" => WService { number: 14, types: ["file", "buffer"] },
         "list_file" => WService { number: 15, types: ["u16", "buffer"] },
-        "put_file" => WService { number: 16, types: ["text", "buffer", "u16"] },
-        "remove_file" => WService { number: 17, types: ["text"] },
+        "put_file" => WService { number: 16, types: ["file", "buffer", "u16"] },
+        "remove_file" => WService { number: 17, types: ["file"] },
         "spawn" => WService { number: 18, types: ["buffer", "u16", "u16"] },
         "join" => WService { number: 19, types: ["u16"] },
-        "launch" => WService { number: 22, types: ["text", "u16"] },
+        "launch" => WService { number: 22, types: ["file", "u16"] },
         "pwm" => WService { number: 23, types: ["u16"] },
         "sample" => WService { number: 24, types: ["buffer", "u16", "u16"] },
         _ => WService { number: 256 },
@@ -76,8 +76,13 @@ fn wick_setting(n: WNode, low: u64, high: u64) fails { Problem } {
 
 fn wick_check_service(m: WModule, node: WNode) fails { Problem } {
     let name = node.at.text
-    if name == "read_file" || name == "put_file" || name == "remove_file" || name == "launch" {
-        wick_file_name(m.nodes[node.args[0]].at)?
+    let params = wick_service(name).types
+    if params.len() != 0 && params[0] == "file" {
+        let key = m.nodes[node.args[0]]
+        if key.ty == "text" { wick_file_name(key.at)? }
+        else if wick_size(m, node.args[0]) < 7 {
+            fail wick_problem(key.at, "file name buffer needs seven words")
+        }
     }
     if (name == "scan" || name == "sample") && wick_size(m, node.args[0]) < 8 {
         fail wick_problem(node.at, "$name needs eight words")

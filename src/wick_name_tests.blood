@@ -1,0 +1,64 @@
+namespace firefly
+
+test "Wick can read a directory key and use it to inspect and remove a file" {
+    let source = """
+        buffer key[7];
+        buffer value[2];
+        fn main() -> u16 {
+            if list_file(0, key) != 2 { return 1; }
+            if read_file(key, value) != 2 { return 2; }
+            if remove_file(key) != 0 { return 3; }
+            return value[1];
+        }
+        """
+    let disk = import_file(format_volume(), "log-01", [0xffff, 321], false)?.drive
+    let board = run_files(disk, [compile_wick(source)?.source])?
+    assert task_info(board, 0).result == 321
+    assert catalog(board.drive)?.used == 0
+}
+
+test "read a dynamic key before an overlapping destination replaces its bytes" {
+    let source = """
+        buffer key[7];
+        buffer data[2] = "ok";
+        fn main() -> u16 {
+            key[0] = get();
+            if put_file(key, data, 2) != 2 { return 1; }
+            if read_file(key, key) != 2 { return 2; }
+            return write(key, 2);
+        }
+        """
+    let board = wick_run(source, "z")?
+    assert terminal(board.serial) == "ok"
+    assert catalog(board.drive)?.files[0].name == "z"
+    assert task_info(board, 0).result == 2
+}
+
+test "Wick can choose a child by its directory entry" {
+    let source = """
+        buffer name[7];
+        fn main() -> u16 {
+            if list_file(0, name) > 448 { return 1; }
+            return join(launch(name, 86));
+        }
+        """
+    let disk = with_program(format_volume(), "job", "addi r0, -1\nsvc 0")?
+    let board = run_files(disk, [compile_wick(source)?.source])?
+    assert task_info(board, 0).result == 85
+}
+
+test "short buffers fail statically and invalid runtime keys fail before disk access" {
+    for call in ["remove_file(k)", "read_file(k, k)", "put_file(k, k, 1)", "launch(k, 0)"] {
+        let source = "buffer k[6]; fn main() -> u16 { return $call; }"
+        assert wick_error(source).contains("seven words")
+    }
+    assert wick_error("buffer k[7]; fn main() -> u16 { return print(k); }") != ""
+    assert wick_error("fn main() -> u16 { return remove_file(42); }") != ""
+    for data in ["0,1,2,3,4,5,6", "65,32,0,0,0,0,0", "66,256,0,0,0,0,0", "65,66,67,68,69,70,71"] {
+        let source = "buffer key[7] = [$data]; fn main() -> u16 { return remove_file(key); }"
+        let board = wick_run(source, "")?
+        assert task_info(board, 0).result == 65535
+        assert board.drive.reads == 0
+        assert board.drive.writes == 0
+    }
+}

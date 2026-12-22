@@ -85,8 +85,12 @@ fn wick_call_type(mut m: WModule, mut ctx: WCheck, id: u64) -> str fails { Probl
     if params.len() != node.args.len() { fail wick_problem(node.at, "$name expects ${params.len()} arguments") }
     for i in 0..params.len() {
         let arg = node.args[i]
-        let actual = wick_type(mut m, mut ctx, arg, params[i])?
-        wick_require(m.nodes[arg].at, params[i], actual)?
+        let expected = params[i]
+        if expected == "file" {
+            expected = if m.nodes[arg].kind == "text" { "text" } else { "buffer" }
+        }
+        let actual = wick_type(mut m, mut ctx, arg, expected)?
+        wick_require(m.nodes[arg].at, expected, actual)?
     }
     result
 }
