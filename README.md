@@ -83,9 +83,11 @@ A listing prints the address, encoded words, decoded operands and original line 
 ```sh
 mise run run -- debug examples/sort.ff 'break shift' go 'watch data+1' go regs 'mem data 8'
 mise run run -- debug-shell 'line sum 2 3' 'break 1:sum' go tasks clear go uart
+mise run run -- debug-os --quantum 3 examples/os/duet.ff -- 'profile 6000' tasks uart
+mise run run -- debug-os examples/os/boots.ff -- 'catch call 16' go 'vcd 2000' > write.vcd
 ```
 
-The [debugger](docs/debug.md) can trace machine cycles, catch traps, inspect saved registers and replay a checkpoint including peripheral state.
+The [debugger](docs/debug.md) can trace machine cycles, catch traps, inspect saved registers and replay a checkpoint including peripheral state. Profile an interval to find the busiest instructions or export a waveform starting at a selected system call.
 
 ## Drive the board
 
@@ -100,6 +102,6 @@ The [device guide](docs/devices.md) covers the serial port, interrupt controller
 
 ## Verification
 
-`mise run test` checks the package and runs the native Blood tests. With Python 3 installed, `mise run oracle` compares division and branch conditions against independent arithmetic, round-trips example images and checks exit statuses. It also reconstructs display frames, serial traffic and interrupt timing from VCD transitions, models scheduling, exercises the shell and debugger and checks complete disk images byte for byte. The application suite follows a nested child through its lifetime and checks saved and displayed cellular automaton rows.
+`mise run test` checks the package and runs the native Blood tests. With Python 3 installed, `mise run oracle` compares ALU results, flags, division and branch conditions against independent arithmetic, round-trips example images and checks exit statuses. It also reconstructs display frames, serial traffic and interrupt timing from VCD transitions, models scheduling, exercises the shell and debugger and checks complete disk images byte for byte. The application suite follows a nested child through its lifetime and checks saved and displayed cellular automaton rows.
 
-Read the release notes for [v0.6.0](docs/releases/v0.6.0.md), [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
+Read the release notes for [v0.7.0](docs/releases/v0.7.0.md), [v0.6.0](docs/releases/v0.6.0.md), [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
