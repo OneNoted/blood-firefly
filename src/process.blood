@@ -69,13 +69,31 @@ fn process_source() -> str {
         call copy_words
         ld r2, r4, 10
         addw r2, $PAGE
+        sub r2, r1
         li r0, 0
+        cmpi r2, 8
+        bcc remainder
     clear_window:
-        cmp r1, r2
-        bcs child_ready
+        st r0, r1, 0
+        st r0, r1, 1
+        st r0, r1, 2
+        st r0, r1, 3
+        st r0, r1, 4
+        st r0, r1, 5
+        st r0, r1, 6
+        st r0, r1, 7
+        addi r1, 8
+        addi r2, -8
+        cmpi r2, 8
+        bcs clear_window
+    remainder:
+        cmpi r2, 0
+        beq child_ready
+    clear_last:
         st r0, r1, 0
         addi r1, 1
-        bra clear_window
+        addi r2, -1
+        bne clear_last
     child_ready:
         li r0, READY
         st r0, r4, STATE

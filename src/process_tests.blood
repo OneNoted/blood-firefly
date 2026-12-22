@@ -173,3 +173,43 @@ test "copy exactly the last instruction and initialize the entire remaining chil
     assert board.ram[TABLE + 1] == EXITED
     for i in 1..PAGE { assert board.ram[USER_START + PAGE + i] == 0 }
 }
+
+test "preserve images and clear precisely to the page end at every eight-word boundary" {
+    let source = """
+        cmpi r0, 0
+        bne child
+        li r0, 0
+        lda r1, 100
+        li r2, 99
+        svc 18
+        svc 19
+        svc 0
+    child:
+        svc 0
+    """
+    let initial = launch([source], 32)?
+    for length in [13, 63, 64, 65, 496, 497, 498, 499, 500, 501, 502, 503, 504, 510, 511, 512] {
+        let board = initial.clone()
+        for i in 0..PAGE {
+            if i >= 13 { board.ram[USER_START + i] = 0x4000 + i }
+            board.ram[USER_START + PAGE + i] = 0xdead
+        }
+        board.ram[USER_START + 100] = length
+        board.ram[USER_START + 2 * PAGE] = 0xbeef
+        run(mut board, 5000)
+        assert os_status(board) == 0u8
+        assert task_info(board, 0).result == 99
+        for i in 0..PAGE {
+            let expected = if i < length { board.ram[USER_START + i] } else { 0u64 }
+            assert board.ram[USER_START + PAGE + i] == expected
+        }
+        assert board.ram[USER_START + 2 * PAGE] == 0xbeef
+    }
+}
+
+test "start and collect a tiny child within two thousand cycles" {
+    let board = launch([parent_program("addi r0, 1\nsvc 0", "svc 19\nsvc 0")], 32)?
+    run(mut board, 2000)
+    assert os_status(board) == 0u8
+    assert task_info(board, 0).result == 42
+}
