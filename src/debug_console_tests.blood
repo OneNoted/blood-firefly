@@ -1,0 +1,53 @@
+namespace firefly
+
+test "debug input preserves payload spaces and UTF8 split across reads" {
+    let line = DebugInput {}
+    for c in "feed café  ".bytes() {
+        let item = debug_byte(mut line, c)
+        assert !item.ready
+    }
+    let item = debug_byte(mut line, 13)
+    assert item.ready
+    assert item.text == "feed café  "
+    assert !debug_byte(mut line, 10).ready
+    assert debug_byte(mut line, 10).ready
+}
+
+test "debug input discards oversized and malformed lines then accepts further commands" {
+    let line = DebugInput {}
+    for i in 0..1024 { let _ = debug_byte(mut line, 65) }
+    assert debug_byte(mut line, 10).text.len == 1024
+    for i in 0..1100 { let _ = debug_byte(mut line, 65) }
+    assert debug_byte(mut line, 10).error.contains("1024")
+    let _ = debug_byte(mut line, 255)
+    assert debug_byte(mut line, 10).error.contains("UTF-8")
+    let _ = debug_byte(mut line, 103)
+    let _ = debug_byte(mut line, 111)
+    let next = debug_byte(mut line, 10)
+    assert next.text == "go"
+    assert next.error == ""
+}
+
+test "debug attached input survives checkpoint and disconnect releases the pending read" {
+    let d = debugger(assemble("lda r0, 0xff01\nhalt")?)?
+    assert inspect(mut d, "help")?.contains("finish PID")
+    let _ = inspect(mut d, "attach")?
+    assert inspect(mut d, "go")?.starts_with("input")
+    let _ = inspect(mut d, "mark")?
+    let _ = inspect(mut d, "feed X")?
+    let _ = inspect(mut d, "go")?
+    assert d.board.cpu.r[0] == 88
+    let _ = inspect(mut d, "restore")?
+    let _ = inspect(mut d, "eof")?
+    assert inspect(mut d, "go")?.starts_with("halt")
+    assert d.board.cpu.r[0] == 65535
+}
+
+test "interactive debug errors leave execution paused and exports separate" {
+    let d = debugger(assemble("nop\nhalt")?)?
+    assert debug_reply(mut d, "vcd 12").error.contains("scripted")
+    assert debug_reply(mut d, "missing").error.contains("unknown")
+    assert d.board.cycles == 0
+    assert debug_reply(mut d, "step").text.starts_with("step")
+    assert d.board.cycles == 1
+}

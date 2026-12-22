@@ -10,9 +10,9 @@ usage: firefly compile FILE
        firefly panel FILE [CYCLES [INPUT]]
        firefly wave FILE CYCLES [INPUT]
        firefly hex CYCLES WORD...
-       firefly debug FILE [COMMAND ...]
-       firefly debug-os [--quantum N] [--input TEXT] [--disk FILE | --ro FILE] FILE... -- [COMMAND ...]
-       firefly debug-shell [--disk FILE | --ro FILE] [COMMAND ...]
+       firefly debug FILE [COMMAND ...] [-i]
+       firefly debug-os [--quantum N] [--input TEXT] [--disk FILE | --ro FILE] FILE... -- [COMMAND ...] [-i]
+       firefly debug-shell [--disk FILE | --ro FILE] [COMMAND ...] [-i]
        firefly disk new|check FILE
        firefly disk recover FILE OUT
        firefly disk install FILE NAME SOURCE

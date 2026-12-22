@@ -1,6 +1,9 @@
 namespace firefly
 
 pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
+    if command == "help" { return DEBUG_HELP.clone() }
+    if command == "attach" { attach(mut d.board.serial); return "attached" }
+    if command == "eof" { disconnect(mut d.board.serial); return "disconnected" }
     if command == "where" { return position(d) }
     if command == "tasks" && d.programs.len() != 0 { return task_table(d.board) }
     if command == "regs" { return registers(d.board.cpu) }
@@ -62,11 +65,15 @@ pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
     fail Problem { why: "unknown debug command: $command" }
 }
 
-fn run_debug(mut d: Debugger, args: Vec<str>, start: u64) -> u8 needs { std.sys.Stdio } fails { Problem } {
+fn run_debug(mut d: Debugger, args: Vec<str>, start: u64) -> u8 needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
     if args.len() > start + 64 { fail Problem { why: "expected at most 64 debug commands" } }
     if start == args.len() { std.sys.Stdio.println(position(d)) }
     let exporting = start < args.len() && args[args.len() - 1].starts_with("vcd ")
     for i in start..args.len() {
+        if args[i] == "-i" {
+            if i + 1 != args.len() { fail Problem { why: "-i must be last" } }
+            return debug_console(mut d)?
+        }
         if i + 1 < args.len() && args[i].starts_with("vcd ") {
             fail Problem { why: "vcd must be the last command" }
         }
