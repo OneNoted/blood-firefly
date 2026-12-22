@@ -1,0 +1,80 @@
+namespace firefly
+
+fn folded_value(body: str) -> WNode fails { Problem } {
+    let m = wick_analyze("fn main() -> u16 { $body }")?
+    wick_fold(mut m)?
+    let block = m.nodes[m.functions[0].body]
+    let ret = m.nodes[block.args[block.args.len() - 1]]
+    m.nodes[ret.args[0]]
+}
+
+test "wick folds 16-bit integers and propagates only immutable constants" {
+    let value = folded_value("let a = 65535; let b = a + 3; return (b * 17) / 3 + 9 % 7;")?
+    assert value.known
+    assert value.value == 13
+    assert folded_value("return u16(-32768 >> 17);")?.value == 0xc000
+    assert folded_value("return 0xffff << 16;")?.value == 65535
+    assert folded_value("return u16(-1 < 0);")?.value == 1
+    assert folded_value("return u16(65535 < 0);")?.value == 0
+    assert !folded_value("var a = 3; return a;")?.known
+    assert !folded_value("let a = get(); return a + 1;")?.known
+    let bad = try { let _ = folded_value("return get() / (2 - 2);")?; "" } catch { Problem { why } => why }
+    assert bad.contains("zero")
+}
+
+test "wick short circuit folding preserves observable left operands" {
+    assert folded_value("return u16(false && get() == 0);")?.known
+    assert folded_value("return u16(true || get() == 0);")?.value == 1
+    assert !folded_value("return u16(get() == 0 && false);")?.known
+    assert !folded_value("return u16(get() == 0 || true);")?.known
+}
+
+test "wick linker widens both directions and keeps source lines on extensions" {
+    let a = WAssembly { line: 4 }
+    w_line(mut a, "entry:")
+    w_branch(mut a, "beq", "far")
+    a.line = 10
+    w_line(mut a, ".fill 128, 1")
+    a.line = 15
+    w_line(mut a, "far:")
+    w_branch(mut a, "blt", "entry")
+    w_line(mut a, "li r0, 7")
+    w_line(mut a, "svc 0")
+    let result = wick_link(a, 2)?
+    let words = result.image.words
+    assert words[0] == 0x8201
+    assert words[1] == 0x9082
+    assert words[130] == 0x8a01
+    assert words[131] == 0x9000
+    assert result.image.lines[1] == 4
+    assert result.image.lines[2] == 10
+    assert result.image.lines[133] == 15
+    assert result.stack == 2
+    assert assemble(result.source)?.words.len() == words.len()
+}
+
+test "wick relaxation revisits a short branch disturbed by an inner expansion" {
+    let a = WAssembly {}
+    w_branch(mut a, "bhi", "near")
+    w_branch(mut a, "bne", "far")
+    w_line(mut a, ".fill 126, 0")
+    w_line(mut a, "near:")
+    w_line(mut a, "li r0, 0")
+    w_line(mut a, "far:")
+    w_line(mut a, "svc 0")
+    let image = wick_link(a, 0)?.image
+    assert image.words[0] == 0x8d01
+    assert image.words[1] == 0x9082
+    assert image.words[2] == 0x8101
+    assert image.words[3] == 0x9084
+}
+
+test "wick linker admits an exact fit but protects the reserved stack" {
+    let a = WAssembly {}
+    w_branch(mut a, "bcc", "next")
+    w_line(mut a, "next:")
+    w_line(mut a, ".fill 508, 0")
+    assert wick_link(a, 3)?.image.words[0] == 0x8400
+    let bad = try { let _ = wick_link(a, 4)?; "" } catch { Problem { why } => why }
+    assert bad.contains("512")
+}
