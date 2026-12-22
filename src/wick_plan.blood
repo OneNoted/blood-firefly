@@ -16,6 +16,16 @@ fn wick_plan_node(m: WModule, mut f: WFunction, id: u64, base: u64) {
         }
         return
     }
+    if n.kind == "for" {
+        if wick_empty_range(m, n) { return }
+        wick_plan_node(m, mut f, n.args[0], base)
+        wick_plan_node(m, mut f, n.args[1], base)
+        f.locals[n.binding].slot = base
+        let next = if m.nodes[n.args[1]].known { base + 1 } else { base + 2 }
+        if next > f.slots { f.slots = next }
+        wick_plan_node(m, mut f, n.args[2], next)
+        return
+    }
     if n.kind == "if" || n.kind == "while" {
         let cond = m.nodes[n.args[0]]
         if cond.known {

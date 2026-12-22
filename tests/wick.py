@@ -111,6 +111,36 @@ def nested_checks(path):
     return total
 
 
+def ranges(path):
+    path.write_text("""fn main() -> u16 {
+    let first = get() - 'A';
+    var stop = get() - 'A';
+    var total = 31;
+    for i in first..stop {
+        stop = 1;
+        if i == 2 { continue; }
+        for j in i..i + 4 {
+            if j == 6 { break; }
+            total = (total << 1) ^ (i * 13 + j);
+        }
+    }
+    return total;
+}
+""")
+    for first, stop in [(0, 0), (1, 2), (2, 3), (0, 8), (3, 5), (7, 5), (5, 9), (2, 10)]:
+        total = 31
+        for i in range(first, stop):
+            if i == 2:
+                continue
+            for j in range(i, i + 4):
+                if j == 6:
+                    break
+                total = ((total << 1) ^ (i * 13 + j)) & 65535
+        data = chr(65 + first) + chr(65 + stop)
+        output = firefly("os", "25000", "--quantum", "5", "--input", data, path)
+        assert output.startswith("pid=1 exited ") and f" result={total:04x} " in output, output
+
+
 def pipeline(folder):
     for text, quantum in [("", 1), ("one\ttwo\n \r\nthree\n", 3), ("café au lait", 19)]:
         data = text.encode()
@@ -161,6 +191,7 @@ if __name__ == "__main__":
         folder = Path(temp)
         total = expression_checks(folder / "expressions.wick")
         total += nested_checks(folder / "nested.wick")
+        ranges(folder / "ranges.wick")
         pipeline(folder)
         installed(folder)
         diagnostics(folder / "bad.wick")

@@ -50,15 +50,23 @@ fn wick_proven(m: WModule, guard: WGuard, access: WNode) -> bool {
     false
 }
 
-fn w_adjacent_copy(m: WModule, mut g: WGen, dst: WNode, src: WNode) -> bool {
+fn w_adjacent_store(m: WModule, mut g: WGen, dst: WNode, value: WNode) -> bool fails { Problem } {
+    let src = value
+    let op: u64 = 0
+    if value.kind == "binary" && wick_integer(value.ty) {
+        if value.at.text == "/" || value.at.text == "%" || !w_leaf(m.nodes[value.args[1]]) { return false }
+        src = m.nodes[value.args[0]]
+        op = w_alu(value.at.text, value.ty == "i16")?
+    }
     if src.kind != "index" || src.binding != dst.binding { return false }
     let store = wick_offset(m, g.guard, dst) ?? return false
     let load = wick_offset(m, g.guard, src) ?? return false
     if store.delta > 31 || load.delta > 31 { return false }
-    w_load(mut g, m.nodes[store.base], 1)
+    w_load(mut g, m.nodes[store.base], 2)
     g.out.line = dst.at.line
-    w_line(mut g.out, "addw r1, ${dst.at.text}")
-    w_line(mut g.out, "ld r0, r1, ${load.delta}")
-    w_line(mut g.out, "st r0, r1, ${store.delta}")
+    w_line(mut g.out, "addw r2, ${dst.at.text}")
+    w_line(mut g.out, "ld r0, r2, ${load.delta}")
+    if op != 0 { w_operand(mut g, op, 0, m.nodes[value.args[1]]) }
+    w_line(mut g.out, "st r0, r2, ${store.delta}")
     true
 }

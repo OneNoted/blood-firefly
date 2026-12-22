@@ -1,0 +1,146 @@
+namespace firefly
+
+test "a fixed half-open range proves matching buffer indices and honors continue" {
+    let source = """
+        buffer bytes[5] = "abcde";
+        fn main() -> u16 {
+            for i in 0..len(bytes) {
+                if i == 2 { continue; }
+                bytes[i] = bytes[i] - 32;
+            }
+            return write(bytes, len(bytes));
+        }
+        """
+    let program = compile_wick(source)?
+    assert !program.source.contains("__w_bounds")
+    assert program.stack == 0
+    assert terminal(wick_run(source, "")?.serial) == "ABcDE"
+}
+
+test "runtime ranges capture both limits once left to right across calls and spills" {
+    let source = """
+        fn main() -> u16 {
+            var n = 0;
+            var count = 0;
+            var extra = 100;
+            for i in get()..limit(get()) {
+                var old = count;
+                count = count + i;
+                extra = extra - 1;
+                n = old;
+            }
+            return count + extra + n + get();
+        }
+        fn limit(x: u16) -> u16 { return x; }
+        """
+    let board = wick_run(source, "\x03\x06\x02")?
+    assert task_info(board, 0).result == 118
+    assert board.serial.cursor == 3
+    assert task_info(wick_run(source, "\x06\x03\x02")?, 0).result == 102
+    let changing = """
+        fn main() -> u16 {
+            var end = 5;
+            for i in 1..end { end = end - 1; }
+            return end;
+        }
+        """
+    assert task_info(wick_run(changing, "")?, 0).result == 1
+}
+
+test "range loops nest inside blocks and belong to their own break and continue targets" {
+    let source = """
+        fn main() -> u16 {
+            var total = 0;
+            {
+                let step = get();
+                for i in 0..3 {
+                    for j in i..step {
+                        if j == 3 { break; }
+                        if j == i { continue; }
+                        total = total + i * 10 + j;
+                    }
+                    if i == 1 { continue; }
+                    total = total + 100;
+                }
+            }
+            let step = 1;
+            return total + step;
+        }
+        """
+    assert task_info(wick_run(source, "\x04")?, 0).result == 216
+}
+
+test "high ranges stop before wrapping and dead ranges omit helper bodies" {
+    let source = """
+        fn main() -> u16 {
+            var result = 0;
+            for i in 65535..65535 { dead(); }
+            for i in 65534..1 { dead(); }
+            for i in 65533..65535 { result = result + i; }
+            return result;
+        }
+        fn dead() { put(1); }
+        """
+    assert !compile_wick(source)?.source.contains("dead:")
+    assert task_info(wick_run(source, "")?, 0).result == 65531
+    let zero = "fn main() -> u16 { for i in get()..0 { return i; } return get(); }"
+    assert task_info(wick_run(zero, "AB")?, 0).result == 66
+}
+
+test "index checks remain for oversized and unproven dynamic ranges" {
+    let fixed = "buffer x[2]; fn main() -> u16 { for i in 0..3 { x[i] = i; } return 0; }"
+    let varying = "buffer x[2]; fn main() -> u16 { for i in 0..get() { x[i] = i; } return 0; }"
+    assert task_info(wick_run(fixed, "")?, 0).result == 65533
+    assert task_info(wick_run(varying, "\x03")?, 0).result == 65533
+    assert task_info(wick_run(varying, "\x02")?, 0).result == 0
+}
+
+test "iterator scope, immutable binding, types and punctuation are checked" {
+    for stmt in [
+        "for i in 0.3 {}", "for i in 0...3 {}", "for i = 0..1 {}", "for i in 0..1 put(i);",
+        "for i in 0..true {}", "for i in -1..1 {}", "for i in 0..i {}", "for i in 1..2 { i = 1; }",
+        "for i in 0..3 {} put(i);", "let i = 1; for i in 0..2 {}", "{ let a = 1; } put(a);",
+    ] {
+        assert wick_error("fn main() -> u16 { $stmt return 0; }") != ""
+    }
+}
+
+test "source debugger exposes only the iterator and its visible locals" {
+    let program = compile_wick("""
+        fn main() -> u16 {
+            var n = 0;
+            for i in 1..get() {
+                n = n + i;
+            }
+            return n;
+        }
+        """)?
+    let d = debug_os([program.image], 4)?
+    feed(mut d.board.serial, "\x03")?
+    let _ = inspect(mut d, "break 1:@4")?
+    let _ = inspect(mut d, "go")?
+    assert inspect(mut d, "locals 1")? == "#0 main\nn:u16=0 (r3)\ni:u16=1 (r4)"
+    let _ = inspect(mut d, "clear")?
+    let _ = inspect(mut d, "break 1:@6")?
+    let _ = inspect(mut d, "go")?
+    assert inspect(mut d, "locals 1")? == "#0 main\nn:u16=3 (r3)"
+}
+
+test "adjacent updates keep the buffer address across a spilled right operand" {
+    let source = """
+        buffer table[5] = [2,0,0,0,0];
+        fn main(a: u16) -> u16 {
+            var b = 1;
+            var c = 2;
+            let step = get();
+            for i in 0..4 {
+                table[i+1] = table[i] * step;
+            }
+            return table[4] + a + b + c;
+        }
+        """
+    let program = compile_wick(source)?
+    assert !program.source.contains("__w_bounds")
+    assert program.stack == 2
+    assert task_info(wick_run(source, "\x03")?, 0).result == 165
+}

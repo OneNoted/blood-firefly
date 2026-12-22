@@ -14,7 +14,7 @@ test "wick combines adjacent words inside a proven loop interval" {
         """
     let code = compile_wick(source)?
     assert !code.source.contains("__w_bounds")
-    assert code.source.contains("ld r0, r1, 1\nst r0, r1, 0")
+    assert code.source.contains("ld r0, r2, 1\nst r0, r2, 0")
     assert code.stack == 0
     assert terminal(wick_run(source, "")?.serial) == "bcdefghh"
 }

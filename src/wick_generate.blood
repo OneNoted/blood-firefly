@@ -95,6 +95,7 @@ fn w_stmt(m: WModule, mut g: WGen, id: u64) fails { Problem } {
         }
     } else if n.kind == "if" { w_if(m, mut g, n)? }
     else if n.kind == "while" { w_loop(m, mut g, n)? }
+    else if n.kind == "for" { w_for(m, mut g, n)? }
     else if n.kind == "break" { w_line(mut g.out, "jmp ${g.leave}") }
     else if n.kind == "continue" { w_line(mut g.out, "jmp ${g.again}") }
     else if n.kind == "return" {

@@ -56,7 +56,7 @@ fn wick_quoted(source: str, start: u64, mut token: WToken) fails { Problem } {
 
 fn wick_pair(op: str) -> bool {
     op == "->" || op == "==" || op == "!=" || op == ">>" || op == "<<" ||
-        op == ">=" || op == "<=" || op == "&&" || op == "||"
+        op == ">=" || op == "<=" || op == "&&" || op == "||" || op == ".."
 }
 
 fn wick_token(source: str, start: u64, line: u64, column: u64) -> WToken fails { Problem } {
@@ -78,10 +78,11 @@ fn wick_token(source: str, start: u64, line: u64, column: u64) -> WToken fails {
     } else if c == '"' || c == 39 {
         wick_quoted(source, start, mut token)?
     } else {
-        if c > 127 || !"{}()[],:;=+-*/%&|^~!<>".contains(source[start..start+1]) {
+        if c > 127 { fail wick_problem(token, "unexpected byte") }
+        let pair = start + 1 < source.len && source.byte(start + 1) < 128 && wick_pair(source[start..start+2])
+        if !pair && !"{}()[],:;=+-*/%&|^~!<>".contains(source[start..start+1]) {
             fail wick_problem(token, "unexpected byte")
         }
-        let pair = start + 1 < source.len && source.byte(start + 1) < 128 && wick_pair(source[start..start+2])
         let size = if pair { 2u64 } else { 1u64 }
         token.text = source[start..start+size]
     }

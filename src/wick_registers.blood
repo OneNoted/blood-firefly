@@ -66,7 +66,10 @@ fn w_load(mut g: WGen, n: WNode, dst: u64) {
         w_line(mut g.out, "li r$dst, ${n.value}")
         return
     }
-    let slot = g.fun.locals[n.binding].slot
+    w_load_slot(mut g, g.fun.locals[n.binding].slot, dst)
+}
+
+fn w_load_slot(mut g: WGen, slot: u64, dst: u64) {
     if slot < 3 { w_move(mut g, dst, slot + 3); return }
     let offset = slot - 3 + g.temp
     if offset <= 31 { w_line(mut g.out, "ld r$dst, r6, $offset") }

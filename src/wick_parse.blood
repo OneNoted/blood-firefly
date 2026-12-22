@@ -16,6 +16,17 @@ fn wick_stmt(mut p: WParser, depth: u64) -> u64 fails { Problem } {
     let start = wick_here(p)
     let word = start.text
     if depth > 16 { fail wick_problem(start, "statement nesting exceeds 16") }
+    if word == "{" { return wick_block(mut p, depth)? }
+    if word == "for" {
+        p.pos += 1
+        let name = wick_name(mut p)?
+        wick_expect(mut p, "in")?
+        let first = wick_expr(mut p, 1, 1)?
+        wick_expect(mut p, "..")?
+        let stop = wick_expr(mut p, 1, 1)?
+        let body = wick_block(mut p, depth)?
+        return wick_add(mut p, WNode { kind: word, at: name, args: [first, stop, body] })?
+    }
     if word == "if" || word == "while" {
         p.pos += 1
         let test = wick_expr(mut p, 1, 1)?

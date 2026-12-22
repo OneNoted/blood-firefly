@@ -65,7 +65,7 @@ fn wick_expect(mut p: WParser, symbol: str) fails { Problem } {
 
 fn wick_keyword(word: str) -> bool {
     match word {
-        "fn" | "buffer" | "let" | "var" | "if" | "else" | "while" | "return" | "break" | "continue" | "true" | "false" => true,
+        "fn" | "buffer" | "let" | "var" | "if" | "else" | "while" | "for" | "in" | "return" | "break" | "continue" | "true" | "false" => true,
         _ => false,
     }
 }

@@ -28,6 +28,20 @@ fn wick_check_stmt(mut m: WModule, mut ctx: WCheck, id: u64) -> bool fails { Pro
         if ctx.loops == 0 { fail wick_problem(node.at, "$kind outside a loop") }
         return true
     }
+    if kind == "for" {
+        for i in 0..2 {
+            let bound = node.args[i]
+            let ty = wick_type(mut m, mut ctx, bound, "u16")?
+            wick_require(m.nodes[bound].at, "u16", ty)?
+        }
+        let saved = ctx.active.clone()
+        m.nodes[id].binding = wick_bind(mut ctx, node.at, "u16", false)?
+        ctx.loops += 1
+        let _ = wick_check_stmt(mut m, mut ctx, node.args[2])?
+        ctx.loops -= 1
+        ctx.active = saved
+        return false
+    }
     if kind == "if" || kind == "while" {
         let condition = wick_type(mut m, mut ctx, node.args[0], "bool")?
         wick_require(node.at, "bool", condition)?
