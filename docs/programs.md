@@ -1,6 +1,6 @@
 # Programs for an eight-row display
 
-Both programs below run as ordinary user tasks. They fit in [one application file](storage.md#installing-a-program), read named data through system calls and hand eight computed words to the [scan driver](kernel.md#bulk-device-calls).
+The first two programs run as ordinary assembly tasks. They fit in [one application file](storage.md#installing-a-program), read named data through system calls and hand eight computed words to the [scan driver](kernel.md#bulk-device-calls).
 
 ```sh
 mise run run -- disk new panel.img
@@ -30,3 +30,25 @@ The task reads the eight saved rows into words 120–127. It duplicates the low 
 An existing history must contain exactly eight words. A bad length returns 1 and leaves the file intact. A read-only disk returns the write service's error 65530. The display changes only after the guest write succeeds.
 
 The independent check in `tests/applications.py` indexes the bits of 110 by neighborhood value, compares every rendered cell and unpacks the saved sector after successive boots.
+
+## Wick display tasks
+
+```sh
+mise run run -- disk install panel.img ripple examples/wick/ripple.wick
+mise run run -- shell --disk panel.img 'run ripple' 'run ripple' 'run ripple'
+mise run run -- check examples/wick/ripple.wick
+```
+
+[Ripple](../examples/wick/ripple.wick) stores eight words in `rows`. It discards the oldest word and appends `(5 × newest + 1) modulo 256`. Starting from an empty history, the first three launches light the bottom rows with 1, 6 and 31. The 60-word image fits in one file. Its eight-word scratch buffer lives in zeroed task memory. Use a fresh disk for the next program so it starts with no saved cells.
+
+```sh
+mise run run -- disk new life.img
+mise run run -- os 22000 --disk life.img examples/wick/life.wick
+mise run run -- os 22000 --disk life.img examples/wick/life.wick
+```
+
+[Life](../examples/wick/life.wick) creates a five-cell glider on the first run. Each subsequent boot advances one generation and saves the eight rows in `life`. It treats the top and bottom as neighbors, as well as the left and right edges.
+
+The update operates on all eight columns simultaneously. Two rotated copies of a row supply its horizontal neighbors. The top and bottom triples each produce a parity mask and a majority mask. The two middle neighbors use XOR and AND. Adding those three parity masks yields the overall odd bit and a carry. Exactly one of the three high bits and the carry must be set for a neighbor count of two or three. Intersect that mask with `odd OR current` to implement birth at three and survival at two or three.
+
+On a bad length or a saved value above 255, the task exits without replacing the file or scanning a partial frame. The independent model in `tests/pixels.py` walks all eight neighbors of each cell and compares the panel and saved words across boots.

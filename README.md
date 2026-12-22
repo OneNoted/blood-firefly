@@ -55,7 +55,7 @@ mise run run -- disk install panel.img bars examples/os/bars.ff
 mise run run -- shell --disk panel.img 'put levels 21438567' 'run bars'
 ```
 
-The service task reads the executable file and starts it in another protected window. The [display examples](docs/programs.md) include a scrolling cellular automaton whose history survives reboot. Use `disk dis panel.img bars` to inspect the installed words as assembly.
+The service task reads the executable file and starts it in another protected window. The [display examples](docs/programs.md) include a scrolling cellular automaton whose history survives reboot. Use `disk dis panel.img bars` to inspect the installed words as assembly. Two [Wick display tasks](docs/programs.md#wick-display-tasks) save a scrolling history and evolve a glider on an eight-by-eight torus.
 
 ## Boot the operating system
 
@@ -116,4 +116,4 @@ The [device guide](docs/devices.md) covers the serial port, interrupt controller
 
 The Wick suite compares both constant-folded expressions and runtime computations with host integers, then runs the same code from source, system images and guest files.
 
-Read the release notes for [v0.8.0](docs/releases/v0.8.0.md), [v0.7.0](docs/releases/v0.7.0.md), [v0.6.0](docs/releases/v0.6.0.md), [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
+Read the release notes for [v0.9.0](docs/releases/v0.9.0.md), [v0.8.0](docs/releases/v0.8.0.md), [v0.7.0](docs/releases/v0.7.0.md), [v0.6.0](docs/releases/v0.6.0.md), [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).

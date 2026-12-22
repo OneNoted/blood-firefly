@@ -13,7 +13,7 @@ mise run run -- os 20000 --input 'one two three' examples/wick/stream.wick meter
 
 [Stream](../examples/wick/stream.wick) sends bytes to PID 2 and closes the stream with a word of 65535. It yields and retries on a full mailbox. [Meter](../examples/wick/meter.wick) prints newline, word and byte counts. Both commands print `0 3 13` and both tasks return 13. Meter recognizes ASCII space and byte values 9 through 13 as separators. A non-ASCII input character may contribute several UTF-8 bytes.
 
-`check` reports the number of image words, worst-case reserved stack, remaining free words and whether the image fits a 62-word [application file](storage.md#installing-a-program). The source loader recognizes `.wick` in `asm`, `list`, `os`, `pack`, `debug-os` and `disk install`. Use the OS commands for execution because system calls require a user context.
+`check` reports the number of image words, worst-case reserved stack, zero-initialized storage (`bss`), remaining free words and whether the image fits a 62-word [application file](storage.md#installing-a-program). The source loader recognizes `.wick` in `asm`, `list`, `os`, `pack`, `debug-os` and `disk install`. Use the OS commands for execution because system calls require a user context.
 
 ## Install a process inspector
 
@@ -79,9 +79,33 @@ From lowest to highest precedence, binary operators group as follows.
 
 Binary operators associate to the left. Unary `!`, `~` and signed negation bind most tightly. Evaluate operands and arguments left to right. Logical operators skip the right operand when the left determines the result. Integer arithmetic wraps to 16 bits. Shift counts are unsigned and use their low four bits. Right shift sign-extends `i16`. Division and remainder accept `u16` only. A constant zero divisor fails compilation. A dynamic zero divisor terminates the task with exit word 65534.
 
+## Word buffers
+
+A module can declare up to 32 fixed-size word buffers. They are shared between the functions of that one task. Another task loaded from the same file gets a private copy.
+
+```text
+buffer history[8];
+buffer banner[4] = "HIGH";
+buffer levels[4] = [8, 3, 5, 1];
+
+fn main() -> u16 {
+    var i = 0;
+    while i < len(levels) {
+        history[i] = (1 << levels[i]) - 1;
+        i = i + 1;
+    }
+    write(banner, len(banner));
+    return scan(history);
+}
+```
+
+A buffer has 1–512 unsigned words. A literal list or a quoted byte string supplies exactly that many initial values. It occupies space in the load image. Without an initializer the kernel's zeroed task memory supplies the storage after the image. `check` includes it in `bss`, and the compiler reserves space for the deepest call before accepting the layout. Buffers have symbol names in the listing's assembly and in the debugger. Inspect the first example with `mem 1:history 8`.
+
+Use `len(buffer)` for its constant capacity. Indexing starts at zero and takes an unsigned expression. Out-of-range constants are compile errors. A bad dynamic index exits with 65533. For `buffer[index] = expression;` the index is checked before evaluating the right side. The compiler may omit a check when a mask or loop comparison proves the entire index range fits.
+
 ## Kernel calls
 
-Functions in this table use `u16` arguments and return `u16` unless indicated. Error words pass through from the [service table](kernel.md#calls).
+Scalar functions in this table use `u16` arguments and return `u16` unless indicated. Error words pass through from the [service table](kernel.md#calls).
 
 | Call | Effect |
 | --- | --- |
@@ -95,6 +119,22 @@ Functions in this table use `u16` arguments and return `u16` unless indicated. E
 | `join(pid)` | Wait for a child and collect its result |
 
 The scalar interface exposes the first result word. Poll and timed receive return zero both for a zero payload and for no message. Use a reserved sentinel in your protocol.
+
+### Buffer services
+
+The following calls take buffer names directly. Pass a quoted file name of one through six visible ASCII bytes. The compiler supplies the terminator. All results are unsigned words, including [file error codes](kernel.md#file-services).
+
+| Call | Effect |
+| --- | --- |
+| `write(buf, n)` | Write the first n low bytes in a single serial transfer |
+| `scan(buf)` | Display the first eight words as row patterns |
+| `read_file("name", buf)` | Load at most the buffer size or 64 words, whichever is smaller |
+| `list_file(slot, buf)` | Fill seven words with the padded name and return the file length |
+| `put_file("name", buf, n)` | Replace an entire file with the first n words, up to 64 |
+| `remove_file("name")` | Delete the named file |
+| `spawn(buf, n, arg)` | Start n machine words from the buffer in a separate page with arg in r0 |
+
+Static buffer sizes must cover each fixed transfer. Dynamic lengths above capacity exit with 65533 before the system call. A file larger than the supplied read capacity returns 65532 without a partial copy. The compiler checks the span passed to `spawn`. The child executes its contents as machine code under normal user restrictions.
 
 ## Inspect the compiler output
 
