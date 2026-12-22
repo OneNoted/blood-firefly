@@ -55,6 +55,10 @@ fn event_search(d: Debugger, arg: str) -> EventSearch fails { Problem } {
     if arg == "irq" { return EventSearch { mode: arg } }
     if arg.split_once(" ") is .Some(pair) {
         let mode = pair.before
+        if mode == "file" {
+            let point = file_location(d, pair.after)?
+            return EventSearch { mode, point: .Some { value: point } }
+        }
         if mode == "pc" || mode == "read" || mode == "write" || mode == "access" {
             let point = resolve(d, pair.after, 1)?
             if mode == "pc" && point.physical >= RAM_WORDS { fail Problem { why: "PC outside RAM" } }
@@ -70,9 +74,12 @@ fn matches_event(query: EventSearch, item: Recorded, live: LiveMaps) -> bool {
     let mode = query.mode
     if query.point is .Some(point) {
         if point.pid != 0 && live.instance[point.pid - 1] != point.instance { return false }
-        if mode == "pc" {
-            return (event.retired || event.kind == EVENT_FAULT) &&
-                point.pid == replay_pid(event) && point.logical == event.pc
+        if mode == "pc" || mode == "file" {
+            if !event.retired && event.kind != EVENT_FAULT { return false }
+            if point.logical != event.pc { return false }
+            let pid = replay_pid(event)
+            if mode == "file" { return pid != 0 && live.binding[pid - 1] == point.file }
+            return point.pid == pid
         }
         let bus = item.bus
         if bus.kind == 0 || bus.physical != point.physical { return false }
@@ -95,9 +102,15 @@ fn prior_event(mut d: Debugger, arg: str) -> str fails { Problem } {
             let item = block.entries[index]
             if !matches_event(query, item, block.live) { continue }
             let target = block.board.cycles + index
-            let action = if query.mode == "pc" { "pc" }
-                else if query.point is .Some(point) { transfer_summary(item.bus) }
-                else { recorded_action(item.event) }
+            let action = recorded_action(item.event)
+            if query.point is .Some(point) {
+                if point.file != 0 {
+                    let file = d.loader.files[point.file - 1]
+                    verify_recorded(file.image, item)?
+                    action = "file ${file.name}"
+                } else if query.mode == "pc" { action = "pc" }
+                else { action = transfer_summary(item.bus) }
+            }
             return replay_to(mut d, target, "last $action")?
         }
     }

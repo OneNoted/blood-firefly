@@ -47,6 +47,7 @@ pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
     let pair = command.split_once(" ") ?? fail Problem { why: "unknown debug command: $command" }
     let op = pair.before
     let arg = pair.after
+    if op == "previous" { return previous_source(mut d, arg)? }
     if op == "past" { return past_cycles(d, budget(arg)?)? }
     if op == "last" { return prior_event(mut d, arg)? }
     if op == "back" { return back_cycles(mut d, budget(arg)?)? }

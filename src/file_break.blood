@@ -32,8 +32,8 @@ fn first_instruction(image: Image, text: str, subject: str) -> u64 fails { Probl
     fail Problem { why: "no instruction on line $line of $subject" }
 }
 
-fn break_file(mut d: Debugger, args: str) -> str fails { Problem } {
-    let pair = args.split_once(" ") ?? fail Problem { why: "expected break-file NAME ADDRESS" }
+fn file_location(d: Debugger, args: str) -> Location fails { Problem } {
+    let pair = args.split_once(" ") ?? fail Problem { why: "expected NAME ADDRESS" }
     let name = pair.before
     let at = pair.after
     for i in 0..d.loader.files.len() {
@@ -45,12 +45,17 @@ fn break_file(mut d: Debugger, args: str) -> str fails { Problem } {
         if pc >= file.image.code.len() || !file.image.code[pc] {
             fail Problem { why: "expected an instruction in $name" }
         }
-        let point = Location { file: i + 1, logical: pc, physical: 0 }
-        d.breakpoint = .Some { value: move point }
-        d.skip_break = false
-        return "break-file $name ${hex4(pc)}"
+        return Location { file: i + 1, logical: pc, physical: 0 }
     }
     fail Problem { why: "no registered image for $name" }
+}
+
+fn break_file(mut d: Debugger, args: str) -> str fails { Problem } {
+    let point = file_location(d, args)?
+    let name = d.loader.files[point.file - 1].name
+    d.breakpoint = .Some { value: point }
+    d.skip_break = false
+    "break-file $name ${hex4(point.logical)}"
 }
 
 fn same_process(d: Debugger, pid: u64, instance: u64) -> bool {

@@ -6,6 +6,7 @@ const REPLAY_LIMIT: u64 = 8
 struct Recorded {
     event: Cycle
     bus: Transfer
+    extension: u64
 }
 
 struct Segment {
@@ -45,13 +46,17 @@ fn history(d: Debugger) -> str {
 }
 
 fn tracked_cycle(mut board: Machine, mut loader: LoadTracker, mut past: Replay) -> Cycle {
+    let count = past.segments.len()
+    let extension: u64 = 0
+    if count > 0 && board.user.active && board.cpu.pc + 1 < board.user.size {
+        extension = board.ram[board.user.base + board.cpu.pc + 1]
+    }
     let event = observe_cycle(mut board)
     if event.kind == 0 { return event }
     let issued = loader.issued
     if board.bus.pc == loader.publish { observe_launch(board, mut loader) }
-    let count = past.segments.len()
     if count != 0 {
-        past.segments[count - 1].entries.push(Recorded { event, bus: board.bus })
+        past.segments[count - 1].entries.push(Recorded { event, bus: board.bus, extension })
         let start = past.segments[count - 1].board.cycles
         if board.cycles - start >= REPLAY_SPAN || loader.issued != issued {
             replay_anchor(mut past, board, loader.live)

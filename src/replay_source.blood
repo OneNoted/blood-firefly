@@ -1,0 +1,67 @@
+namespace firefly
+
+struct SourceVisit {
+    line: u64 = 0
+    frame: u64 = 0
+    pc: u64 = 0
+}
+
+fn verify_recorded(image: Image, item: Recorded) fails { Problem } {
+    let pc = item.event.pc
+    if pc >= image.words.len() || !image.code[pc] { fail Problem { why: "no instruction at ${hex4(pc)}" } }
+    let word = image.words[pc]
+    let changed = extended(word >> 12) && (pc + 1 >= image.words.len() || image.words[pc + 1] != item.extension)
+    if word != item.event.word || changed {
+        fail Problem { why: "recorded instruction changed at ${hex4(pc)}" }
+    }
+}
+
+fn source_visit(image: Image, pc: u64) -> SourceVisit {
+    if pc >= image.lines.len() || image.lines[pc] == 0 { return SourceVisit {} }
+    for frame in image.wick.frames {
+        if pc >= frame.body && pc < frame.epilogue {
+            return SourceVisit { pc, line: image.lines[pc], frame: frame.start }
+        }
+    }
+    SourceVisit {}
+}
+
+fn previous_visit(d: Debugger, pid: u64) -> u64 fails { Problem } {
+    let count = d.past.segments.len()
+    if count == 0 { fail Problem { why: "start recording with record" } }
+    let image = debug_wick_image(d, pid)?
+    let instance = d.loader.live.instance[pid - 1]
+    let cursor = SourceVisit {}
+    if running_pid(d) == pid && next_event(d.board) == "fetch" {
+        cursor = source_visit(image, d.board.cpu.pc)
+    }
+    let found = false
+    let target: u64 = 0
+    for i in 0..count {
+        let block = d.past.segments[count - 1 - i]
+        if block.live.instance[pid - 1] != instance { break }
+        for j in 0..block.entries.len() {
+            let index = block.entries.len() - 1 - j
+            let item = block.entries[index]
+            let event = item.event
+            if !event.retired || replay_pid(event) != pid { continue }
+            let earlier = source_visit(image, event.pc)
+            if earlier.line == 0 { continue }
+            if earlier.line != cursor.line || earlier.frame != cursor.frame || earlier.pc >= cursor.pc {
+                if found { return target }
+                found = true
+            }
+            verify_recorded(image, item)?
+            if found { target = block.board.cycles + index }
+            cursor = earlier
+        }
+    }
+    if found { return target }
+    fail Problem { why: "no earlier recorded source visit for PID $pid" }
+}
+
+fn previous_source(mut d: Debugger, arg: str) -> str fails { Problem } {
+    let pid = debug_pid(d, arg)?
+    let target = previous_visit(d, pid)?
+    replay_to(mut d, target, "previous")?
+}
