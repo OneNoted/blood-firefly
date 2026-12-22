@@ -97,7 +97,7 @@ def installed(folder):
     image = firefly("asm", SLOTS)
     assert firefly("asm", str(asm)) == image
     assert "install=yes" in firefly("check", SLOTS)
-    assert "install=no" in firefly("check", METER)
+    assert "install=yes slots=3" in firefly("check", METER)
     firefly("disk", "new", disk)
     firefly("disk", "install", disk, "slots", SLOTS)
     asm.write_text(firefly("disk", "dis", disk, "slots"))

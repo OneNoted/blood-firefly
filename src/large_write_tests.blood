@@ -1,0 +1,97 @@
+namespace firefly
+
+fn long_write(name: str, length: u64, value: u64) -> str {
+    "li r0, key\nli r1, 64\nli r2, $length\nsvc 21\nsvc 0\nkey: .asciz \"$name\"\n.org 64\n.fill 448, $value"
+}
+
+test "guest publishes one catalog across all long write boundaries" {
+    let disk = format_volume()
+    let generation: u64 = 0
+    for length in [65, 128, 129, 447, 448, 193, 64, 0] {
+        generation += 1
+        let board = run_files(disk, [long_write("x", length, generation)])?
+        assert task_info(board, 0).result == length
+        let directory = catalog(board.drive)?
+        assert directory.generation == generation
+        let used = if length == 0 { 1u64 } else { (length + 63) / 64 }
+        assert directory.used == used
+        assert board.drive.writes == used + 1
+        let entry = directory.files[0]
+        assert entry.length == length
+        for i in 0..length { assert board.drive.media[extent_address(entry, i)] == generation }
+        let previous = parse_catalog(board.drive, 1 - directory.active)?
+        assert previous.generation == generation - 1
+        disk = board.drive
+    }
+}
+
+test "long writes reserve every slot before touching the controller" {
+    let disk = full_volume()
+    let board = run_files(disk, [long_write("A", 65, 1), long_write("H", 130, 2), long_write("B", 449, 7)])?
+    assert task_info(board, 0).result == 65533
+    assert task_info(board, 1).result == 65533
+    assert task_info(board, 2).result == 65535
+    assert board.drive.writes == 0
+    assert same_media(disk, board.drive)
+    let scattered = fragmented_volume()
+    let grow = run_files(scattered, [long_write("x", 448, 0xffff)])?
+    assert task_info(grow, 0).result == 448
+    assert catalog(grow.drive)?.used == 7
+    assert parse_catalog(grow.drive, 0)?.files[0].length == 130
+    assert grow.drive.media[192] == 64
+    assert grow.drive.media[128] == 65535
+}
+
+test "every interrupted body and directory write still exposes the complete previous file" {
+    let original = fragmented_volume()
+    let board = launch([long_write("x", 256, 27)], 32)?
+    board.drive = original
+    let edges: u64 = 0
+    for i in 0..14000 {
+        if board.stop != "" { break }
+        step(mut board)
+        if board.drive.remaining == 1 && board.drive.command == 2 {
+            let reset = restart_drive(board.drive)
+            let previous = read_application(reset, "x")?
+            assert previous.len() == 128
+            assert previous[127] == 129
+            edges += 1
+        }
+    }
+    assert edges == 5
+    assert board.stop == "halt"
+    assert catalog(board.drive)?.files[0].length == 256
+}
+
+test "wick bulk calls round trip more than one sector of task memory" {
+    let source = """
+        buffer words[130];
+        fn main() -> u16 {
+            words[0] = 100;
+            words[64] = 200;
+            words[129] = 300;
+            if put_file("many", words, len(words)) != 130 { return 1; }
+            words[129] = 0;
+            if read_file("many", words) != 130 { return 2; }
+            return words[0] + words[64] + words[129];
+        }
+        """
+    let program = compile_wick(source)?
+    assert program.source.contains("svc 20")
+    assert program.source.contains("svc 21")
+    let board = boot_os([program.image], 32)?
+    run(mut board, 22000)
+    assert os_status(board) == 0u8
+    assert task_info(board, 0).result == 600
+}
+
+test "installer and disassembler round trip a full volume in one revision" {
+    let words = assemble("li r0, 7\nsvc 0\n.fill 443, 65535")?.words
+    let board = install_program(format_volume(), "large", words)?
+    let result = read_application(board.drive, "large")?
+    assert result.len() == 446
+    for i in 0..words.len() { assert result[i] == words[i] }
+    assert board.drive.writes == 8
+    assert catalog(board.drive)?.generation == 1
+    assert install_error(board.drive, "other", [0x0100]) == "disk full"
+}

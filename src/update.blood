@@ -34,21 +34,20 @@ fn update_source() -> str {
     no_file:
         jmp missing
 
+    long_put:
+        call writable
+        call long_buffer
+        bra put_span
     file_put:
         call writable
         call file_buffer
+    put_span:
         sta r2, BUFFER
         call read_key
         call mount
         call find_file
         cmpi r4, 0
-        beq create_file
-        call discard_tails
-        ld r3, r4, 6
-        andi r3, 0x8000
-        xori r3, 0x8000
-        bra allocate
-    create_file:
+        bne allocate
         li r4, ENTRIES
     find_space:
         ld r3, r4, 0
@@ -57,9 +56,31 @@ fn update_source() -> str {
         addi r4, 8
         cmpi r4, LAST
         bcc find_space
+    disk_full:
         li r0, -3
         jmp respond
     allocate:
+        ld r2, r5, 2
+        cmpi r2, 64
+        bls short_put
+        jmp write_chain
+    short_put:
+        call discard_tails
+        call save_head
+        jmp publish
+
+    choose_bank:
+        ld r3, r4, 0
+        cmpi r3, 0
+        beq bank_ready
+        ld r3, r4, 6
+        andi r3, 0x8000
+        xori r3, 0x8000
+    bank_ready:
+        ret
+    save_head:
+        push r7
+        call choose_bank
         ld r2, r5, 2
         or r3, r2
         st r3, r4, 6
@@ -67,10 +88,14 @@ fn update_source() -> str {
         mov r1, r4
         li r2, 6
         call copy_words
+        pop r7
+    write_piece:
+        push r7
         lda r0, BUFFER
         li r1, STAGE
-        ld r2, r5, 2
+        call piece_size
         call copy_words
+        sta r0, BUFFER
         li r0, 0
     clear_tail:
         cmpi r1, STAGE+64
@@ -80,12 +105,13 @@ fn update_source() -> str {
         bra clear_tail
     stage_ready:
         li r0, STAGE
-        ld r2, r5, 2
+        call piece_size
         call sum_words
         st r1, r4, 7
         call data_sector
         li r1, 2
-        call sector_io
+        pop r7
+        jmp sector_io
 
     publish:
         lda r0, CATALOG+1

@@ -103,11 +103,13 @@ fn file_source() -> str {
         add r0, r1
         ret
 
-    long_read:
+    long_buffer:
         ld r1, r5, 2
         cmpi r1, $FILE_WORDS
         bhi file_invalid
-        call file_span
+        jmp file_span
+    long_read:
+        call long_buffer
         bra read_span
     file_read:
         call file_buffer

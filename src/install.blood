@@ -1,7 +1,7 @@
 namespace firefly
 
 pub const APP_MAGIC: u64 = 0xf1a0
-pub const APP_WORDS: u64 = 62
+pub const APP_WORDS: u64 = 446
 
 fn executable(disk: Drive, file: FileEntry) -> Vec<u64> fails { Problem } {
     let start = file.sector * SECTOR_WORDS
@@ -24,7 +24,7 @@ pub fn read_application(disk: Drive, name: str) -> Vec<u64> fails { Problem } {
 fn installer(name: str, words: Vec<u64>) -> Image fails { Problem } {
     if name.len == 0 || name.len > 6 { fail Problem { why: "expected a 1..6 character name" } }
     if words.len() == 0 || words.len() > APP_WORDS {
-        fail Problem { why: "application must occupy 1..62 words" }
+        fail Problem { why: "application must occupy 1..446 words" }
     }
     check_words(words)?
     let chars: Vec<str> = []
@@ -34,21 +34,25 @@ fn installer(name: str, words: Vec<u64>) -> Image fails { Problem } {
         chars.push("$c")
     }
     let key = std.text.join(chars, ", ")
+    let service = if words.len() + 2 <= SECTOR_WORDS { 16u64 } else { 21u64 }
     let data: Vec<str> = []
-    for word in words { data.push("$word") }
-    let payload = std.text.join(data, ", ")
+    for i in 0..words.len() {
+        let prefix = if i % 32 == 0 { "\n.word " } else { ", " }
+        data.push("$prefix${words[i]}")
+    }
+    let payload = std.text.join(data, "")
     assemble("""
         li r0, name
         li r1, image
         li r2, ${words.len() + 2}
-        svc 16
+        svc $service
         svc 0
 
     name:
         .word $key, 0
     image:
         .word $APP_MAGIC, ${words.len()}
-        .word $payload
+        $payload
     """)?
 }
 
@@ -60,7 +64,7 @@ pub fn install_program(disk: Drive, name: str, words: Vec<u64>) -> Machine fails
     }
     let board = boot_os([move task], 32)?
     board.drive = restart_drive(disk)
-    run(mut board, 12000)
+    run(mut board, 20000)
     if os_status(board) != 0u8 { fail Problem { why: "installer did not exit cleanly" } }
     let result = task_info(board, 0).result
     if result == 65533 { fail Problem { why: "disk full" } }

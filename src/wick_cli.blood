@@ -12,7 +12,8 @@ fn wick_file(path: str, source: str) -> WickProgram fails { Problem } {
 fn wick_report(code: WickProgram) -> str {
     let image = code.image.words.len()
     let free = PAGE - image - code.stack - code.bss
-    let install = if image <= APP_WORDS { "yes" } else { "no" }
+    let slots = (image + 2 + SECTOR_WORDS - 1) / SECTOR_WORDS
+    let install = if image > APP_WORDS { "no" } else if slots > 1 { "yes slots=$slots" } else { "yes" }
     "image=$image stack=${code.stack} bss=${code.bss} free=$free install=$install"
 }
 

@@ -1,0 +1,71 @@
+namespace firefly
+
+fn long_write_source() -> str {
+    """
+    .equ PENDING_WORDS, 0x6cf
+
+    write_chain:
+        call begin_chain
+        li r0, ENTRIES
+        li r1, 64
+        lda r2, CHAIN_TAG
+    count_space:
+        cmp r0, r4
+        beq counted
+        ld r3, r0, 0
+        cmpi r3, 0
+        beq available
+        cmp r3, r2
+        bne counted
+    available:
+        addi r1, 64
+    counted:
+        addi r0, 8
+        cmpi r0, LAST
+        bcc count_space
+        ld r0, r5, 2
+        cmp r1, r0
+        bcs reserve
+        jmp disk_full
+    reserve:
+        addi r0, -64
+        sta r0, PENDING_WORDS
+        call save_head
+        li r4, ENTRIES
+    choose_tail:
+        ld r0, r4, 0
+        cmpi r0, 0
+        beq reuse
+        lda r1, CHAIN_TAG
+        cmp r0, r1
+        bne advance_tail
+    reuse:
+        lda r2, PENDING_WORDS
+        cmpi r2, 0
+        bne consume
+        cmpi r0, 0
+        beq advance_tail
+        call clear_entry
+        bra advance_tail
+    consume:
+        call choose_bank
+        lda r1, CHAIN_TAG
+        st r1, r4, 0
+        cmpi r2, 64
+        bls final_count
+        li r2, 64
+    final_count:
+        lda r0, PENDING_WORDS
+        sub r0, r2
+        sta r0, PENDING_WORDS
+        or r3, r2
+        st r3, r4, 6
+        call write_piece
+    advance_tail:
+        addi r4, 8
+        cmpi r4, LAST
+        bcc choose_tail
+        lda r4, CHAIN_HEAD
+        jmp publish
+    """
+}

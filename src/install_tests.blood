@@ -42,7 +42,7 @@ test "replace applications while preserving ordinary files and special filename 
 
 test "reject invalid program requests before publishing" {
     let disk = format_volume()
-    let long = assemble(".fill 63, 1")?
+    let long = assemble(".fill 447, 1")?
     assert install_error(disk, "a", long.words) != ""
     assert install_error(disk, "a", []) != ""
     assert install_error(disk, "a", [65536]) != ""

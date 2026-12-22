@@ -38,7 +38,7 @@ fn wick_size(m: WModule, id: u64) -> u64 {
 
 fn wick_file_capacity(m: WModule, node: WNode) -> u64 {
     let size = wick_size(m, node.args[1])
-    if size < SECTOR_WORDS { size } else { SECTOR_WORDS }
+    if size < FILE_WORDS { size } else { FILE_WORDS }
 }
 
 fn wick_file_name(name: WToken) fails { Problem } {
@@ -94,6 +94,9 @@ fn w_service(m: WModule, mut g: WGen, node: WNode, svc: u64) {
     }
     if svc == 14 { w_line(mut g.out, "li r2, ${wick_file_capacity(m, node)}") }
     if svc == 9 { w_push(mut g, 3); w_push(mut g, 4) }
-    w_line(mut g.out, "svc $svc")
+    let call = if svc == 14 && wick_file_capacity(m, node) > SECTOR_WORDS { 20u64 }
+        else if svc == 16 && wick_file_capacity(m, node) > SECTOR_WORDS { 21u64 }
+        else { svc }
+    w_line(mut g.out, "svc $call")
     if svc == 9 { w_pop(mut g, 4); w_pop(mut g, 3) }
 }

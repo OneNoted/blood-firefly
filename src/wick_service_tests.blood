@@ -87,7 +87,7 @@ test "wick rejects unsafe names, spans and wrong buffer arguments before boot" {
     for name in ["", "a b", "abcdefg", "x\\0", "\\xff"] {
         assert wick_error("fn main() -> u16 { return remove_file(\"$name\"); }").contains("file name")
     }
-    for call in ["scan(tiny)", "list_file(0, tiny)", "write(tiny, 3)", "write(0, 0)", "put_file(\"x\", tiny, 3)", "put_file(\"x\", large, 65)", "spawn(tiny, 3, 0)", "read_file(tiny, large)", "write(large, false)"] {
+    for call in ["scan(tiny)", "list_file(0, tiny)", "write(tiny, 3)", "write(0, 0)", "put_file(\"x\", tiny, 3)", "put_file(\"x\", large, 69)", "spawn(tiny, 3, 0)", "read_file(tiny, large)", "write(large, false)"] {
         let source = "buffer tiny[2]; buffer large[68]; fn main() -> u16 { return $call; }"
         assert wick_error(source) != ""
     }
