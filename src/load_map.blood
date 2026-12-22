@@ -1,0 +1,97 @@
+namespace firefly
+
+struct FileImage {
+    name: str
+    image: Image
+}
+
+struct LiveMaps {
+    binding: [u64; 4] = [0; 4]
+    birth: [u64; 4] = [0; 4]
+}
+
+struct LoadTracker {
+    publish: u64 = RAM_WORDS
+    key: u64 = 0
+    buffer: u64 = 0
+    files: Vec<FileImage> = []
+    live: LiveMaps = LiveMaps {}
+}
+
+fn load_tracker(image: Image) -> LoadTracker fails { Problem } {
+    let publish = image.symbols.get("publish_child") ?? fail Problem { why: "missing child publication" }
+    let key = image.symbols.get("KEY") ?? fail Problem { why: "missing loader key" }
+    let buffer = image.symbols.get("BUFFER") ?? fail Problem { why: "missing transfer cursor" }
+    LoadTracker { publish: publish.to_u64(), key: key.to_u64(), buffer: buffer.to_u64() }
+}
+
+pub fn map_application(mut d: Debugger, name: str, image: Image) fails { Problem } {
+    if d.programs.len() == 0 || d.spent != 0 { fail Problem { why: "load symbols before OS execution" } }
+    for file in d.loader.files {
+        if file.name == name { fail Problem { why: "duplicate symbols for $name" } }
+    }
+    let words = read_application(d.board.drive, name)?
+    if image.words.len() != words.len() { fail Problem { why: "image length does not match $name" } }
+    for i in 0..words.len() {
+        if image.words[i] != words[i] { fail Problem { why: "word $i does not match $name" } }
+    }
+    d.loader.files.push(FileImage { name: name.clone(), image: image.clone() })
+}
+
+fn load_matches(board: Machine, tracker: LoadTracker, base: u64, file: FileImage) -> bool {
+    if board.ram[tracker.buffer] != base + file.image.words.len() { return false }
+    for i in 0..6 {
+        let c = if i < file.name.len { file.name.byte(i).to_u64() } else { 0u64 }
+        if board.ram[tracker.key + i] != c { return false }
+    }
+    for i in 0..file.image.words.len() {
+        if board.ram[base + i] != file.image.words[i] { return false }
+    }
+    true
+}
+
+fn observe_launch(board: Machine, mut tracker: LoadTracker) {
+    if board.bus.kind != BUS_WRITE || board.bus.pc != tracker.publish || board.user.active { return }
+    let address = board.bus.physical
+    if address < TABLE + 16 || address >= TABLE + 4 * STRIDE { return }
+    if (address - TABLE) % STRIDE != 16 || board.bus.value != READY { return }
+    let slot = (address - TABLE) / STRIDE
+    tracker.live.birth[slot] = board.cycles
+    tracker.live.binding[slot] = 0
+    if tracker.files.len() == 0 { return }
+    let parent = board.cpu.r[5]
+    if parent < TABLE || parent >= TABLE + 4 * STRIDE || board.ram[parent + 13] != 22 { return }
+    let base = USER_START + slot * PAGE
+    for i in 0..tracker.files.len() {
+        if load_matches(board, tracker, base, tracker.files[i]) {
+            tracker.live.binding[slot] = i + 1
+            return
+        }
+    }
+}
+
+fn program_image(d: Debugger, pid: u64) -> Image {
+    if pid == 0 { return d.image }
+    if pid <= d.programs.len() { return d.programs[pid - 1] }
+    let binding = d.loader.live.binding[pid - 1]
+    if binding == 0 { return Image {} }
+    d.loader.files[binding - 1].image
+}
+
+fn mapped_files(d: Debugger) -> str {
+    if d.loader.files.len() == 0 { return "no file symbols" }
+    let rows: Vec<str> = []
+    for i in 0..d.loader.files.len() {
+        let file = d.loader.files[i]
+        let active = false
+        for slot in 0..4 {
+            if d.loader.live.binding[slot] != i + 1 { continue }
+            let state = task_info(d.board, slot).state
+            if state == 0 || state == REAPED { continue }
+            rows.push("${file.name} pid=${slot + 1} loaded=${d.loader.live.birth[slot]}")
+            active = true
+        }
+        if !active { rows.push("${file.name} waiting words=${file.image.words.len()}") }
+    }
+    std.text.join(rows, "\n")
+}

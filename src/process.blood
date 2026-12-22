@@ -116,6 +116,7 @@ fn process_source() -> str {
         bne clear_last
     child_ready:
         li r0, READY
+    publish_child:
         st r0, r4, STATE
         ld r0, r4, PID
         jmp respond

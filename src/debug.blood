@@ -1,11 +1,12 @@
 namespace firefly
 
-pub struct Checkpoint { board: Machine, skip_break: bool }
+pub struct Checkpoint { board: Machine, skip_break: bool, live: LiveMaps }
 
 pub struct Debugger {
     board: Machine
     image: Image
     programs: Vec<Image> = []
+    loader: LoadTracker = LoadTracker {}
     trap_kind: str = ""
     trap_detail: Option<u64> = .None
     breakpoint: Option<Location> = .None
@@ -42,8 +43,12 @@ fn position(d: Debugger) -> str {
     let more = pc + 1 < size
     let imm = if more { board.ram[at + 1] } else { 0u64 }
     let item = decode(pc, board.ram[at], imm, more)
-    if pid > d.programs.len() { return "$prefix dynamic ${item.text}" }
-    let image = if pid == 0 { d.image } else { d.programs[pid - 1] }
+    let image = program_image(d, pid)
+    if pid > d.programs.len() {
+        if image.words.len() == 0 { return "$prefix dynamic ${item.text}" }
+        let binding = d.loader.live.binding[pid - 1]
+        prefix.push(" file=${d.loader.files[binding - 1].name}")
+    }
     let index = if pid == 0 { at } else { pc }
     if board.user.active && pid == 0 { prefix.push(" base=${hex4(base)}") }
     if index < image.lines.len() && image.lines[index] != 0 { prefix.push(" line=${image.lines[index]}") }
@@ -92,6 +97,7 @@ fn advance_until(mut d: Debugger, count: u64, trace: bool, single: bool, plan: W
         }
         let pid = if d.trap_kind != "" { running_pid(d) } else { 0u64 }
         step(mut d.board)
+        if d.board.bus.pc == d.loader.publish { observe_launch(d.board, mut d.loader) }
         d.spent += 1
         if pid != 0 && !d.board.user.active {
             let event = trap_report(d, pid)

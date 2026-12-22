@@ -18,7 +18,7 @@ fn wick_locals(d: Debugger, arg: str) -> str fails { Problem } {
     let active = calls[index]
     let frame = active.frame
     let cpu = active.cpu
-    let info = d.programs[pid - 1].wick
+    let info = debug_wick_image(d, pid)?.wick
     let base = USER_START + (pid - 1) * PAGE
     let rows: Vec<str> = ["#$index ${frame.name}"]
     for i in 0..frame.locals.len() {

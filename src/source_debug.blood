@@ -1,10 +1,11 @@
 namespace firefly
 
 fn debug_wick_image(d: Debugger, pid: u64) -> Image fails { Problem } {
-    if pid > d.programs.len() || d.programs[pid - 1].wick.frames.len() == 0 {
+    let image = program_image(d, pid)
+    if image.wick.frames.len() == 0 {
         fail Problem { why: "no Wick symbols for PID $pid" }
     }
-    d.programs[pid - 1]
+    image
 }
 
 fn wick_line_address(d: Debugger, pid: u64, text: str) -> u64 fails { Problem } {
@@ -118,11 +119,12 @@ fn wick_callers(d: Debugger, pid: u64) -> Vec<WickActivation> fails { Problem } 
 fn wick_stack_report(d: Debugger, arg: str) -> str fails { Problem } {
     let pid = debug_pid(d, arg)?
     let calls = wick_callers(d, pid)?
+    let image = debug_wick_image(d, pid)?
     let rows: Vec<str> = []
     for i in 0..calls.len() {
         let item = calls[i]
         let pc = item.cpu.pc
-        let line = d.programs[pid - 1].lines[pc]
+        let line = image.lines[pc]
         rows.push("#$i ${item.frame.name} line=$line pc=${hex4(pc)} sp=${hex4(item.cpu.r[6])}")
     }
     std.text.join(rows, "\n")

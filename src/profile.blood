@@ -52,11 +52,17 @@ fn account_bus(mut p: Profile, bus: Transfer) {
 }
 
 pub fn profile(mut board: Machine, limit: u64) -> Profile fails { Problem } {
+    let empty = LoadTracker {}
+    tracked_profile(mut board, limit, mut empty)?
+}
+
+fn tracked_profile(mut board: Machine, limit: u64, mut loader: LoadTracker) -> Profile fails { Problem } {
     if limit == 0 || limit > 100000 { fail Problem { why: "expected 1..100000 profile cycles" } }
     let p = Profile {}
     for i in 0..limit {
         let event = observe_cycle(mut board)
         if event.kind == 0 { break }
+        if board.bus.pc == loader.publish { observe_launch(board, mut loader) }
         p.cycles += 1
         if event.mode == MODE_USER { account_user(mut p, event) }
         else if event.kind == EVENT_IDLE { p.idle += 1 }
@@ -138,7 +144,7 @@ fn profile_text(d: Debugger, p: Profile) -> str {
 
 fn debug_profile(mut d: Debugger, count: u64) -> str fails { Problem } {
     if count > 100000 - d.spent { fail Problem { why: "profile exceeds remaining debug budget" } }
-    let p = profile(mut d.board, count)?
+    let p = tracked_profile(mut d.board, count, mut d.loader)?
     d.spent += p.cycles
     if p.cycles != 0 { d.skip_break = false }
     profile_text(d, p)

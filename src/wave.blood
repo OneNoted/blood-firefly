@@ -53,10 +53,11 @@ fn change(index: u64, value: u64) -> str {
 }
 
 pub fn wave(mut board: Machine, limit: u64) -> str fails { Problem } {
-    waveform(mut board, limit, false)?
+    let empty = LoadTracker {}
+    waveform(mut board, limit, false, mut empty)?
 }
 
-fn waveform(mut board: Machine, limit: u64, detailed: bool) -> str fails { Problem } {
+fn waveform(mut board: Machine, limit: u64, detailed: bool, mut loader: LoadTracker) -> str fails { Problem } {
     let count = if detailed { SIGNAL_IDS.len } else { 10u64 }
     if limit == 0 || limit > 4096 { fail Problem { why: "expected 1..4096 waveform cycles" } }
     let rows: Vec<str> = ["$$timescale 1 ns $$end", "$$scope module firefly $$end"]
@@ -74,6 +75,7 @@ fn waveform(mut board: Machine, limit: u64, detailed: bool) -> str fails { Probl
         let before = board.cycles
         let event = if detailed { observe_cycle(mut board) } else { step(mut board); Cycle {} }
         if board.cycles == before { break }
+        if board.bus.pc == loader.publish { observe_launch(board, mut loader) }
         let current = sample(board, event)
         let stamped = false
         for i in 0..count {

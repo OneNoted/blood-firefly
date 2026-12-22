@@ -1,0 +1,120 @@
+namespace firefly
+
+fn debug_install(parent: str, file: str, image: Image) -> Debugger fails { Problem } {
+    let d = debug_os([assemble(parent)?], 16)?
+    d.board.drive = restart_drive(install_program(format_volume(), file, image.words)?.drive)
+    map_application(mut d, file, image)?
+    d
+}
+
+fn debug_child() -> Image fails { Problem } {
+    compile_wick("""
+        fn main(arg: u16) -> u16 {
+            let count = arg + 1;
+            yield();
+            return count;
+        }
+        """)?.image
+}
+
+fn join_program() -> str {
+    "li r0, key\nli r1, 41\nsvc 22\nsvc 19\nsvc 0\nkey: .asciz \"inc\""
+}
+
+test "bind an exact disk image at publication and inspect its suspended frame" {
+    let image = debug_child()?
+    let d = debug_install(join_program(), "inc", image)?
+    let _ = inspect(mut d, "mark")?
+    let _ = inspect(mut d, "catch call 3")?
+    let first = inspect(mut d, "go")?
+    assert first.starts_with("call 3 pid=2")
+    assert inspect(mut d, "locals 2")?.contains("count:u16=42")
+    assert inspect(mut d, "source 2")?.contains("> 4     return count;")
+    assert inspect(mut d, "stack 2")?.starts_with("#0 main line=4")
+    assert inspect(mut d, "mem 2:main 1")?.starts_with("0a00")
+    assert inspect(mut d, "modules")?.contains("inc pid=2")
+    let _ = inspect(mut d, "clear")?
+    let _ = inspect(mut d, "break 2:@4")?
+    assert inspect(mut d, "go")?.contains("pid=2 file=inc line=4")
+    let _ = inspect(mut d, "clear")?
+    assert inspect(mut d, "finish 2")?.starts_with("exited pid=2 result=002a")
+    let _ = inspect(mut d, "go")?
+    assert task_info(d.board, 0).result == 42
+    assert !inspect(mut d, "modules")?.contains("pid=2")
+    let _ = inspect(mut d, "restore")?
+    assert d.loader.live.binding[1] == 0
+    let _ = inspect(mut d, "catch call 3")?
+    assert inspect(mut d, "go")? == first
+}
+
+test "reject mismatched or duplicate maps before taking any steps" {
+    let image = debug_child()?
+    let d = debug_os([assemble(join_program())?], 16)?
+    d.board.drive = install_program(format_volume(), "inc", image.words)?.drive
+    let other = image.clone()
+    other.words[other.words.len() - 1] = 77
+    let why = try { map_application(mut d, "inc", other)?; "" } catch { Problem { why } => why }
+    assert why.contains("does not match")
+    assert d.loader.files.len() == 0
+    map_application(mut d, "inc", image)?
+    let duplicate = try { map_application(mut d, "inc", image)?; "" } catch { Problem { why } => why }
+    assert duplicate.contains("duplicate")
+    assert d.loader.files.len() == 1
+    assert d.board.cycles == 0
+}
+
+test "revalidate loaded words when an application changes between registration and launch" {
+    let image = debug_child()?
+    let d = debug_install(join_program(), "inc", image)?
+    let replacement = image.clone()
+    replacement.words[replacement.words.len() - 1] = 0
+    d.board.drive = install_program(d.board.drive, "inc", replacement.words)?.drive
+    let _ = inspect(mut d, "catch call 3")?
+    assert inspect(mut d, "go")?.starts_with("call 3 pid=2")
+    assert d.loader.live.binding[1] == 0
+    assert debug_error(mut d, "locals 2").contains("no Wick symbols")
+    let _ = inspect(mut d, "clear")?
+    let _ = inspect(mut d, "go")?
+    assert task_info(d.board, 1).result == FAULT_PRIVILEGE
+}
+
+test "a memory spawn with identical code cannot inherit a disk binding" {
+    let image = assemble("pause: svc 3\nsvc 0")?
+    let parent = """
+        li r0, key
+        svc 22
+        svc 19
+        li r0, copy
+        li r1, 2
+        svc 18
+        svc 19
+        svc 0
+    key: .asciz "first"
+    copy: svc 3
+        svc 0
+    """
+    let d = debug_install(parent, "first", image)?
+    let _ = inspect(mut d, "catch call 3")?
+    assert inspect(mut d, "go")?.starts_with("call 3 pid=2")
+    let start = d.loader.live.birth[1]
+    assert inspect(mut d, "mem 2:pause 1")? == "0a00  0103"
+    assert inspect(mut d, "go")?.starts_with("call 3 pid=2")
+    assert debug_error(mut d, "mem 2:pause 1") != ""
+    assert d.loader.live.birth[1] > start
+    assert d.loader.live.binding[1] == 0
+}
+
+test "profile and waveform advance the loader just like stepping" {
+    let image = debug_child()?
+    let d = debug_install(join_program(), "inc", image)?
+    let _ = inspect(mut d, "break publish_child")?
+    let _ = inspect(mut d, "go")?
+    let _ = inspect(mut d, "mark")?
+    assert d.loader.live.binding[1] == 0
+    for cmd in ["vcd 1", "profile 1", "step"] {
+        let _ = inspect(mut d, "restore")?
+        let _ = inspect(mut d, cmd)?
+        assert d.loader.live.binding[1] == 1
+        assert inspect(mut d, "source 2:1")?.starts_with("> 1 fn main")
+    }
+}

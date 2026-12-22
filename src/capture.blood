@@ -48,7 +48,7 @@ pub fn observe_cycle(mut board: Machine) -> Cycle {
 fn debug_capture(mut d: Debugger, count: u64) -> str fails { Problem } {
     if count > 100000 - d.spent { fail Problem { why: "capture exceeds remaining debug budget" } }
     let start = d.board.cycles
-    let text = waveform(mut d.board, count, true)?
+    let text = waveform(mut d.board, count, true, mut d.loader)?
     d.spent += d.board.cycles - start
     if d.board.cycles != start { d.skip_break = false }
     text

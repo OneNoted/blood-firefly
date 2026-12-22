@@ -5,6 +5,7 @@ pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
     if command == "attach" { attach(mut d.board.serial); return "attached" }
     if command == "eof" { disconnect(mut d.board.serial); return "disconnected" }
     if command == "where" { return position(d) }
+    if command == "modules" && d.programs.len() != 0 { return mapped_files(d) }
     if command == "tasks" && d.programs.len() != 0 { return task_table(d.board) }
     if command == "regs" { return registers(d.board.cpu) }
     if command == "analog" { return analog_status(d.board.analog) }
@@ -21,12 +22,13 @@ pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
         return "cleared"
     }
     if command == "mark" {
-        d.checkpoint = .Some { value: Checkpoint { board: d.board.clone(), skip_break: d.skip_break } }
+        d.checkpoint = .Some { value: Checkpoint { board: d.board.clone(), skip_break: d.skip_break, live: d.loader.live.clone() } }
         return "saved ${position(d)}"
     }
     if command == "restore" {
         let saved = d.checkpoint ?? fail Problem { why: "no checkpoint" }
         d.board = saved.board.clone()
+        d.loader.live = saved.live.clone()
         d.skip_break = saved.skip_break
         return "restored ${position(d)}"
     }
