@@ -8,10 +8,7 @@ struct FileSource {
 fn request_symbols(mut sources: Vec<FileSource>, args: Vec<str>, i: u64) fails { Problem } {
     if i + 2 >= args.len() || args[i+2] == "" { fail Problem { why: "expected --symbols NAME FILE" } }
     let name = args[i + 1]
-    if name.len == 0 || name.len > 6 { fail Problem { why: "expected a file name of 1..6 characters" } }
-    for j in 0..name.len {
-        if name.byte(j) < 33 || name.byte(j) > 126 { fail Problem { why: "invalid symbol file name" } }
-    }
+    validate_file_name(name)?
     for source in sources {
         if source.name == name { fail Problem { why: "duplicate symbols for $name" } }
     }

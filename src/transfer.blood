@@ -1,0 +1,100 @@
+namespace firefly
+
+const TRANSFER_KEY: u64 = 16
+const TRANSFER_DATA: u64 = PAGE - FILE_WORDS
+
+fn validate_file_name(name: str) fails { Problem } {
+    if name.len == 0 || name.len > 6 { fail Problem { why: "expected a file name of 1..6 characters" } }
+    for i in 0..name.len {
+        if name.byte(i) < 33 || name.byte(i) > 126 { fail Problem { why: "invalid file name" } }
+    }
+}
+
+fn transfer_board(disk: Drive, name: str, service: u64, size: u64) -> Machine fails { Problem } {
+    validate_file_name(name)?
+    let task = assemble("""
+        li r0, $TRANSFER_KEY
+        li r1, $TRANSFER_DATA
+        li r2, $size
+        svc $service
+        svc 0
+    """)?
+    let board = boot_os([move task], 32)?
+    board.drive = restart_drive(disk)
+    for i in 0..name.len { board.ram[USER_START + TRANSFER_KEY + i] = name.byte(i).to_u64() }
+    board
+}
+
+fn perform_transfer(mut board: Machine, name: str) -> u64 fails { Problem } {
+    run(mut board, 20000)
+    if os_status(board) != 0u8 { fail Problem { why: "file transfer did not exit cleanly" } }
+    let result = task_info(board, 0).result
+    if result == 65534 { fail Problem { why: "no file named $name" } }
+    if result == 65533 { fail Problem { why: "disk full" } }
+    if result == 65530 { fail Problem { why: "disk write protected" } }
+    if result > FILE_WORDS { fail Problem { why: "transfer failed: ${hex4(result)}" } }
+    result
+}
+
+fn read_transfer(disk: Drive, name: str) -> Machine fails { Problem } {
+    let _ = catalog(disk)?
+    let board = transfer_board(disk, name, 20, FILE_WORDS)?
+    let _ = perform_transfer(mut board, name)?
+    board
+}
+
+pub fn export_file(disk: Drive, name: str) -> Vec<u64> fails { Problem } {
+    let board = read_transfer(disk, name)?
+    let length = task_info(board, 0).result
+    let words: Vec<u64> = []
+    for i in 0..length { words.push(board.ram[USER_START + TRANSFER_DATA + i]) }
+    words
+}
+
+fn check_file_data(words: Vec<u64>) fails { Problem } {
+    if words.len() > FILE_WORDS { fail Problem { why: "expected at most 448 file words" } }
+    if words.len() != 0 { check_words(words)? }
+}
+
+fn write_transfer(disk: Drive, name: str, words: Vec<u64>) -> Machine fails { Problem } {
+    check_file_data(words)?
+    let service = if words.len() <= SECTOR_WORDS { 16u64 } else { 21u64 }
+    let board = transfer_board(disk, name, service, words.len())?
+    for i in 0..words.len() { board.ram[USER_START + TRANSFER_DATA + i] = words[i] }
+    let count = perform_transfer(mut board, name)?
+    if count != words.len() { fail Problem { why: "incomplete file transfer" } }
+    board
+}
+
+pub fn import_file(disk: Drive, name: str, words: Vec<u64>, replace: bool) -> Machine fails { Problem } {
+    let dir = catalog(disk)?
+    for file in dir.files {
+        if file.name == name && !replace { fail Problem { why: "$name already exists, use --replace" } }
+    }
+    write_transfer(disk, name, words)?
+}
+
+pub fn transfer_words(bytes: [u8], wide: bool) -> Vec<u64> fails { Problem } {
+    let size = if wide { 2u64 } else { 1u64 }
+    if bytes.len > FILE_WORDS * size { fail Problem { why: "input exceeds 448 file words" } }
+    if bytes.len % size != 0 { fail Problem { why: "word input requires an even byte count" } }
+    let words: Vec<u64> = []
+    for i in 0..bytes.len/size {
+        let word = bytes[i * size].to_u64()
+        if wide { word += bytes[i * size + 1].to_u64() << 8 }
+        words.push(word)
+    }
+    words
+}
+
+pub fn transfer_bytes(words: Vec<u64>, wide: bool) -> Vec<u8> fails { Problem } {
+    check_file_data(words)?
+    let bytes: Vec<u8> = []
+    for i in 0..words.len() {
+        let word = words[i]
+        if !wide && word > 255 { fail Problem { why: "word $i exceeds 8 bits, use --words" } }
+        bytes.push((word & 255).to_u8())
+        if wide { bytes.push((word >> 8).to_u8()) }
+    }
+    bytes
+}

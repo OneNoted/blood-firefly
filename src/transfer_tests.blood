@@ -1,0 +1,86 @@
+namespace firefly
+
+test "guest imports and exports arbitrary 16-bit words through the whole task window" {
+    let words: Vec<u64> = []
+    for i in 0..448 { words.push((i * 331 + 12345) & 65535) }
+    let board = import_file(format_volume(), "a,;\"$!", words, false)?
+    assert board.drive.writes == 8
+    assert board.drive.reads == 2
+    assert catalog(board.drive)?.used == 7
+    let disk = board.drive
+    disk.read_only = true
+    let loaded = read_transfer(disk, "a,;\"$!")?
+    assert task_info(loaded, 0).result == 448
+    assert loaded.drive.reads == 16
+    assert loaded.drive.writes == 0
+    assert same_media(loaded.drive, disk)
+    for i in 0..448 { assert loaded.ram[USER_START + 64 + i] == words[i] }
+    let empty: Vec<u64> = []
+    let denied = try { let _ = import_file(disk, "a,;\"$!", empty, true)?; "" } catch { Problem { why } => why }
+    assert denied == "disk write protected"
+}
+
+test "transfer through scattered sectors and truncate only with replacement enabled" {
+    let disk = fragmented_volume()
+    let words = export_file(disk, "x")?
+    assert words.len() == 130
+    assert words[0] == APP_MAGIC
+    assert words[1] == 128
+    for i in 4..130 { assert words[i] == i }
+    let refused = try { let _ = import_file(disk, "x", [], false)?; "" } catch { Problem { why } => why }
+    assert refused.contains("already exists")
+    let board = import_file(disk, "x", [], true)?
+    assert board.drive.writes == 2
+    assert catalog(board.drive)?.used == 1
+    assert export_file(board.drive, "x")?.len() == 0
+    assert read_application(disk, "x")?.len() == 128
+    let missing = try { let _ = export_file(disk, "other")?; "" } catch { Problem { why } => why }
+    assert missing == "no file named other"
+}
+
+test "keep bytes literal and require an explicit word representation for wide data" {
+    let bytes: Vec<u8> = [0u8, 255u8, 195u8, 165u8, 10u8, 13u8]
+    for wide in [false, true] {
+        let words = transfer_words(bytes.view_of(), wide)?
+        if wide {
+            assert words.len() == 3
+            assert words[0] == 0xff00
+            assert words[1] == 0xa5c3
+            assert words[2] == 0x0d0a
+        } else {
+            assert words.len() == 6
+            assert words[1] == 255
+        }
+        let result = transfer_bytes(words, wide)?
+        for i in 0..6 { assert result[i] == bytes[i] }
+    }
+    let odd = try { let _ = transfer_words("abc".bytes(), true)?; "" } catch { Problem { why } => why }
+    assert odd.contains("even")
+    let high = try { let _ = transfer_bytes([0, 256], false)?; "" } catch { Problem { why } => why }
+    assert high.contains("word 1")
+    let invalid = try { let _ = transfer_bytes([65536], true)?; "" } catch { Problem { why } => why }
+    assert invalid.contains("16 bits")
+}
+
+test "reject transfer data and names before any machine work" {
+    let disk = format_volume()
+    for name in ["", "a b", "abcdefg", "å"] {
+        let invalid = try { let _ = import_file(disk, name, [1], false)?; false } catch { Problem { .. } => true }
+        assert invalid
+    }
+    let words: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    for i in 0..449 {
+        words.push(i)
+        bytes.push(0u8)
+        bytes.push(0u8)
+    }
+    let large = try { let _ = import_file(disk, "x", words, false)?; "" } catch { Problem { why } => why }
+    assert large.contains("448")
+    for mode in [false, true] {
+        let why = try { let _ = transfer_words(bytes.view_of(), mode)?; "" } catch { Problem { why } => why }
+        assert why.contains("448")
+    }
+    let word = try { let _ = import_file(disk, "x", [65536], false)?; "" } catch { Problem { why } => why }
+    assert word.contains("16 bits")
+}
