@@ -67,7 +67,7 @@ fn wick_declare(mut m: WModule) fails { Problem } {
     for i in 0..m.functions.len() {
         let f = m.functions[i]
         let name = f.name.text
-        if wick_reserved(name) { fail wick_problem(f.name, "reserved function name $name") }
+        if wick_reserved(name) || name.starts_with("__w") { fail wick_problem(f.name, "reserved function name $name") }
         if names.contains(name) { fail wick_problem(f.name, "duplicate function $name") }
         names.push(name.clone())
         if f.result != "void" && !wick_scalar(f.result) { fail wick_problem(f.name, "unknown type ${f.result}") }

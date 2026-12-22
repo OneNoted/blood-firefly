@@ -1,0 +1,139 @@
+namespace firefly
+
+fn w_assign(m: WModule, mut g: WGen, n: WNode) fails { Problem } {
+    let binding = if n.kind == "assign" { m.nodes[n.args[0]].binding } else { n.binding }
+    let local = g.fun.locals[binding]
+    if local.known { return }
+    let id = n.args[n.args.len() - 1]
+    let expr = m.nodes[id]
+    if local.slot < 3 {
+        let reg = local.slot + 3
+        if w_leaf(expr) { w_load(mut g, expr, reg); return }
+        if expr.kind == "binary" && wick_integer(expr.ty) && expr.at.text != "/" && expr.at.text != "%" {
+            let lhs = m.nodes[expr.args[0]]
+            let rhs = m.nodes[expr.args[1]]
+            if lhs.kind == "name" && lhs.binding == binding && w_leaf(rhs) {
+                let op = w_alu(expr.at.text, expr.ty == "i16")?
+                w_operand(mut g, op, reg, rhs)
+                return
+            }
+        }
+        w_expr(m, mut g, id)?
+        w_move(mut g, reg, 0)
+    } else {
+        w_expr(m, mut g, id)?
+        w_line(mut g.out, "st r0, r6, ${local.slot - 3}")
+    }
+}
+
+fn w_if(m: WModule, mut g: WGen, n: WNode) fails { Problem } {
+    let cond = m.nodes[n.args[0]]
+    if cond.known {
+        if cond.value != 0 { w_stmt(m, mut g, n.args[1])? }
+        else if n.args.len() == 3 { w_stmt(m, mut g, n.args[2])? }
+        return
+    }
+    let no = w_label(mut g.out)
+    w_condition(m, mut g, n.args[0], no, false)?
+    w_stmt(m, mut g, n.args[1])?
+    if n.args.len() == 3 {
+        let done = w_label(mut g.out)
+        w_line(mut g.out, "jmp $done")
+        w_line(mut g.out, "$no:")
+        w_stmt(m, mut g, n.args[2])?
+        w_line(mut g.out, "$done:")
+    } else { w_line(mut g.out, "$no:") }
+}
+
+fn w_loop(m: WModule, mut g: WGen, n: WNode) fails { Problem } {
+    let cond = m.nodes[n.args[0]]
+    if cond.known && cond.value == 0 { return }
+    let again = g.again.clone()
+    let leave = g.leave.clone()
+    g.again = w_label(mut g.out)
+    g.leave = w_label(mut g.out)
+    w_line(mut g.out, "${g.again}:")
+    let target = g.leave.clone()
+    w_condition(m, mut g, n.args[0], target, false)?
+    w_stmt(m, mut g, n.args[1])?
+    w_line(mut g.out, "jmp ${g.again}")
+    w_line(mut g.out, "${g.leave}:")
+    g.again = again
+    g.leave = leave
+}
+
+fn w_stmt(m: WModule, mut g: WGen, id: u64) fails { Problem } {
+    let n = m.nodes[id]
+    g.out.line = n.at.line
+    if g.out.rows.len() > 1536 { fail wick_problem(n.at, "program exceeds 512-word task page") }
+    if n.kind == "block" {
+        for child in n.args { w_stmt(m, mut g, child)? }
+    } else if n.kind == "if" { w_if(m, mut g, n)? }
+    else if n.kind == "while" { w_loop(m, mut g, n)? }
+    else if n.kind == "break" { w_line(mut g.out, "jmp ${g.leave}") }
+    else if n.kind == "continue" { w_line(mut g.out, "jmp ${g.again}") }
+    else if n.kind == "return" {
+        if n.args.len() == 1 { w_expr(m, mut g, n.args[0])? }
+        g.out.line = n.at.line
+        if g.epilogue == "" { w_line(mut g.out, "svc 0") }
+        else { w_line(mut g.out, "jmp ${g.epilogue}") }
+    } else if n.kind == "eval" { w_expr(m, mut g, n.args[0])? }
+    else { w_assign(m, mut g, n)? }
+}
+
+fn w_generate_function(m: WModule, mut g: WGen, id: u64) -> WAssembly fails { Problem } {
+    let f = m.functions[id]
+    let main = id == m.entry
+    g.fun = f
+    g.temp = 0
+    g.peak = 0
+    g.linked = false
+    g.out.rows = []
+    g.epilogue = if main { "" } else { w_label(mut g.out) }
+    w_stmt(m, mut g, f.body)?
+    if g.temp != 0 { fail wick_problem(f.name, "unbalanced expression stack") }
+    let a = WAssembly { line: f.name.line }
+    w_line(mut a, "${f.name.text}:")
+    let saved = if main { 0u64 } else if f.slots < 3 { f.slots } else { 3u64 }
+    let spills = if f.slots > 3 { f.slots - 3 } else { 0u64 }
+    let link = !main && g.linked
+    if link { w_line(mut a, "push r7") }
+    for i in 0..saved { w_line(mut a, "push r${i + 3}") }
+    if spills > 0 { w_line(mut a, "addi r6, -$spills") }
+    for i in 0..f.params.len() { w_line(mut a, "mov r${i + 3}, r$i") }
+    for i in 0..g.out.rows.len() {
+        let row = g.out.rows[i]
+        if i + 1 == g.out.rows.len() && row.text == "jmp ${g.epilogue}" { continue }
+        a.rows.push(row)
+    }
+    if !main {
+        w_line(mut a, "${g.epilogue}:")
+        if spills > 0 { w_line(mut a, "addi r6, $spills") }
+        for i in 0..saved { w_line(mut a, "pop r${saved + 2 - i}") }
+        if link { w_line(mut a, "pop r7") }
+        w_line(mut a, "ret")
+    }
+    g.depths[id] = saved + spills + g.peak
+    if link { g.depths[id] += 1 }
+    a
+}
+
+pub fn compile_wick(source: str) -> WickProgram fails { Problem } {
+    let m = wick_analyze(source)?
+    wick_fold(mut m)?
+    let g = WGen { fun: m.functions[m.entry] }
+    let functions: Vec<WAssembly> = []
+    for i in 0..m.functions.len() { functions.push(WAssembly {}) }
+    for id in m.order {
+        if m.functions[id].live { functions[id] = w_generate_function(m, mut g, id)? }
+    }
+    let linked = functions[m.entry].clone()
+    for i in 0..functions.len() {
+        if i != m.entry {
+            for row in functions[i].rows { linked.rows.push(row) }
+        }
+    }
+    if g.divide { w_division(mut linked) }
+    w_text_data(mut linked, g.strings)?
+    wick_link(linked, g.depths[m.entry])?
+}
