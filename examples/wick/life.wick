@@ -1,0 +1,53 @@
+buffer cells[8];
+buffer frame[8];
+
+fn main() -> u16 {
+    let size = read_file("life", cells);
+    if size == 65534 {
+        frame[0] = 64;
+        frame[1] = 32;
+        frame[2] = 224;
+    } else {
+        if size != 8 { return 1; }
+        var y = 0;
+        while y < 8 {
+            if cells[y] > 255 { return 2; }
+            frame[y] = evolve(cells[(y + 7) & 7], cells[y], cells[(y + 1) & 7]);
+            y = y + 1;
+        }
+    }
+    let saved = put_file("life", frame, 8);
+    if saved != 8 { return saved; }
+    return scan(frame);
+}
+
+fn west(row: u16) -> u16 {
+    return ((row << 1) | (row >> 7)) & 255;
+}
+
+fn east(row: u16) -> u16 {
+    return (row >> 1) | ((row & 1) << 7);
+}
+
+fn parity(row: u16) -> u16 {
+    return west(row) ^ row ^ east(row);
+}
+
+fn majority(row: u16) -> u16 {
+    let a = west(row);
+    let b = east(row);
+    return (a & b) | (row & (a ^ b));
+}
+
+fn evolve(top: u16, row: u16, bottom: u16) -> u16 {
+    let a = parity(top);
+    let b = west(row) ^ east(row);
+    let c = parity(bottom);
+    let odd = a ^ b ^ c;
+    let carry = (a & b) | (c & (a ^ b));
+    let p = majority(top);
+    let q = west(row) & east(row);
+    let r = majority(bottom);
+    let two = (p ^ q ^ r ^ carry) & ~((p & q) | (r & carry));
+    return two & (odd | row);
+}
