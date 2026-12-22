@@ -143,7 +143,7 @@ mise run run -- list examples/wick/slots.wick
 mise run run -- debug-os --input abc examples/wick/stream.wick examples/wick/meter.wick -- 'break 2:decimal' go 'regs 2' clear go uart
 ```
 
-The [debugger](debug.md) stops in PID 2 at the start of `decimal`. Listings and debug positions show original source lines. Shared runtime instructions are marked `[runtime]` in listings. Assembly exported by `compile` retains function names. Reassembling the text assigns assembly line numbers.
+The [debugger](debug.md#following-wick-source) stops in PID 2 at the start of `decimal`. To inspect caller locals, use `stack 2` and `locals 2 1`. Append `-i` to enter the debugger at the end of a command list. Listings and debug positions show original source lines. Shared runtime instructions are marked `[runtime]` in listings. Assembly exported by `compile` retains function names. Reassembling the text assigns assembly line numbers.
 
 The calling convention uses r0 through r2 for arguments and scratch values, r0 for the result, r3 through r5 for preserved local slots, r6 for the descending stack and r7 for the link. Further locals spill to the stack. The compiler includes each callee's maximum stack use at its call sites. It emits short conditional branches where possible and widens distant transfers by inverting the condition over a jump. Constant expressions fold according to guest arithmetic. Text literals with identical spellings share storage.
 

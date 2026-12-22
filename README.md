@@ -97,7 +97,7 @@ mise run run -- debug-os --quantum 3 examples/os/duet.ff -- 'profile 6000' tasks
 mise run run -- debug-os examples/os/boots.ff -- 'catch call 16' go 'vcd 2000' > write.vcd
 ```
 
-The [debugger](docs/debug.md) can trace machine cycles, catch traps, inspect saved registers and replay a checkpoint including peripheral state. Profile an interval to find the busiest instructions or export a waveform starting at a selected system call.
+The [debugger](docs/debug.md) can trace machine cycles, catch traps, inspect saved registers and replay a checkpoint including peripheral state. Append `-i` for a terminal session. With Wick tasks you can also [step by source line](docs/debug.md#following-wick-source), inspect typed locals and read caller frames. Profile an interval to find the busiest instructions or export a waveform starting at a selected system call.
 
 ## Drive the board
 
@@ -116,4 +116,4 @@ The [device guide](docs/devices.md) covers the serial port, interrupt controller
 
 The Wick suite compares both constant-folded expressions and runtime computations with host integers, then runs the same code from source, system images and guest files.
 
-Read the release notes for [v0.9.0](docs/releases/v0.9.0.md), [v0.8.0](docs/releases/v0.8.0.md), [v0.7.0](docs/releases/v0.7.0.md), [v0.6.0](docs/releases/v0.6.0.md), [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
+Read the release notes for [v0.10.0](docs/releases/v0.10.0.md), [v0.9.0](docs/releases/v0.9.0.md), [v0.8.0](docs/releases/v0.8.0.md), [v0.7.0](docs/releases/v0.7.0.md), [v0.6.0](docs/releases/v0.6.0.md), [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).

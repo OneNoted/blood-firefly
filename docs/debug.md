@@ -1,4 +1,4 @@
-# Scripted debugger
+# Debugger
 
 ```sh
 mise run run -- debug examples/sort.ff 'break shift' go 'watch data+1' go regs 'mem data 8'
@@ -32,7 +32,44 @@ Use decimal or 0x-prefixed addresses, labels or simple expressions such as `data
 
 The session keeps one breakpoint and one watch. Setting another of the same kind replaces it. Continuing from a breakpoint allows the stopped instruction to execute once. The plain `watch ADDRESS` form compares values, so writing an unchanged word does not stop execution. Restoring recovers RAM, CPU state, serial queues, timer, display and complete disk state, while retaining the current breakpoint and watch settings.
 
-Each invocation accepts up to 64 commands and 100000 steps total, including replays. A guest fault returns status 1 if the session ends on it. A deliberate pause or budget boundary in the debugger is a successful inspection.
+Each invocation accepts up to 64 command arguments and 100000 steps total, including replays. A guest fault returns status 1 if the session ends on it. A deliberate pause or budget boundary in the debugger is a successful inspection.
+
+## Live sessions
+
+Append `-i` to a bare, OS or shell debug command. The debugger runs any earlier command arguments and continues from that exact machine state. A terminal shows a `debug>` prompt. A pipe receives only command output. Use `help` for the command list and `quit` or end of input to stop.
+
+```sh
+mise run run -- debug examples/sort.ff 'break shift' go -i
+mise run run -- debug-shell attach -i
+```
+
+`attach` makes a read from an empty serial queue stall until you provide more input. At the second prompt, try `go`, `line sum 2 3`, `go` and `uart`. The guest waits for another command after printing 5. Use `eof` and `go` to let the shell finish. Guest input goes through `feed TEXT` or `line TEXT`. The debugger does not automatically forward its own command stream.
+
+Input accepts LF, CR or CRLF and a final line without a terminator. Up to 256 additional commands can be read, with a 1024-byte line limit and 64 KiB total. Errors print on standard error. The session continues after malformed input or a command error. A pipe with any such error ends with status 2. Run `vcd` as the final command argument in a separate scripted invocation to keep the export stream clean.
+
+## Following Wick source
+
+```sh
+mise run run -- debug-os --input abc examples/wick/stream.wick examples/wick/meter.wick -- 'break 2:@15' go clear mark 'into 2' 'stack 2' 'locals 2 1' 'finish 2' restore 'next 2' 'source 2'
+```
+
+This stops at the first call of `decimal`. After entering the function you can inspect its caller and step out. Replaying with `next` steps over the same call.
+
+| Command | Effect |
+| --- | --- |
+| `break PID:@LINE` | Stop at the first executable instruction attributed to that source line |
+| `source PID[:LINE]` | Show the current or selected line with up to two neighbors in each direction |
+| `stack PID` | Show the current frame and its callers, with call sites and stack pointers |
+| `locals PID [DEPTH]` | Inspect visible typed variables at depth zero or in a caller |
+| `into PID [N]` | Advance to another source line, entering user functions |
+| `next PID [N]` | Advance to another source line in this function or a caller |
+| `finish PID [N]` | Continue until execution reaches a caller or the task exits |
+
+Before boot, `into` and `next` stop at the first body instruction for the requested PID. Source steps skip function setup, return sequences and shared runtime code. They also stop when a loop reaches the same instruction again. Each step runs up to N machine cycles, default 10000. It follows the selected PID through other tasks' dispatches and kernel execution. Any active breakpoint, trap or watch can stop the machine first.
+
+Frame zero is the current function. Caller locations identify the instructions that called the next frame. Values show their declared types and current locations as registers, constants or hexadecimal logical stack addresses. Registers are reconstructed across saved links, including while a task is suspended. A changed instruction, an invalid return site or an inconsistent stack pointer can prevent a stack walk.
+
+Only `.wick` files loaded into `debug-os` retain typed symbols. Generated assembly has its own instruction lines. A declaration folded away by the compiler may have no executable instruction for a breakpoint. Use `list FILE` to find available lines and `break PID:FUNCTION` to stop at the entry before any setup.
 
 ## Debugging the operating system
 
