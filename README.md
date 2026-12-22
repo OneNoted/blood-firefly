@@ -16,6 +16,16 @@ This loads 3 into r0, subtracts 1, branches back while the result is nonzero and
 
 Supply one to four hexadecimal digits per word and a decimal budget from 1 to 100000. The process exits with 0 on halt, 1 on a machine fault, 2 on invalid input and 3 when the budget expires. See the [instruction set](docs/isa.md) to encode other programs.
 
+## Compile a guest program
+
+```sh
+mise run run -- check examples/wick/slots.wick
+mise run run -- compile examples/wick/slots.wick
+mise run run -- os 20000 --input 'one two three' examples/wick/stream.wick examples/wick/meter.wick
+```
+
+[Wick](docs/wick.md) is a statically typed language for Firefly tasks. Its compiler emits ordinary assembly, computes stack requirements and keeps source locations for the debugger. The two example tasks use a mailbox to count newlines, words and bytes. Expect `0 3 13`.
+
 ## Use the shell
 
 ```sh
@@ -104,4 +114,6 @@ The [device guide](docs/devices.md) covers the serial port, interrupt controller
 
 `mise run test` checks the package and runs the native Blood tests. With Python 3 installed, `mise run oracle` compares ALU results, flags, division and branch conditions against independent arithmetic, round-trips example images and checks exit statuses. It also reconstructs display frames, serial traffic and interrupt timing from VCD transitions, models scheduling, exercises the shell and debugger and checks complete disk images byte for byte. The application suite follows a nested child through its lifetime and checks saved and displayed cellular automaton rows.
 
-Read the release notes for [v0.7.0](docs/releases/v0.7.0.md), [v0.6.0](docs/releases/v0.6.0.md), [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
+The Wick suite compares both constant-folded expressions and runtime computations with host integers, then runs the same code from source, system images and guest files.
+
+Read the release notes for [v0.8.0](docs/releases/v0.8.0.md), [v0.7.0](docs/releases/v0.7.0.md), [v0.6.0](docs/releases/v0.6.0.md), [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
