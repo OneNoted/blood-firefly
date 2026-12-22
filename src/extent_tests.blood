@@ -1,0 +1,80 @@
+namespace firefly
+
+fn fragmented_volume() -> Drive {
+    let disk = format_volume()
+    let sectors: Vec<u64> = [8, 3, 12]
+    let slots: Vec<u64> = [3, 0, 5]
+    for i in 0..3 {
+        let start = 2 + 8 * slots[i]
+        let payload = 64 * sectors[i]
+        let length = if i == 2 { 2u64 } else { 64u64 }
+        disk.media[start] = if i == 0 { 120u64 } else { 259u64 }
+        disk.media[start + 6] = if i == 0 { 130u64 } else { length | ((sectors[i] & 1) << 15) }
+        for j in 0..length { disk.media[payload + j] = 64 * i + j }
+        if i == 0 {
+            disk.media[payload] = APP_MAGIC
+            disk.media[payload + 1] = 128
+            disk.media[payload + 2] = 0x3001
+            disk.media[payload + 3] = 0x0100
+        }
+        disk.media[start + 7] = word_sum(disk, payload, length)
+    }
+    seal_catalog(mut disk, 0)
+    disk
+}
+
+test "fragmented files start at the name then visit tails in ascending slot order" {
+    let disk = fragmented_volume()
+    let directory = catalog(disk)?
+    assert directory.files.len() == 1
+    assert directory.used == 3
+    assert describe_volume(directory).contains("slots=3/7")
+    let x = directory.files[0]
+    assert x.name == "x"
+    assert x.length == 130
+    assert x.sector == 8
+    assert x.tails.len() == 2
+    assert x.tails[0] == 3
+    assert x.tails[1] == 12
+    let words = read_application(disk, "x")?
+    assert words.len() == 128
+    assert words[0] == 0x3001
+    assert words[1] == 0x0100
+    for i in 2..128 { assert words[i] == i + 2 }
+}
+
+test "fragment validation rejects orphaned, overlong and truncated chains" {
+    for index in [2, 3, 8, 9, 26, 32, 42, 43, 48, 49] {
+        let disk = fragmented_volume()
+        if index == 26 { disk.media[index] = 0 } else { disk.media[index] += 1 }
+        seal_catalog(mut disk, 0)
+        assert volume_error(disk) != ""
+    }
+    let disk = fragmented_volume()
+    disk.media[10] = 259
+    disk.media[16] = 64
+    seal_catalog(mut disk, 0)
+    assert volume_error(disk) != ""
+    let orphan = format_volume()
+    orphan.media[2] = 256
+    orphan.media[8] = 1
+    seal_catalog(mut orphan, 0)
+    assert volume_error(orphan) != ""
+}
+
+test "recovery copies the selected sectors and never stitches across generations" {
+    let disk = fragmented_volume()
+    disk.media[128] = 1234
+    let rebuilt = recover_volume(disk)?
+    assert rebuilt.media[128] == 0
+    assert rebuilt.media[192] == 64
+    assert rebuilt.media[769] == 129
+    assert read_application(rebuilt, "x")?.len() == 128
+    for index in [512, 575, 192, 255, 768, 770] {
+        let damaged = disk.clone()
+        damaged.media[index] += 1
+        assert volume_error(damaged) != ""
+        let previous = recover_volume(damaged)?
+        assert catalog(previous)?.files.len() == 0
+    }
+}

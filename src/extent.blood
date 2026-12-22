@@ -1,0 +1,57 @@
+namespace firefly
+
+pub const FILE_WORDS: u64 = 448
+const TAIL_TAG: u64 = 256
+
+fn extent_words(remaining: u64) -> u64 {
+    if remaining < SECTOR_WORDS { remaining } else { SECTOR_WORDS }
+}
+
+fn extent_sector(disk: Drive, catalog_start: u64, slot: u64, count: u64, name: str) -> u64 fails { Problem } {
+    let entry = catalog_start + 2 + 8 * slot
+    let sector = 2 + slot * 2 + (disk.media[entry + 6] >> 15)
+    let base = sector * SECTOR_WORDS
+    if word_sum(disk, base, count) != disk.media[entry + 7] {
+        fail Problem { why: "data checksum for $name" }
+    }
+    for i in count..SECTOR_WORDS {
+        if disk.media[base + i] != 0 { fail Problem { why: "data padding for $name" } }
+    }
+    sector
+}
+
+fn read_extents(disk: Drive, start: u64, name: str, slot: u64, length: u64) -> FileEntry fails { Problem } {
+    if length > FILE_WORDS { fail Problem { why: "invalid length for $name" } }
+    let head = extent_words(length)
+    let sector = extent_sector(disk, start, slot, head, name)?
+    let file = FileEntry { name, slot, sector, length }
+    let remaining = length - head
+    for part in 0..FILE_SLOTS {
+        let entry = start + 2 + 8 * part
+        if disk.media[entry] != TAIL_TAG + slot { continue }
+        let count = extent_words(remaining)
+        if count == 0 || (disk.media[entry + 6] & 32767) != count {
+            fail Problem { why: "invalid extent length for $name" }
+        }
+        let next = extent_sector(disk, start, part, count, name)?
+        file.tails.push(next)
+        remaining -= count
+    }
+    if remaining != 0 { fail Problem { why: "missing extent for $name" } }
+    file
+}
+
+fn check_owner(disk: Drive, start: u64, entry: u64) fails { Problem } {
+    let owner = disk.media[entry] - TAIL_TAG
+    if owner >= FILE_SLOTS { fail Problem { why: "invalid extent owner" } }
+    let first = disk.media[start + 2 + 8 * owner]
+    if first < 33 || first > 126 { fail Problem { why: "orphan extent" } }
+    for i in 1..6 {
+        if disk.media[entry + i] != 0 { fail Problem { why: "invalid extent padding" } }
+    }
+}
+
+fn extent_address(file: FileEntry, index: u64) -> u64 {
+    if index < SECTOR_WORDS { return file.sector * SECTOR_WORDS + index }
+    file.tails[index / SECTOR_WORDS - 1] * SECTOR_WORDS + index % SECTOR_WORDS
+}

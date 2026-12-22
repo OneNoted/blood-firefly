@@ -8,6 +8,7 @@ pub struct FileEntry {
     name: str
     slot: u64
     sector: u64
+    tails: Vec<u64> = []
     length: u64
 }
 
@@ -16,6 +17,7 @@ pub struct Catalog {
     generation: u64
     degraded: bool = false
     files: Vec<FileEntry> = []
+    used: u64 = 0
 }
 
 fn word_sum(disk: Drive, start: u64, count: u64) -> u64 {
@@ -74,6 +76,10 @@ fn parse_catalog(disk: Drive, active: u64) -> Catalog fails { Problem } {
     }
     for slot in 0..FILE_SLOTS {
         let index = start + 2 + slot * 8
+        if disk.media[index] >= TAIL_TAG {
+            check_owner(disk, start, index)?
+            continue
+        }
         let name = file_name(disk, index)?
         let meta = disk.media[index + 6]
         let sum = disk.media[index + 7]
@@ -85,14 +91,9 @@ fn parse_catalog(disk: Drive, active: u64) -> Catalog fails { Problem } {
             if file.name == name { fail Problem { why: "duplicate name $name" } }
         }
         let length = meta & 32767
-        if length > SECTOR_WORDS { fail Problem { why: "invalid length for $name" } }
-        let sector = 2 + 2 * slot + (meta >> 15)
-        let data = sector * SECTOR_WORDS
-        if word_sum(disk, data, length) != sum { fail Problem { why: "data checksum for $name" } }
-        for i in length..SECTOR_WORDS {
-            if disk.media[data + i] != 0 { fail Problem { why: "data padding for $name" } }
-        }
-        result.files.push(FileEntry { name: move name, slot, sector, length })
+        let file = read_extents(disk, start, name, slot, length)?
+        result.used += 1 + file.tails.len()
+        result.files.push(file)
     }
     result
 }
@@ -119,8 +120,10 @@ pub fn recover_volume(disk: Drive) -> Drive fails { Problem } {
     let directory = parse_catalog(disk, copy)?
     let result = Drive {}
     for file in directory.files {
-        let data = file.sector * SECTOR_WORDS
-        for i in 0..file.length { result.media[data + i] = disk.media[data + i] }
+        for i in 0..file.length {
+            let at = extent_address(file, i)
+            result.media[at] = disk.media[at]
+        }
     }
     for target in 0..2 {
         let start = target * SECTOR_WORDS

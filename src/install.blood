@@ -9,7 +9,7 @@ fn executable(disk: Drive, file: FileEntry) -> Vec<u64> fails { Problem } {
         fail Problem { why: "${file.name} is not an application" }
     }
     let words: Vec<u64> = []
-    for i in 2..file.length { words.push(disk.media[start + i]) }
+    for i in 2..file.length { words.push(disk.media[extent_address(file, i)]) }
     words
 }
 

@@ -42,6 +42,7 @@ fn describe_volume(directory: Catalog) -> str {
     let rows: Vec<str> = [
         "$state catalog=${directory.active} generation=${directory.generation} files=${directory.files.len()}/7",
     ]
+    if directory.used != directory.files.len() { rows[0].push(" slots=${directory.used}/7") }
     for file in directory.files {
         rows.push("slot=${file.slot} sector=${file.sector} words=${file.length} ${file.name}")
     }
