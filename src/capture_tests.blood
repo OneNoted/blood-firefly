@@ -1,0 +1,92 @@
+namespace firefly
+
+test "capture pre-execution PC and instruction alongside post-execution bus values" {
+    let board = program("li r0, 0x1234\nsta r0, 2\nhalt")?
+    let first = observe_cycle(mut board)
+    assert first.kind == EVENT_EXEC
+    assert first.pc == 0
+    assert first.word == 0x2000
+    assert first.retired
+    let write = observe_cycle(mut board)
+    assert write.pc == 2
+    assert write.word == 0x7000
+    assert board.ram[2] == 0x1234
+    assert board.bus.kind == BUS_WRITE
+    assert board.bus.value == 0x1234
+    let last = observe_cycle(mut board)
+    assert last.retired
+    assert board.stop == "halt"
+    assert board.bus.kind == 0
+    assert observe_cycle(mut board).kind == 0
+    assert board.cycles == 3
+}
+
+test "distinguish waiting, interrupt entry, handler fetch and user traps" {
+    let board = program("ei\nwait\nhalt\nnop\nhalt")?
+    store(mut board, TIMER_PERIOD, 3)?
+    store(mut board, TIMER_VECTOR, 3)?
+    run(mut board, 2)
+    assert observe_cycle(mut board).kind == EVENT_IDLE
+    let irq = observe_cycle(mut board)
+    assert irq.kind == EVENT_IRQ
+    assert !irq.retired
+    let event = observe_cycle(mut board)
+    assert event.mode == MODE_HANDLER
+    assert event.pc == 3
+    assert event.retired
+    let user = sandbox("svc 16")?
+    run(mut user, 4)
+    let call = observe_cycle(mut user)
+    assert call.mode == MODE_USER
+    assert call.context == 64
+    assert call.kind == EVENT_CALL
+    assert call.detail == 16
+    assert call.retired
+    let bad = sandbox("jmp 32")?
+    run(mut bad, 5)
+    let fault = observe_cycle(mut bad)
+    assert fault.kind == EVENT_FAULT
+    assert fault.pc == 32
+    assert fault.detail == FAULT_FETCH
+    assert !fault.retired
+    let preempt = sandbox("nop")?
+    run(mut preempt, 4)
+    preempt.timer.pending = true
+    let tick = observe_cycle(mut preempt)
+    assert tick.kind == EVENT_PREEMPT
+    assert !tick.retired
+}
+
+test "start a waveform after a breakpoint with relative time and a clean initial bus" {
+    let d = debug_program("li r0, 1\nsta r0, 100\nhere: sta r0, 0xff31\nnop\nnop\nnop\nhalt")?
+    let _ = inspect(mut d, "break here")?
+    let _ = inspect(mut d, "go")?
+    assert d.board.bus.kind == BUS_WRITE
+    let _ = inspect(mut d, "mark")?
+    let text = inspect(mut d, "vcd 12")?
+    assert text.starts_with("$$timescale 1 ns $$end")
+    assert text.contains("$$var wire 16 k pc $$end")
+    assert text.contains("$$var wire 2 A bus_kind $$end")
+    assert text.contains("b00 A\n")
+    assert text.contains("b10 A\nb1111111100110001 B")
+    assert text.contains("b011 r\n")
+    assert text.ends_with("#6")
+    assert d.board.cycles == 7
+    assert d.spent == 7
+    assert d.board.drive.reads == 1
+    let _ = inspect(mut d, "restore")?
+    assert inspect(mut d, "vcd 5")? == text
+    assert d.spent == 12
+}
+
+test "refuse oversized captures before moving the machine" {
+    let d = debug_program("bra 0")?
+    for arg in ["vcd 0", "vcd 4097", "vcd 1.5"] {
+        assert debug_error(mut d, arg) != ""
+    }
+    d.spent = 99990
+    assert debug_error(mut d, "vcd 11") != ""
+    assert d.board.cycles == 0
+    let _ = inspect(mut d, "vcd 10")?
+    assert d.spent == 100000
+}

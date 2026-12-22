@@ -1,0 +1,55 @@
+namespace firefly
+
+pub const EVENT_EXEC: u64 = 1
+pub const EVENT_IDLE: u64 = 2
+pub const EVENT_IRQ: u64 = 3
+pub const EVENT_CALL: u64 = 4
+pub const EVENT_PREEMPT: u64 = 5
+pub const EVENT_FAULT: u64 = 6
+pub const MODE_USER: u64 = 1
+pub const MODE_HANDLER: u64 = 2
+
+pub struct Cycle {
+    kind: u64 = 0
+    mode: u64 = 0
+    context: u64 = 0
+    base: u64 = 0
+    pc: u64 = 0
+    word: u64 = 0
+    detail: u64 = 0
+    retired: bool = false
+}
+
+pub fn observe_cycle(mut board: Machine) -> Cycle {
+    if board.stop != "" || board.serial.stalled { return Cycle {} }
+    let mode = if board.user.active { MODE_USER } else if board.irq.active { MODE_HANDLER } else { 0u64 }
+    let pc = board.cpu.pc
+    let size = if board.user.active { board.user.size } else { RAM_WORDS }
+    let event = Cycle { mode, pc, context: board.user.context, base: board.user.base }
+    let word = if pc < size { board.ram[event.base + pc] } else { 0u64 }
+    let cycles = board.cycles
+    let retired = board.retired
+    step(mut board)
+    if cycles == board.cycles { return Cycle {} }
+    event.retired = retired != board.retired
+    if mode == MODE_USER && !board.user.active {
+        let cause = board.ram[event.context + 12]
+        event.kind = if cause == TRAP_CALL { EVENT_CALL }
+            else if cause == TRAP_TIMER { EVENT_PREEMPT }
+            else { EVENT_FAULT }
+        event.detail = board.ram[event.context + 13]
+    } else if event.retired { event.kind = EVENT_EXEC }
+    else if board.irq.active { event.kind = EVENT_IRQ }
+    else { event.kind = EVENT_IDLE }
+    if event.retired || event.kind == EVENT_FAULT { event.word = word }
+    event
+}
+
+fn debug_capture(mut d: Debugger, count: u64) -> str fails { Problem } {
+    if count > 100000 - d.spent { fail Problem { why: "capture exceeds remaining debug budget" } }
+    let start = d.board.cycles
+    let text = waveform(mut d.board, count, true)?
+    d.spent += d.board.cycles - start
+    if d.board.cycles != start { d.skip_break = false }
+    text
+}

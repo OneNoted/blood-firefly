@@ -62,3 +62,25 @@ mise run run -- debug-os examples/os/boots.ff -- 'catch call 16' go 'watch write
 The first stop follows the guest file write request. Each of the next two stops catches the command store, once for the new data and once for the new directory. At both stops three cycles of the controller transfer remain. Use `catch call N` to select service 0–255 or `catch fault N` for one [fault code](isa.md#protected-execution) in 1–5.
 
 The access forms of `watch` report the value actually transferred and the PC of the instruction in `from`. A relocated access shows the logical address as well. The PC after `cycle` belongs to the next event. These watches see successful loads, stores, pushes and pops. They ignore instruction fetches, internal context swaps, sector completions, stalled loads and rejected accesses. A plain value watch can also see changes made by a device.
+
+## Capturing a waveform after a trigger
+
+```sh
+mise run run -- debug-os examples/os/boots.ff -- 'catch call 16' go 'vcd 2000' > write.vcd
+mise run run -- debug examples/metronome.ff 'break beat' go 'vcd 32' > handler.vcd
+```
+
+As the last command, `vcd N` sends the preceding debugger output and final state to standard error. Standard output contains only a Value Change Dump. The capture advances from the current state for up to 4096 cycles or until the machine stops. It ignores breakpoints, watches and catch conditions during the interval. The requested interval must fit in the remaining debugger budget.
+
+Timestamp zero records the initial state with no bus transfer. Each later timestamp marks a completed cycle relative to the trigger. `cycles` gives the absolute low 32 bits of the machine clock. A final timestamp closes the last sample. The ten [device signals](devices.md#logic-analyzer) are joined by these groups.
+
+| Signals | Interpretation |
+| --- | --- |
+| `pc`, `flags`, `user`, `enabled`, `countdown` | CPU and timer state after the step |
+| `sector`, `command`, `remaining`, `reads`, `writes` | Selected sector, active command, remaining cycles and completed transfers |
+| `event` | 0 initial, 1 ordinary retirement, 2 idle, 3 IRQ entry, 4 system call, 5 preemption, 6 user fault |
+| `origin`, `context` | Mode before the step (0 supervisor, 1 user, 2 handler) and physical user descriptor address |
+| `event_pc`, `instruction`, `detail`, `retired` | PC before the step, fetched word for retirements or faults, trap detail and retirement bit |
+| `bus_kind`, `bus_address`, `bus_value`, `bus_logical` | Transfer type (0 none, 1 read, 2 write), physical address, word and pre-translation address |
+
+In the first capture, look for a write of 2 to ff31. The controller's remaining count is 3 immediately after submission. At the third following edge it reaches zero and `writes` advances. The next command publishes the catalog. For bursts of equal data the bus signals may stay constant over multiple timestamps. Count one transfer per cycle while `bus_kind` is nonzero.
