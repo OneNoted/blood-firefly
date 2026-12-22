@@ -19,27 +19,8 @@ fn wick_require(at: WToken, expected: str, found: str) fails { Problem } {
     if expected != found { fail wick_problem(at, "expected $expected, found $found") }
 }
 
-fn wick_service(name: str) -> u64 {
-    match name {
-        "put" => 1,
-        "get" => 2,
-        "yield" => 3,
-        "pid" => 4,
-        "ticks" => 5,
-        "send" => 6,
-        "recv" => 7,
-        "poll" => 8,
-        "state" => 9,
-        "sleep" => 10,
-        "timed" => 11,
-        "print" => 12,
-        "join" => 19,
-        _ => 256,
-    }
-}
-
 fn wick_reserved(name: str) -> bool {
-    wick_scalar(name) || name == "void" || name == "len" || wick_service(name) < 256
+    wick_scalar(name) || name == "void" || name == "len" || wick_service(name).number < 256
 }
 
 fn wick_bind(mut ctx: WCheck, name: WToken, ty: str, writable: bool) -> u64 fails { Problem } {
@@ -84,15 +65,10 @@ fn wick_call_type(mut m: WModule, mut ctx: WCheck, id: u64) -> str fails { Probl
         }
         return name
     }
-    let params: Vec<str> = []
-    let result = "u16"
     let service = wick_service(name)
-    if service < 256 {
-        if service == 12 { params.push("text") }
-        else if service == 6 { params = ["u16", "u16"] }
-        else if service == 1 || service == 9 || service == 10 || service == 11 || service == 19 { params.push("u16") }
-        if service == 3 || service == 10 { result = "void" }
-    } else {
+    let params = service.types
+    let result = service.result
+    if service.number == 256 {
         if name == "main" { fail wick_problem(node.at, "cannot call main") }
         let found = false
         for i in 0..m.functions.len() {

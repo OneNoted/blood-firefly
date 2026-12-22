@@ -1,0 +1,94 @@
+namespace firefly
+
+test "wick bulk writes and scans use the same checked buffer" {
+    let source = """
+        buffer frame[8] = [128, 64, 32, 16, 8, 4, 2, 1];
+        fn main() -> u16 {
+            if scan(frame) != 0 { return 1; }
+            return write(frame, get());
+        }
+        """
+    let board = wick_run(source, "\x08")?
+    assert task_info(board, 0).result == 8
+    assert board.matrix.frames == 1
+    assert board.matrix.unsafe_edges == 0
+    for i in 0..8 {
+        assert board.matrix.last.energy[i * 9] == 4
+        assert board.serial.tx[i].to_u64() == (128u64 >> i)
+    }
+    let bad = wick_run(source, "\x09")?
+    assert task_info(bad, 0).result == 65533
+    assert bad.serial.tx.len() == 0
+}
+
+test "wick file operations transfer counted words and leave unfilled space intact" {
+    let source = """
+        buffer letters[3] = "abc";
+        buffer name[7];
+        buffer copy[65];
+        fn main() -> u16 {
+            if put_file("key", letters, len(letters)) != 3 { return 10; }
+            if list_file(0, name) != 3 { return 11; }
+            write(name, 3);
+            copy[3] = '!';
+            if read_file("key", copy) != 3 { return 12; }
+            write(copy, 4);
+            if remove_file("key") != 0 { return 13; }
+            return read_file("key", copy);
+        }
+        """
+    let board = wick_run(source, "")?
+    assert board.stop == "halt"
+    assert terminal(board.serial) == "keyabc!"
+    assert task_info(board, 0).result == 65534
+    assert catalog(board.drive)?.files.len() == 0
+}
+
+test "wick file capacities and dynamic write bounds prevent partial changes" {
+    let source = """
+        buffer input[2] = "ok";
+        buffer output[1] = "X";
+        fn main() -> u16 {
+            let code = put_file("ok", input, get());
+            if code != 2 { return code; }
+            let n = read_file("ok", output);
+            put(output[0]);
+            return n;
+        }
+        """
+    let small = wick_run(source, "\x02")?
+    assert terminal(small.serial) == "X"
+    assert task_info(small, 0).result == 65532
+    let bad = wick_run(source, "\x03")?
+    assert task_info(bad, 0).result == 65533
+    assert bad.drive.writes == 0
+    let disk = small.drive.clone()
+    disk.read_only = true
+    let read_only = run_files(disk, [compile_wick("fn main() -> u16 { return remove_file(\"ok\"); }")?.source])?
+    assert task_info(read_only, 0).result == 65530
+}
+
+test "wick starts a child from counted words and joins the returned result" {
+    let source = """
+        buffer child[2] = [0x3001, 0x0100];
+        fn main() -> u16 {
+            return join(spawn(child, get(), get()));
+        }
+        """
+    let board = wick_run(source, "\x02A")?
+    assert task_info(board, 0).result == 66
+    assert task_info(board, 1).state == REAPED
+    let bad = wick_run(source, "\x03A")?
+    assert task_info(bad, 0).result == 65533
+    assert bad.ram[OS_COUNT] == 1
+}
+
+test "wick rejects unsafe names, spans and wrong buffer arguments before boot" {
+    for name in ["", "a b", "abcdefg", "x\\0", "\\xff"] {
+        assert wick_error("fn main() -> u16 { return remove_file(\"$name\"); }").contains("file name")
+    }
+    for call in ["scan(tiny)", "list_file(0, tiny)", "write(tiny, 3)", "write(0, 0)", "put_file(\"x\", tiny, 3)", "put_file(\"x\", large, 65)", "spawn(tiny, 3, 0)", "read_file(tiny, large)", "write(large, false)"] {
+        let source = "buffer tiny[2]; buffer large[68]; fn main() -> u16 { return $call; }"
+        assert wick_error(source) != ""
+    }
+}

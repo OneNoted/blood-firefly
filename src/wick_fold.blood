@@ -34,6 +34,10 @@ fn wick_fold_node(mut m: WModule, owner: u64, id: u64) fails { Problem } {
     let op = n.at.text
     let value: u64 = 0
     if n.ty == "buffer" { return }
+    if n.kind == "call" && !wick_integer(op) {
+        wick_check_service(m, n)?
+        return
+    }
     if n.kind == "index" {
         let index = m.nodes[n.args[0]]
         let size = m.buffers[n.binding].size

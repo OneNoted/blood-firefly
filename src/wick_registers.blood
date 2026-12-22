@@ -36,11 +36,24 @@ fn w_move(mut g: WGen, dst: u64, src: u64) {
 }
 
 fn w_leaf(n: WNode) -> bool {
-    n.known || n.kind == "name"
+    n.known || n.kind == "name" || n.kind == "text"
 }
 
 fn w_load(mut g: WGen, n: WNode, dst: u64) {
     g.out.line = n.at.line
+    if n.ty == "buffer" {
+        w_line(mut g.out, "li r$dst, ${n.at.text}")
+        return
+    }
+    if n.ty == "text" {
+        let key = n.at.clone()
+        key.text = key.text[0..key.text.len-1]
+        key.text.push("\\0\"")
+        key.value += 1
+        let label = w_string(mut g, key)
+        w_line(mut g.out, "li r$dst, $label")
+        return
+    }
     if n.known {
         w_line(mut g.out, "li r$dst, ${n.value}")
         return

@@ -59,20 +59,26 @@ fn w_arguments(m: WModule, mut g: WGen, args: Vec<u64>) fails { Problem } {
         if !w_leaf(m.nodes[args[i]]) { pivot = i }
     }
     for i in 0..pivot {
+        if w_leaf(m.nodes[args[i]]) { continue }
         w_expr(m, mut g, args[i])?
         w_push(mut g, 0)
     }
     w_expr(m, mut g, args[pivot])?
     w_move(mut g, pivot, 0)
-    for i in 0..pivot { w_pop(mut g, pivot - i - 1) }
-    for i in pivot+1..args.len() { w_load(mut g, m.nodes[args[i]], i) }
+    for i in 0..pivot {
+        let index = pivot - i - 1
+        if !w_leaf(m.nodes[args[index]]) { w_pop(mut g, index) }
+    }
+    for i in 0..args.len() {
+        if i != pivot && w_leaf(m.nodes[args[i]]) { w_load(mut g, m.nodes[args[i]], i) }
+    }
 }
 
 fn w_call(m: WModule, mut g: WGen, node: WNode) fails { Problem } {
     let name = node.at.text
     if wick_integer(name) { w_expr(m, mut g, node.args[0])?; return }
-    let svc = wick_service(name)
-    if svc == 12 {
+    let svc = wick_service(name).number
+    if name == "print" {
         let text = m.nodes[node.args[0]].at
         let label = w_string(mut g, text)
         w_line(mut g.out, "li r0, $label")
@@ -86,7 +92,5 @@ fn w_call(m: WModule, mut g: WGen, node: WNode) fails { Problem } {
         w_function_call(mut g, name, depth)
         return
     }
-    if svc == 9 { w_push(mut g, 3); w_push(mut g, 4) }
-    w_line(mut g.out, "svc $svc")
-    if svc == 9 { w_pop(mut g, 4); w_pop(mut g, 3) }
+    w_service(m, mut g, node, svc)
 }

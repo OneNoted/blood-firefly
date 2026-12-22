@@ -1,0 +1,99 @@
+namespace firefly
+
+struct WService {
+    number: u64
+    types: Vec<str> = []
+    result: str = "u16"
+}
+
+fn wick_service(name: str) -> WService {
+    match name {
+        "put" => WService { number: 1, types: ["u16"] },
+        "get" => WService { number: 2 },
+        "yield" => WService { number: 3, result: "void" },
+        "pid" => WService { number: 4 },
+        "ticks" => WService { number: 5 },
+        "send" => WService { number: 6, types: ["u16", "u16"] },
+        "recv" => WService { number: 7 },
+        "poll" => WService { number: 8 },
+        "state" => WService { number: 9, types: ["u16"] },
+        "sleep" => WService { number: 10, types: ["u16"], result: "void" },
+        "timed" => WService { number: 11, types: ["u16"] },
+        "print" => WService { number: 12, types: ["text"] },
+        "write" => WService { number: 12, types: ["buffer", "u16"] },
+        "scan" => WService { number: 13, types: ["buffer"] },
+        "read_file" => WService { number: 14, types: ["text", "buffer"] },
+        "list_file" => WService { number: 15, types: ["u16", "buffer"] },
+        "put_file" => WService { number: 16, types: ["text", "buffer", "u16"] },
+        "remove_file" => WService { number: 17, types: ["text"] },
+        "spawn" => WService { number: 18, types: ["buffer", "u16", "u16"] },
+        "join" => WService { number: 19, types: ["u16"] },
+        _ => WService { number: 256 },
+    }
+}
+
+fn wick_size(m: WModule, id: u64) -> u64 {
+    m.buffers[m.nodes[id].binding].size
+}
+
+fn wick_file_capacity(m: WModule, node: WNode) -> u64 {
+    let size = wick_size(m, node.args[1])
+    if size < SECTOR_WORDS { size } else { SECTOR_WORDS }
+}
+
+fn wick_file_name(name: WToken) fails { Problem } {
+    let bytes = ascii_data(name.text, false)?
+    if bytes.len() < 1 || bytes.len() > 6 { fail wick_problem(name, "expected file name of 1..6 bytes") }
+    for c in bytes {
+        if c < 33 || c > 126 { fail wick_problem(name, "file name requires visible ASCII") }
+    }
+}
+
+struct WSpan {
+    arg: u64
+    limit: u64
+}
+
+fn wick_span(m: WModule, node: WNode) -> Option<WSpan> {
+    let name = node.at.text
+    if name == "put_file" {
+        return .Some { value: WSpan { arg: 2, limit: wick_file_capacity(m, node) } }
+    }
+    if name == "write" || name == "spawn" {
+        return .Some { value: WSpan { arg: 1, limit: wick_size(m, node.args[0]) } }
+    }
+    .None
+}
+
+fn wick_check_service(m: WModule, node: WNode) fails { Problem } {
+    let name = node.at.text
+    if name == "read_file" || name == "put_file" || name == "remove_file" {
+        wick_file_name(m.nodes[node.args[0]].at)?
+    }
+    if name == "scan" && wick_size(m, node.args[0]) < 8 {
+        fail wick_problem(node.at, "scan needs eight words")
+    }
+    if name == "list_file" && wick_size(m, node.args[1]) < 7 {
+        fail wick_problem(node.at, "list_file needs seven words")
+    }
+    if wick_span(m, node) is .Some(span) {
+        let n = m.nodes[node.args[span.arg]]
+        if n.known && n.value > span.limit {
+            fail wick_problem(n.at, "transfer exceeds ${span.limit} words")
+        }
+    }
+}
+
+fn w_service(m: WModule, mut g: WGen, node: WNode, svc: u64) {
+    if wick_span(m, node) is .Some(span) {
+        if !m.nodes[node.args[span.arg]].known {
+            g.bounds = true
+            w_line(mut g.out, "cmpi r${span.arg}, ${span.limit}")
+            w_branch(mut g.out, "bhi", "__w_bounds")
+        }
+    }
+    if svc == 14 { w_line(mut g.out, "li r2, ${wick_file_capacity(m, node)}") }
+    if svc == 9 { w_push(mut g, 3); w_push(mut g, 4) }
+    w_line(mut g.out, "svc $svc")
+    if svc == 9 { w_pop(mut g, 4); w_pop(mut g, 3) }
+}
