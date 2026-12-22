@@ -38,6 +38,27 @@ mise run run -- debug-shell --ro bench.img --signal 128:0,1023 'feed run scope 1
 
 Compare `external` with `adc_held` and `adc_count`. The converter samples on the trigger cycle. The first word reaches the FIFO after four completed cycles. Reads at ff88 then empty it. The [device map](devices.md#pwm-and-sampling) describes the registers.
 
+## Measure changes of direction
+
+Install [Bands](../examples/wick/bands.wick) beside the scope on another volume. The two programs occupy six slots. Their sampling phases can differ because each boot and program load takes time.
+
+```sh
+mise run run -- disk new waves.img
+mise run run -- disk install waves.img scope examples/wick/scope.wick
+mise run run -- disk install waves.img bands examples/wick/bands.wick
+mise run run -- shell --disk waves.img --signal 128:0 'run bands'
+mise run run -- disk dump waves.img wave
+mise run run -- shell --disk waves.img --signal 128:0,1023 'run bands 32'
+mise run run -- disk export waves.img wave samples.bin --words
+mise run run -- shell --disk waves.img 'run bands 1'
+```
+
+Bands acquires eight external samples, subtracts 512 from each, and performs an in-place Walsh–Hadamard transform. At separations of one, two and four, each pair becomes its sum and difference. The resulting coefficients are reordered by the number of sign changes in the corresponding pattern. The leftmost LED column represents the sum of all centered samples. The next represents the first half minus the second. The last uses alternating signs. These patterns measure changes across a block of eight samples. The column numbers have no direct units of hertz.
+
+Each LED represents up to 512 units of absolute coefficient, rounded up. Zero lights no LEDs. With an input held at zero, only the left column lights, all the way up. The eight signed coefficients are saved in display order after the eight raw unsigned codes. A dump shows the first coefficient as `f000`, or −4096. Interpret an export as eight little-endian unsigned words followed by eight little-endian signed words.
+
+An interval of 0 selects 32 cycles. A value from 4 to 512 selects that many cycles. The special argument 1 skips acquisition and reads `wave` instead. It accepts either eight words from a [host transfer](storage.md#moving-files) or a complete sixteen-word record. It recomputes all coefficients and writes the new record before displaying it. Replay therefore needs writable media. Acquisition errors return 1, missing or incorrectly sized replay data returns 2, and raw codes above 1023 return 3. A failed save returns the guest file error.
+
 ## Find an operating point
 
 `run settle N` searches all 65 available PWM duties by binary subdivision. The target N is decimal, from 0 through 1023. The task tries a duty, sleeps for at least 896 cycles and averages eight evenly spaced samples of the filter output. This covers one PWM period. A single sample at a fixed phase would include the local ripple. The guest saves the candidate with the smallest observed absolute error, keeping the first on a tie.

@@ -55,6 +55,23 @@ Use `let` for immutable bindings and `var` for mutable ones. Both require an ini
 
 Statements end with a semicolon. Use braces on `while`, `if` and `else`, or follow `else` with another `if`. The test must be a `bool`. Use `break` to leave the innermost loop and `continue` to test it again. A standalone call discards its result. A double slash introduces a line remark.
 
+### Counted loops
+
+```text
+buffer line[5] = "abcde";
+fn main() -> u16 {
+    for i in 0..len(line) {
+        if i == 2 { continue; }
+        line[i] = line[i] - 32;
+    }
+    return write(line, len(line));
+}
+```
+
+This prints `ABcDE`. The endpoints of `for i in first..stop` must be `u16`. They are evaluated once, left to right, before `i` comes into scope. The loop visits the integers from `first` up to but excluding `stop`. A descending or empty range runs no iterations. The highest value it can visit is 65534. A `continue` advances the iterator before testing the limit, and `break` exits the innermost loop.
+
+The iterator is immutable and visible only inside the loop. A runtime stop value consumes a second slot, hidden from the debugger. You can group statements inside a standalone pair of braces to release local slots before the next operation. The words `for` and `in` are reserved.
+
 ## Values and operators
 
 - `u16` is an unsigned word. Literals are decimal, `0x` hexadecimal, `0b` binary or a single quoted byte.
@@ -150,6 +167,6 @@ mise run run -- debug-os --input abc examples/wick/stream.wick examples/wick/met
 
 The [debugger](debug.md#following-wick-source) stops in PID 2 at the start of `decimal`. To inspect caller locals, use `stack 2` and `locals 2 1`. Append `-i` to enter the debugger at the end of a command list. Listings and debug positions show original source lines. Shared runtime instructions are marked `[runtime]` in listings. Assembly exported by `compile` retains function names. Reassembling the text assigns assembly line numbers.
 
-The calling convention uses r0 through r2 for arguments and scratch values, r0 for the result, r3 through r5 for preserved local slots, r6 for the descending stack and r7 for the link. Further locals spill to the stack. The compiler includes each callee's maximum stack use at its call sites. It emits short conditional branches where possible and widens distant transfers by inverting the condition over a jump. Constant expressions fold according to guest arithmetic. Text literals with identical spellings share storage.
+The calling convention uses r0 through r2 for arguments and scratch values, r0 for the result, r3 through r5 for preserved local slots, r6 for the descending stack and r7 for the link. Further locals spill to the stack. The compiler includes each callee's maximum stack use at its call sites. It emits short conditional branches where possible and widens distant transfers by inverting the condition over a jump. Constant expressions fold according to guest arithmetic. The compiler checks all branches, then drops calls from discarded branches and known-empty loops. Constant locals remain visible in the debugger without consuming registers or spill slots. A fixed upper bound can remove index checks when every reachable index fits. Adjacent reads and stores can then use one computed address. Text literals with identical spellings share storage.
 
 Wick accepts at most 16 KiB, 4096 tokens and 64 bytes per name. The parser bounds expression nesting at 24, statement nesting at 16 and syntax tree height at 32. Each program including data and reserved stack must fit a 512-word page. A loadable image contains no host code or interpreter for Wick.
