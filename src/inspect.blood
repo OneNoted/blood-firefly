@@ -61,6 +61,7 @@ pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
         if op == "trace" && count > 64 { fail Problem { why: "trace exceeds 64 cycles" } }
         return advance_debug(mut d, count, op == "trace", false)?
     }
+    if op == "break-file" { return break_file(mut d, arg)? }
     if op == "break" {
         let point = resolve(d, arg, 1)?
         if point.physical >= RAM_WORDS { fail Problem { why: "breakpoint outside RAM" } }

@@ -1,6 +1,6 @@
 namespace firefly
 
-pub struct Watch { address: u64, mode: str = "" }
+pub struct Watch { address: u64, mode: str = "", pid: u64 = 0, instance: u64 = 0 }
 
 fn set_watch(mut d: Debugger, arg: str) -> str fails { Problem } {
     let text = arg.clone()
@@ -11,9 +11,10 @@ fn set_watch(mut d: Debugger, arg: str) -> str fails { Problem } {
             text = pair.after.clone()
         }
     }
-    let address = resolve(d, text, 1)?.physical
+    let point = resolve(d, text, 1)?
+    let address = point.physical
     let initial = peek(d.board, address)?
-    d.watch = .Some { value: Watch { address, mode: mode.clone() } }
+    d.watch = .Some { value: Watch { address, mode: mode.clone(), pid: point.pid, instance: point.instance } }
     if mode != "" { return "watch $mode ${hex4(address)}" }
     "watch ${hex4(address)} = ${hex4(initial)}"
 }

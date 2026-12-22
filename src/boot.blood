@@ -8,6 +8,7 @@ struct BootOptions {
     signal: Stimulus = Stimulus {}
     disk: DiskOption = DiskOption {}
     paths: Vec<str> = []
+    sources: Vec<FileSource> = []
 }
 
 fn boot_options(args: Vec<str>) -> BootOptions fails { Problem } {
@@ -19,6 +20,11 @@ fn boot_options(args: Vec<str>) -> BootOptions fails { Problem } {
     while i < args.len() && args[i].starts_with("--") {
         let key = args[i]
         if i + 1 == args.len() { fail Problem { why: "missing value for $key" } }
+        if key == "--symbols" && args[0] == "debug-os" {
+            request_symbols(mut opts.sources, args, i)?
+            i += 3
+            continue
+        }
         if flags.contains(key) { fail Problem { why: "duplicate option $key" } }
         if key == "--input" && !pack { opts.input = args[i + 1].clone() }
         else if key == "--signal" && !pack { opts.signal = parse_signal(args[i + 1])? }

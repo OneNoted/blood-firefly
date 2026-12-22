@@ -9,14 +9,7 @@ fn debug_wick_image(d: Debugger, pid: u64) -> Image fails { Problem } {
 }
 
 fn wick_line_address(d: Debugger, pid: u64, text: str) -> u64 fails { Problem } {
-    let line = std.text.parse_u64(text) ?? fail Problem { why: "expected a source line number" }
-    let image = debug_wick_image(d, pid)?
-    if line > 0 {
-        for pc in 0..image.lines.len() {
-            if image.code[pc] && image.lines[pc] == line { return pc }
-        }
-    }
-    fail Problem { why: "no instruction on line $line of PID $pid" }
+    first_instruction(debug_wick_image(d, pid)?, text, "PID $pid")?
 }
 
 fn wick_source_window(d: Debugger, arg: str) -> str fails { Problem } {

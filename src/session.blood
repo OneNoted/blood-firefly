@@ -8,6 +8,7 @@ struct DiskOption {
 struct ConsoleOptions {
     start: u64 = 1
     signal: Stimulus = Stimulus {}
+    sources: Vec<FileSource> = []
     disk: DiskOption = DiskOption {}
 }
 
@@ -26,6 +27,12 @@ fn console_options(args: Vec<str>) -> ConsoleOptions fails { Problem } {
     let opts = ConsoleOptions {}
     while opts.start < args.len() {
         let key = args[opts.start]
+        if key == "--symbols" {
+            if args[0] != "debug-shell" { fail Problem { why: "--symbols requires a debugger" } }
+            request_symbols(mut opts.sources, args, opts.start)?
+            opts.start += 3
+            continue
+        }
         if wants_disk(key) { parse_disk(mut opts.disk, args, opts.start)? }
         else if key == "--signal" {
             if opts.signal.points.len() != 0 { fail Problem { why: "duplicate option --signal" } }

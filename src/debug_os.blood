@@ -1,6 +1,12 @@
 namespace firefly
 
-pub struct Location { pid: u64 = 0, logical: u64, physical: u64 }
+pub struct Location {
+    pid: u64 = 0
+    logical: u64
+    physical: u64
+    instance: u64 = 0
+    file: u64 = 0
+}
 
 pub fn debug_os(images: Vec<Image>, quantum: u64) -> Debugger fails { Problem } {
     let image = assemble(kernel_source())?
@@ -33,7 +39,7 @@ fn resolve(d: Debugger, text: str, length: u64) -> Location fails { Problem } {
         } else { literal(pair.after, symbols)? }
         if address + length > PAGE { fail Problem { why: "outside task $pid" } }
         let physical = USER_START + (pid - 1) * PAGE + address
-        return Location { pid, logical: address, physical }
+        return Location { pid, logical: address, physical, instance: d.loader.live.instance[pid - 1] }
     }
     let address = literal(text, d.image.symbols)?
     if address + length > 65536 { fail Problem { why: "invalid memory range" } }
@@ -79,6 +85,7 @@ fn debug_launch(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
     let d = debug_os(images, opts.quantum)?
     attach_disk(mut d.board, opts.disk)?
     attach_signal(mut d.board, opts.signal)
+    attach_symbols(mut d, opts.sources)?
     feed(mut d.board.serial, opts.input)?
     run_debug(mut d, args, i)?
 }

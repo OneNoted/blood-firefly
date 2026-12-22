@@ -8,10 +8,12 @@ struct FileImage {
 struct LiveMaps {
     binding: [u64; 4] = [0; 4]
     birth: [u64; 4] = [0; 4]
+    instance: [u64; 4] = [0; 4]
 }
 
 struct LoadTracker {
     publish: u64 = RAM_WORDS
+    issued: u64 = 0
     key: u64 = 0
     buffer: u64 = 0
     files: Vec<FileImage> = []
@@ -56,6 +58,8 @@ fn observe_launch(board: Machine, mut tracker: LoadTracker) {
     if address < TABLE + 16 || address >= TABLE + 4 * STRIDE { return }
     if (address - TABLE) % STRIDE != 16 || board.bus.value != READY { return }
     let slot = (address - TABLE) / STRIDE
+    tracker.issued += 1
+    tracker.live.instance[slot] = tracker.issued
     tracker.live.birth[slot] = board.cycles
     tracker.live.binding[slot] = 0
     if tracker.files.len() == 0 { return }

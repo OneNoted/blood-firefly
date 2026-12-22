@@ -11,8 +11,8 @@ usage: firefly compile FILE
        firefly wave FILE CYCLES [INPUT]
        firefly hex CYCLES WORD...
        firefly debug FILE [COMMAND ...] [-i]
-       firefly debug-os [--quantum N] [--input TEXT] [--signal SPEC] [--disk FILE | --ro FILE] FILE... -- [COMMAND ...] [-i]
-       firefly debug-shell [--signal SPEC] [--disk FILE | --ro FILE] [COMMAND ...] [-i]
+       firefly debug-os [--symbols NAME FILE]... [--quantum N] [--input TEXT] [--signal SPEC] [--disk FILE | --ro FILE] FILE... -- [COMMAND ...] [-i]
+       firefly debug-shell [--symbols NAME FILE]... [--signal SPEC] [--disk FILE | --ro FILE] [COMMAND ...] [-i]
        firefly disk new|check FILE
        firefly disk recover FILE OUT
        firefly disk install FILE NAME SOURCE
@@ -78,6 +78,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Pr
         let opts = console_options(args)?
         attach_disk(mut d.board, opts.disk)?
         attach_signal(mut d.board, opts.signal)
+        attach_symbols(mut d, opts.sources)?
         return run_debug(mut d, args, opts.start)?
     }
     if args.len() < 2 { fail Problem { why: USAGE } }

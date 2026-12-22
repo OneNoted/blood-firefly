@@ -77,8 +77,7 @@ fn advance_until(mut d: Debugger, count: u64, trace: bool, single: bool, plan: W
         if d.board.stop != "" || d.board.serial.stalled { break }
         if d.spent >= 100000 { fail Problem { why: "debug session exhausted 100000 cycles" } }
         if !single && !d.skip_break && d.breakpoint is .Some(point) {
-            let mode = if point.pid == 0 { !d.board.user.active } else { running_pid(d) == point.pid }
-            if mode && d.board.cpu.pc == point.logical && next_event(d.board) == "fetch" {
+            if at_breakpoint(d, point) {
                 d.skip_break = true
                 reason = "break"
                 break
@@ -92,8 +91,10 @@ fn advance_until(mut d: Debugger, count: u64, trace: bool, single: bool, plan: W
         d.skip_break = false
         if trace { rows.push(position(d)) }
         let before: u64 = 0
+        let watching = false
         if d.watch is .Some(watch) {
-            if watch.mode == "" { before = peek(d.board, watch.address)? }
+            watching = same_process(d, watch.pid, watch.instance)
+            if watching && watch.mode == "" { before = peek(d.board, watch.address)? }
         }
         let pid = if d.trap_kind != "" { running_pid(d) } else { 0u64 }
         step(mut d.board)
@@ -103,7 +104,7 @@ fn advance_until(mut d: Debugger, count: u64, trace: bool, single: bool, plan: W
             let event = trap_report(d, pid)
             if event != "" { reason = event; break }
         }
-        if d.watch is .Some(watch) {
+        if watching && d.watch is .Some(watch) {
             let event = watch_report(d.board, watch, before)?
             if event != "" { reason = event; break }
         }
