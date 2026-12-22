@@ -17,6 +17,7 @@ pub struct WickProgram {
     source: str
     image: Image
     stack: u64
+    bss: u64 = 0
 }
 
 fn w_line(mut a: WAssembly, text: str) {
@@ -57,7 +58,7 @@ fn wick_relax(mut a: WAssembly, stack: u64) fails { Problem } {
             if row.cond == "" { layout(mut plan, row.text, row.line)? }
             else if row.wide { plan.cursor += 2 }
             else { plan.cursor += 1 }
-            if plan.cursor + stack > PAGE { fail Problem { why: "program and $stack stack words exceed 512-word task page" } }
+            if plan.cursor + stack > PAGE { fail Problem { why: "program and $stack reserved words exceed 512-word task page" } }
         }
         let changed = false
         for i in 0..a.rows.len() {
@@ -76,8 +77,12 @@ fn wick_relax(mut a: WAssembly, stack: u64) fails { Problem } {
 }
 
 fn wick_link(input: WAssembly, stack: u64) -> WickProgram fails { Problem } {
+    wick_link_storage(input, stack, 0)?
+}
+
+fn wick_link_storage(input: WAssembly, stack: u64, bss: u64) -> WickProgram fails { Problem } {
     let a = input.clone()
-    wick_relax(mut a, stack)?
+    wick_relax(mut a, stack + bss)?
     let source = ""
     let origins: Vec<u64> = [0]
     for i in 0..a.rows.len() {
@@ -97,5 +102,5 @@ fn wick_link(input: WAssembly, stack: u64) -> WickProgram fails { Problem } {
         let line = image.lines[i]
         image.lines[i] = origins[line]
     }
-    WickProgram { source, image, stack }
+    WickProgram { source, image, stack, bss }
 }

@@ -51,8 +51,10 @@ fn wick_check_stmt(mut m: WModule, mut ctx: WCheck, id: u64) -> bool fails { Pro
     } else if kind == "assign" {
         let lhs = node.args[0]
         let ty = wick_type(mut m, mut ctx, lhs, "")?
-        let local = ctx.fun.locals[m.nodes[lhs].binding]
-        if !local.writable { fail wick_problem(node.at, "cannot assign to ${local.name.text}") }
+        if m.nodes[lhs].kind == "name" {
+            let local = ctx.fun.locals[m.nodes[lhs].binding]
+            if !local.writable { fail wick_problem(node.at, "cannot assign to ${local.name.text}") }
+        }
         let actual = wick_type(mut m, mut ctx, node.args[1], ty)?
         wick_require(node.at, ty, actual)?
     } else {
@@ -64,6 +66,17 @@ fn wick_check_stmt(mut m: WModule, mut ctx: WCheck, id: u64) -> bool fails { Pro
 
 fn wick_declare(mut m: WModule) fails { Problem } {
     let names: Vec<str> = []
+    let total: u64 = 0
+    for buf in m.buffers {
+        let name = buf.name.text
+        if wick_reserved(name) || name.starts_with("__w") || name == "main" {
+            fail wick_problem(buf.name, "reserved buffer name $name")
+        }
+        if names.contains(name) { fail wick_problem(buf.name, "duplicate buffer $name") }
+        names.push(name.clone())
+        total += buf.size
+        if total > PAGE { fail wick_problem(buf.name, "buffers exceed 512-word task page") }
+    }
     for i in 0..m.functions.len() {
         let f = m.functions[i]
         let name = f.name.text
@@ -118,6 +131,7 @@ fn wick_analyze(source: str) -> WModule fails { Problem } {
     for i in 0..m.functions.len() {
         let f = m.functions[i]
         let ctx = WCheck { fun: f }
+        for buf in m.buffers { ctx.buffers.push(buf.name.text.clone()) }
         for j in 0..f.params.len() {
             let _ = wick_bind(mut ctx, f.params[j], f.types[j], false)?
         }

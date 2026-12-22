@@ -45,7 +45,7 @@ fn wick_stmt(mut p: WParser, depth: u64) -> u64 fails { Problem } {
         node.args.push(id)
         node.kind = "eval"
         if wick_accept(mut p, "=") {
-            if p.tree.nodes[id].kind != "name" { fail wick_problem(start, "expected assignment target") }
+            if p.tree.nodes[id].kind != "name" && p.tree.nodes[id].kind != "index" { fail wick_problem(start, "expected assignment target") }
             node.kind = "assign"
             node.args.push(wick_expr(mut p, 1, 1)?)
         }
@@ -77,6 +77,12 @@ fn wick_function(mut p: WParser) -> WFunction fails { Problem } {
 fn wick_parse(source: str) -> WModule fails { Problem } {
     let p = WParser { tokens: wick_tokens(source)? }
     while wick_here(p).tag != "end" {
+        if wick_accept(mut p, "buffer") {
+            if p.tree.buffers.len() == 32 { fail wick_problem(wick_here(p), "at most 32 buffers") }
+            let buf = wick_buffer(mut p)?
+            p.tree.buffers.push(buf)
+            continue
+        }
         if p.tree.functions.len() == 32 { fail wick_problem(wick_here(p), "at most 32 functions") }
         let f = wick_function(mut p)?
         p.tree.functions.push(f)

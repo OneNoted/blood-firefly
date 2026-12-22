@@ -11,9 +11,9 @@ fn wick_file(path: str, source: str) -> WickProgram fails { Problem } {
 
 fn wick_report(code: WickProgram) -> str {
     let image = code.image.words.len()
-    let free = PAGE - image - code.stack
+    let free = PAGE - image - code.stack - code.bss
     let install = if image <= APP_WORDS { "yes" } else { "no" }
-    "image=$image stack=${code.stack} free=$free install=$install"
+    "image=$image stack=${code.stack} bss=${code.bss} free=$free install=$install"
 }
 
 fn wick_cli(op: str, path: str) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Problem, std.sys.IoError } {

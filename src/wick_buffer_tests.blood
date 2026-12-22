@@ -1,0 +1,79 @@
+namespace firefly
+
+fn wick_address(program: WickProgram, name: str) -> u64 fails { Problem } {
+    let n = program.image.symbols.get(name) ?? fail Problem { why: "missing symbol $name" }
+    n.to_u64()
+}
+
+test "wick allocates initialized words in the image and zeroed storage after it" {
+    let source = """
+        buffer table[3] = [0x1234, 'Z', 65535];
+        buffer scratch[10];
+        fn main() -> u16 {
+            scratch[9] = table[0] + scratch[0];
+            return scratch[len(scratch) - 1];
+        }
+        buffer tail[5];
+        """
+    let program = compile_wick(source)?
+    let end = program.image.words.len()
+    assert wick_address(program, "table")? + 3 == end
+    assert wick_address(program, "scratch")? == end
+    assert wick_address(program, "tail")? == end + 10
+    assert program.bss == 15
+    assert wick_report(program).contains("bss=15")
+    assert !program.source.contains("__w_bounds")
+    assert program.source.contains("sta r0, scratch+9")
+    let board = wick_run(source, "")?
+    assert task_info(board, 0).result == 0x1234
+    assert board.ram[USER_START + end + 9] == 0x1234
+    assert assemble(program.source)?.words.len() == end
+}
+
+test "wick checks variable indices once before evaluating an assignment value" {
+    let source = """
+        buffer values[4];
+        fn main() -> u16 {
+            values[get()] = get() + 1;
+            return values[get()];
+        }
+        """
+    let ok = wick_run(source, "\x03A\x03")?
+    assert task_info(ok, 0).result == 66
+    assert ok.serial.cursor == 3
+    let bad = wick_run(source, "\x04A\x03")?
+    assert task_info(bad, 0).result == 65533
+    assert bad.serial.cursor == 1
+    let read = wick_run(source, "\x03Z\x04")?
+    assert task_info(read, 0).result == 65533
+    assert read.serial.cursor == 3
+}
+
+test "wick supports nested reads, shared buffers across calls and task private pages" {
+    let source = """
+        buffer data[8] = "ABCDEFGH";
+        buffer index[2] = [3, 5];
+        fn main() -> u16 {
+            let slot = pid() - 1;
+            update(index[slot], 64 + pid());
+            return data[index[0]] + data[index[1]];
+        }
+        fn update(i: u16, v: u16) { data[i] = v; }
+        """
+    let code = compile_wick(source)?
+    let board = boot_os([code.image, code.image], 5)?
+    run(mut board, 5000)
+    assert task_info(board, 0).result == 65 + 70
+    assert task_info(board, 1).result == 68 + 66
+}
+
+test "wick rejects aliasing, malformed declarations, bad indexes and nonword stores" {
+    for decl in ["buffer x[0];", "buffer x[513];", "buffer x[2] = [1];", "buffer x[1] = [1,2];", "buffer x[2] = \"z\";", "buffer len[1];", "buffer main[1];", "buffer __w_buf[1];", "buffer x[1]; buffer x[1];"] {
+        assert wick_error("$decl fn main() -> u16 { return 0; }") != ""
+    }
+    for body in ["let x = 1;", "let a = x;", "x = 2;", "x[0] = true;", "x[true] = 0;", "x[2] = 0;", "let i = 1; put(x[i+1]);", "len(2);", "let v = 2; v[0] = 1;"] {
+        assert wick_error("buffer x[2]; fn main() -> u16 { $body return 0; }") != ""
+    }
+    assert wick_error("buffer x[509]; fn main() -> u16 { return 0; }") == ""
+    assert wick_error("buffer x[510]; fn main() -> u16 { return 0; }").contains("512")
+}

@@ -36,6 +36,7 @@ struct WFunction {
 struct WModule {
     nodes: Vec<WNode> = []
     functions: Vec<WFunction> = []
+    buffers: Vec<WBuffer> = []
     entry: u64 = 0
     order: Vec<u64> = []
 }
@@ -62,7 +63,7 @@ fn wick_expect(mut p: WParser, symbol: str) fails { Problem } {
 
 fn wick_keyword(word: str) -> bool {
     match word {
-        "fn" | "let" | "var" | "if" | "else" | "while" | "return" | "break" | "continue" | "true" | "false" => true,
+        "fn" | "buffer" | "let" | "var" | "if" | "else" | "while" | "return" | "break" | "continue" | "true" | "false" => true,
         _ => false,
     }
 }
@@ -124,6 +125,11 @@ fn wick_primary(mut p: WParser, depth: u64) -> u64 fails { Problem } {
         return wick_add(mut p, WNode { kind: "boolean", at })?
     }
     let name = wick_name(mut p)?
+    if wick_accept(mut p, "[") {
+        let index = wick_expr(mut p, depth + 1, 1)?
+        wick_expect(mut p, "]")?
+        return wick_add(mut p, WNode { kind: "index", at: name, args: [index] })?
+    }
     if !wick_accept(mut p, "(") { return wick_add(mut p, WNode { kind: "name", at: name })? }
     let args: Vec<u64> = []
     if !wick_accept(mut p, ")") {

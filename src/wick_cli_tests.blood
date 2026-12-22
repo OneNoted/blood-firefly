@@ -2,7 +2,7 @@ namespace firefly
 
 test "wick CLI reports complete page use and single-file installability" {
     let code = compile_wick("fn main() -> u16 { return 0; }")?
-    assert wick_report(code) == "image=3 stack=0 free=509 install=yes"
+    assert wick_report(code) == "image=3 stack=0 bss=0 free=509 install=yes"
     let text = ""
     for i in 0..60 { text.push("X") }
     let large = compile_wick("fn main() -> u16 { return print(\"$text\"); }")?

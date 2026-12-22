@@ -98,6 +98,7 @@ fn w_expr(m: WModule, mut g: WGen, id: u64) fails { Problem } {
     let n = m.nodes[id]
     g.out.line = n.at.line
     if w_leaf(n) { w_load(mut g, n, 0); return }
+    if n.kind == "index" { w_read_index(m, mut g, n)?; return }
     if n.kind == "call" { w_call(m, mut g, n)?; return }
     if n.kind == "unary" {
         w_expr(m, mut g, n.args[0])?

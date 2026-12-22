@@ -3,6 +3,7 @@ namespace firefly
 struct WCheck {
     fun: WFunction
     active: Vec<u64> = []
+    buffers: Vec<str> = []
     loops: u64 = 0
 }
 
@@ -38,11 +39,11 @@ fn wick_service(name: str) -> u64 {
 }
 
 fn wick_reserved(name: str) -> bool {
-    wick_scalar(name) || name == "void" || wick_service(name) < 256
+    wick_scalar(name) || name == "void" || name == "len" || wick_service(name) < 256
 }
 
 fn wick_bind(mut ctx: WCheck, name: WToken, ty: str, writable: bool) -> u64 fails { Problem } {
-    if wick_reserved(name.text) { fail wick_problem(name, "reserved name ${name.text}") }
+    if wick_reserved(name.text) || ctx.buffers.contains(name.text) { fail wick_problem(name, "reserved name ${name.text}") }
     for id in ctx.active {
         if ctx.fun.locals[id].name.text == name.text { fail wick_problem(name, "duplicate binding ${name.text}") }
     }
@@ -65,6 +66,16 @@ fn wick_resolve(ctx: WCheck, at: WToken) -> u64 fails { Problem } {
 fn wick_call_type(mut m: WModule, mut ctx: WCheck, id: u64) -> str fails { Problem } {
     let node = m.nodes[id]
     let name = node.at.text
+    if name == "len" {
+        if node.args.len() != 1 { fail wick_problem(node.at, "len expects a buffer") }
+        let arg = node.args[0]
+        let ty = wick_type(mut m, mut ctx, arg, "buffer")?
+        wick_require(m.nodes[arg].at, "buffer", ty)?
+        let size = m.buffers[m.nodes[arg].binding].size
+        m.nodes[id].known = true
+        m.nodes[id].value = size
+        return "u16"
+    }
     if wick_integer(name) {
         if node.args.len() != 1 { fail wick_problem(node.at, "expected one argument to $name") }
         let from = wick_type(mut m, mut ctx, node.args[0], "")?
@@ -145,7 +156,15 @@ fn wick_type(mut m: WModule, mut ctx: WCheck, id: u64, hint: str) -> str fails {
         if ty == "i16" && node.at.value > 32767 { fail wick_problem(node.at, "signed literal exceeds 32767") }
     } else if node.kind == "boolean" { ty = "bool" }
     else if node.kind == "text" { ty = "text" }
-    else if node.kind == "name" {
+    else if node.kind == "index" {
+        wick_index_type(mut m, mut ctx, id)?
+        ty = "u16"
+    } else if node.kind == "name" && ctx.buffers.contains(node.at.text) {
+        if hint != "buffer" { fail wick_problem(node.at, "expected a buffer index") }
+        let binding = wick_buffer_id(m, node.at.text)
+        m.nodes[id].binding = binding
+        ty = "buffer"
+    } else if node.kind == "name" {
         let binding = wick_resolve(ctx, node.at)?
         m.nodes[id].binding = binding
         ty = ctx.fun.locals[binding].ty.clone()

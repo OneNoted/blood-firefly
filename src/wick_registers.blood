@@ -12,6 +12,7 @@ struct WGen {
     leave: str = ""
     strings: Vec<WToken> = []
     divide: bool = false
+    bounds: bool = false
 }
 
 fn w_stack(mut g: WGen, extra: u64) {

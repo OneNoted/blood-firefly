@@ -1,6 +1,10 @@
 namespace firefly
 
 fn w_assign(m: WModule, mut g: WGen, n: WNode) fails { Problem } {
+    if n.kind == "assign" && m.nodes[n.args[0]].kind == "index" {
+        w_write_index(m, mut g, m.nodes[n.args[0]], n.args[1])?
+        return
+    }
     let binding = if n.kind == "assign" { m.nodes[n.args[0]].binding } else { n.binding }
     let local = g.fun.locals[binding]
     if local.known { return }
@@ -134,6 +138,13 @@ pub fn compile_wick(source: str) -> WickProgram fails { Problem } {
         }
     }
     if g.divide { w_division(mut linked) }
+    if g.bounds {
+        linked.line = 0
+        w_line(mut linked, "__w_bounds:")
+        w_line(mut linked, "li r0, 65533")
+        w_line(mut linked, "svc 0")
+    }
     w_text_data(mut linked, g.strings)?
-    wick_link(linked, g.depths[m.entry])?
+    let bss = w_buffer_data(mut linked, m.buffers)
+    wick_link_storage(linked, g.depths[m.entry], bss)?
 }
