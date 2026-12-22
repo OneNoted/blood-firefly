@@ -31,6 +31,8 @@ fn wick_service(name: str) -> WService {
         "launch" => WService { number: 22, types: ["file", "u16"] },
         "pwm" => WService { number: 23, types: ["u16"] },
         "sample" => WService { number: 24, types: ["buffer", "u16", "u16"] },
+        "stroke" => WService { number: 25, types: ["buffer", "u16"] },
+        "pen" => WService { number: 26 },
         _ => WService { number: 256 },
     }
 }
@@ -62,8 +64,10 @@ fn wick_span(m: WModule, node: WNode) -> Option<WSpan> {
     if name == "put_file" {
         return .Some { value: WSpan { arg: 2, limit: wick_file_capacity(m, node) } }
     }
-    if name == "write" || name == "spawn" {
-        return .Some { value: WSpan { arg: 1, limit: wick_size(m, node.args[0]) } }
+    if name == "write" || name == "spawn" || name == "stroke" {
+        let size = wick_size(m, node.args[0])
+        let limit = if name == "stroke" && size > 32 { 32u64 } else { size }
+        return .Some { value: WSpan { arg: 1, limit: limit } }
     }
     .None
 }
@@ -88,6 +92,7 @@ fn wick_check_service(m: WModule, node: WNode) fails { Problem } {
         fail wick_problem(node.at, "$name needs eight words")
     }
     if name == "pwm" { wick_setting(m.nodes[node.args[0]], 0, 64)? }
+    if name == "stroke" { wick_setting(m.nodes[node.args[1]], 1, 32)? }
     if name == "sample" {
         wick_setting(m.nodes[node.args[1]], 0, 3)?
         wick_setting(m.nodes[node.args[2]], 4, 512)?

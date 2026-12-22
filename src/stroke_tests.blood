@@ -1,0 +1,75 @@
+namespace firefly
+
+fn stroke_call(address: u64, length: u64) -> str {
+    "li r0, $address\nli r1, $length\nsvc 25\nsvc 0"
+}
+
+test "stroke checks every pin word and the entire user span before driver side effects" {
+    let board = launch([stroke_call(480, 32), stroke_call(481, 32), stroke_call(500, 0), stroke_call(450, 33)], 4)?
+    for i in 0..4 {
+        for j in 450..512 { board.ram[USER_START + i * PAGE + j] = 17 }
+    }
+    board.ram[USER_START + 511] = 32
+    board.plotter.faults = 12
+    run(mut board, 4000)
+    assert os_status(board) == 0u8
+    for i in 0..4 { assert task_info(board, i).result == 65535 }
+    assert board.plotter.moves == 0 && board.plotter.missed == 0
+    assert board.plotter.pins == 0 && board.plotter.marks == 0
+    assert board.plotter.faults == 12
+}
+
+test "a full stroke holds direction and pulse timing and reports only the blocked edge" {
+    let board = launch([stroke_call(480, 32)], 1)?
+    for i in 480..512 { board.ram[USER_START + i] = 21 }
+    run(mut board, 3000)
+    assert os_status(board) == 0u8
+    assert task_info(board, 0).result == 48
+    assert board.plotter.pins == 0
+    assert board.plotter.moves == 62 && board.plotter.missed == 2
+    assert board.plotter.marks == 32
+    for i in 0..32 { assert board.plotter.paper[i] == 0x80000000u64 >> i }
+}
+
+test "two tasks cannot interleave pulses within a stroke" {
+    let x = "li r0, data\nli r1, 4\nsvc 25\nsvc 0\ndata: .fill 4, 17"
+    let y = "li r0, data\nli r1, 4\nsvc 25\nsvc 0\ndata: .fill 4, 20"
+    let board = launch([x, y], 1)?
+    run(mut board, 3200)
+    assert os_status(board) == 0u8
+    assert task_info(board, 0).result == 0 && task_info(board, 1).result == 0
+    assert board.plotter.moves == 8 && board.plotter.marks == 9
+    assert board.plotter.paper[0] == 0xf8000000
+    for i in 1..5 { assert board.plotter.paper[i] == 0x08000000 }
+    assert peek(board, PLOT_POSITION)? == 1028
+}
+
+test "a Wick guest can recover from a limit and query its new origin" {
+    let source = """
+        buffer commands[4] = [23, 17, 21, 28];
+        fn main() -> u16 {
+            if stroke(commands, 1) != 16 { return 1; }
+            commands[0] = 1;
+            if stroke(commands, 4) != 0 { return 2; }
+            return pen();
+        }
+        """
+    let board = wick_run(source, "")?
+    assert task_info(board, 0).result == 259
+    assert board.plotter.faults == 0
+    assert board.plotter.missed == 1
+    assert board.plotter.moves == 6
+    assert board.plotter.marks == 6
+}
+
+test "Wick rejects impossible stroke spans and guards dynamic lengths before the call" {
+    for call in ["stroke(buf, 0)", "stroke(buf, 33)", "stroke(5, 1)", "pen(1)"] {
+        assert wick_error("buffer buf[64]; fn main() -> u16 { return $call; }") != ""
+    }
+    assert wick_error("buffer b[1]; fn main() -> u16 { return stroke(b, 2); }").contains("exceeds")
+    let source = "buffer b[2] = [17,20]; fn main() -> u16 { return stroke(b, get()); }"
+    let board = wick_run(source, "\x03")?
+    assert task_info(board, 0).result == 65533
+    assert board.plotter.moves == 0
+    assert task_info(wick_run(source, "\x00")?, 0).result == 65535
+}

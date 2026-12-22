@@ -91,5 +91,43 @@ fn driver_source() -> str {
         bne drain_adc
         li r0, 8
         jmp respond
+
+    read_position:
+        lda r0, $PLOT_POSITION
+        jmp respond
+
+    plot_path:
+        ld r1, r5, 1
+        addi r1, -1
+        cmpi r1, 31
+        bhi reject
+        addi r1, 1
+        call span
+        mov r3, r2
+        mov r0, r1
+    verify_path:
+        ld r4, r3, 0
+        cmpi r4, 31
+        bhi reject
+        addi r3, 1
+        addi r0, -1
+        bne verify_path
+        li r4, 63
+        sta r4, $PLOT_FAULTS
+    send_path:
+        ld r3, r2, 0
+        mov r4, r3
+        andi r4, 26
+        sta r4, $PLOT_PINS
+        nop
+        sta r3, $PLOT_PINS
+        nop
+        sta r4, $PLOT_PINS
+        addi r2, 1
+        addi r1, -1
+        bne send_path
+        sta r1, $PLOT_PINS
+        lda r0, $PLOT_FAULTS
+        jmp respond
     """
 }
