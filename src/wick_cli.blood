@@ -1,0 +1,28 @@
+namespace firefly
+
+fn wick_file(path: str, source: str) -> WickProgram fails { Problem } {
+    try { compile_wick(source)? } catch {
+        Problem { why } => {
+            if why.len > 0 && wick_digit(why.byte(0)) { fail Problem { why: "$path:$why" } }
+            fail Problem { why: "$path: $why" }
+        },
+    }
+}
+
+fn wick_report(code: WickProgram) -> str {
+    let image = code.image.words.len()
+    let free = PAGE - image - code.stack
+    let install = if image <= APP_WORDS { "yes" } else { "no" }
+    "image=$image stack=${code.stack} free=$free install=$install"
+}
+
+fn wick_cli(op: str, path: str) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let code = wick_file(path, read_source(path)?)?
+    if op == "check" { std.sys.Stdio.println(wick_report(code)) }
+    else { std.sys.Stdio.println(std.text.strip_suffix(code.source, "\n") ?? code.source) }
+    0u8
+}
+
+fn bare_source(path: str) fails { Problem } {
+    if path.ends_with(".wick") { fail Problem { why: "$path: Wick tasks require os or debug-os" } }
+}

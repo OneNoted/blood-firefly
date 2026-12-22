@@ -64,10 +64,11 @@ pub fn listing(image: Image) -> str {
     let rows: Vec<str> = []
     let pc: u64 = 0
     while pc < image.words.len() {
-        if image.lines[pc] == 0 { pc += 1; continue }
+        if image.lines[pc] == 0 && !image.code[pc] { pc += 1; continue }
         let item = if image.code[pc] { decode_at(image.words, pc) } else { data_word(image.words[pc]) }
         let extra = if item.length == 2 { hex4(image.words[pc + 1]) } else { "    " }
-        rows.push("${hex4(pc)}  ${hex4(image.words[pc])} $extra  ${item.text}  [${image.lines[pc]}]")
+        let origin = if image.lines[pc] == 0 { "runtime" } else { "${image.lines[pc]}" }
+        rows.push("${hex4(pc)}  ${hex4(image.words[pc])} $extra  ${item.text}  [$origin]")
         pc += item.length
     }
     std.text.join(rows, "\n")

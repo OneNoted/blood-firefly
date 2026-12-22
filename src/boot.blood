@@ -34,6 +34,7 @@ fn boot_options(args: Vec<str>) -> BootOptions fails { Problem } {
 
 fn read_program(path: str) -> Image needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     let source = read_source(path)?
+    if path.ends_with(".wick") { return wick_file(path, source)?.image }
     try { assemble(source)? } catch {
         Problem { why } => fail Problem { why: "$path: $why" },
     }

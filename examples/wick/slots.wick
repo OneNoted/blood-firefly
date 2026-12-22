@@ -1,0 +1,15 @@
+fn main() -> u16 {
+    print("slots ");
+    var p = 1;
+    while p <= 4 {
+        let status = state(p);
+        if status == 65535 {
+            put('.');
+        } else {
+            put('0' + status);
+        }
+        p = p + 1;
+    }
+    put('\n');
+    return 0;
+}

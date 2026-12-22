@@ -1,0 +1,41 @@
+fn main() -> u16 {
+    var lines = 0;
+    var words = 0;
+    var bytes = 0;
+    var inside = false;
+    while bytes <= 4096 {
+        let byte = recv();
+        if byte == 65535 || bytes == 4096 { break; }
+        if byte == '\n' { lines = lines + 1; }
+        let space = byte == ' ' || (byte >= 9 && byte <= 13);
+        if !inside && !space { words = words + 1; }
+        inside = !space;
+        bytes = bytes + 1;
+    }
+    decimal(lines);
+    put(' ');
+    decimal(words);
+    put(' ');
+    decimal(bytes);
+    put('\n');
+    return bytes;
+}
+
+fn decimal(n: u16) {
+    var rest = n;
+    if n >= 1000 { rest = digit(rest, 1000); }
+    if n >= 100 { rest = digit(rest, 100); }
+    if n >= 10 { rest = digit(rest, 10); }
+    put('0' + rest);
+}
+
+fn digit(n: u16, place: u16) -> u16 {
+    var remainder = n;
+    var c = '0';
+    while remainder >= place {
+        remainder = remainder - place;
+        c = c + 1;
+    }
+    put(c);
+    return remainder;
+}

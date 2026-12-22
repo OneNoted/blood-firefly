@@ -1,0 +1,17 @@
+fn main() -> u16 {
+    var count = 0;
+    while count <= 4096 {
+        let byte = get();
+        var result = send(2, byte);
+        var retries = 0;
+        while result == 65534 && retries < 16 {
+            yield();
+            result = send(2, byte);
+            retries = retries + 1;
+        }
+        if result != 0 { return result; }
+        if byte == 65535 { break; }
+        count = count + 1;
+    }
+    return count;
+}

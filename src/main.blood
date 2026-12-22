@@ -1,7 +1,9 @@
 namespace firefly
 
 const USAGE: str = """
-usage: firefly asm FILE
+usage: firefly compile FILE
+       firefly check FILE
+       firefly asm FILE
        firefly list FILE
        firefly dis WORD...
        firefly run FILE [CYCLES [INPUT]]
@@ -78,9 +80,11 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Pr
         return run_debug(mut d, args, opts.start)?
     }
     if args.len() < 2 { fail Problem { why: USAGE } }
+    if args.len() == 2 && (args[0] == "compile" || args[0] == "check") { return wick_cli(args[0], args[1])? }
     if args[0] == "disk" { return disk_cli(args)? }
     if args[0] == "debug-os" { return debug_launch(args)? }
     if args[0] == "debug" {
+        bare_source(args[1])?
         let d = debugger(read_program(args[1])?)?
         return run_debug(mut d, args, 2)?
     }
@@ -105,6 +109,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Pr
         if args[0] == "wave" && args.len() < 3 { fail Problem { why: USAGE } }
         let limit = if args.len() >= 3 { budget(args[2])? } else { 10000u64 }
         let input = if args.len() == 4 { args[3].clone() } else { "" }
+        if args[0] != "load" { bare_source(args[1])? }
         let words = if args[0] == "load" { read_words(read_source(args[1])?)? }
             else { read_program(args[1])?.words }
         return execute(words, limit, input, args[0])?
