@@ -25,4 +25,5 @@ run = [
     "python3 tests/userland.py",
     "python3 tests/storage.py",
     "python3 tests/applications.py",
+    "python3 tests/wick.py",
 ]
