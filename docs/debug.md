@@ -84,3 +84,19 @@ Timestamp zero records the initial state with no bus transfer. Each later timest
 | `bus_kind`, `bus_address`, `bus_value`, `bus_logical` | Transfer type (0 none, 1 read, 2 write), physical address, word and pre-translation address |
 
 In the first capture, look for a write of 2 to ff31. The controller's remaining count is 3 immediately after submission. At the third following edge it reaches zero and `writes` advances. The next command publishes the catalog. For bursts of equal data the bus signals may stay constant over multiple timestamps. Count one transfer per cycle while `bus_kind` is nonzero.
+
+## Accounting for execution time
+
+```sh
+mise run run -- debug examples/metronome.ff 'profile 100'
+mise run run -- debug-os --quantum 3 examples/os/duet.ff -- 'profile 6000' tasks uart
+mise run run -- debug-os examples/os/boots.ff -- 'catch call 16' go mark 'profile 2000' restore 'vcd 2000' > write.vcd
+```
+
+`profile N` advances up to N cycles from the current state, ignoring breakpoints and watches during that interval. It stops early when the board stops. The requested interval must fit in the remaining debugger budget. The last example profiles a guest file write and then replays the same interval for waveform export.
+
+The first line accounts for all cycles. Add retired instructions, idle cycles, IRQ entries, user preemptions and fault traps to recover the total. A system call retires an instruction. A pending timer preempting a user, an interrupt entry from the supervisor and a CPU waiting between instructions each count separately. A stopped supervisor or suspended input load consumes no cycles.
+
+The next lines split retirements between the supervisor, interrupt handler and users. `covered` counts physical instruction addresses that retired at least once. RAM and I/O counts refer to explicit data transfers. For an OS session, the per-PID breakdown includes child activity even after collection. Counts for successive occupants of a reused window are combined. The `svc` row lists call number and frequency.
+
+The five most frequent physical addresses appear first by descending count, then by ascending address. Line numbers refer to the original source map. Dynamic tasks have a logical PC in place of a line number. For the duet, the leading entries are the supervisor loop that clears the child's page. The two user programs retire 19 instructions between them.

@@ -1,3 +1,5 @@
+from collections import Counter
+
 from verify import firefly
 
 
@@ -126,9 +128,56 @@ def sector_transfers():
     assert log[-1]["writes"] == 2 and log[-1]["tx_count"] == 5
 
 
+def fields(line):
+    return {key: int(value) for key, value in (pair.split("=") for pair in line.split())}
+
+
+def accounting():
+    for args in [
+        ("debug", "examples/metronome.ff"),
+        ("debug-os", "--quantum", "3", "examples/os/duet.ff", "--"),
+        ("debug-os", "--quantum", "2", "examples/os/count.ff", "examples/os/bounds.ff", "--"),
+        ("debug-os", "examples/os/boots.ff", "--", "catch call 16", "go"),
+    ]:
+        trace = capture(*args)[1:]
+        lines = firefly(*args, "profile 4096").splitlines()
+        start = next(i for i, line in enumerate(lines) if line.startswith("cycles="))
+        counts, modes, transfers = map(fields, lines[start:start+3])
+        events = Counter(event["event"] for event in trace)
+        assert counts == {
+            "cycles": len(trace), "retired": events[1] + events[4], "idle": events[2],
+            "irq": events[3], "preempt": events[5], "faults": events[6],
+        }
+        retired = [row for row in trace if row["retired"]]
+        addresses = Counter()
+        for row in retired:
+            base = 0 if row["origin"] != 1 else 2048 + ((row["context"] - 0x600) // 32) * 512
+            addresses[base + row["event_pc"]] += 1
+        assert modes == {
+            "supervisor": sum(x["origin"] == 0 for x in retired),
+            "handler": sum(x["origin"] == 2 for x in retired),
+            "user": sum(x["origin"] == 1 for x in retired),
+            "covered": len(addresses),
+        }
+        for kind, direction in [(1, "read"), (2, "write")]:
+            for device, region in [(False, "ram"), (True, "io")]:
+                assert transfers[f"{region}_{direction}"] == sum(
+                    x["bus_kind"] == kind and (x["bus_address"] >= 4096) == device
+                    for x in trace
+                )
+        hot = [line.split()[1:3] for line in lines if line.startswith("hot ")]
+        ranking = sorted(addresses, key=lambda address: (-addresses[address], address))
+        assert hot == [[f"{a:04x}", f"hits={addresses[a]}"] for a in ranking[:5]]
+        calls = Counter(row["detail"] for row in trace if row["event"] == 4)
+        if calls:
+            line, = [line[4:] for line in lines if line.startswith("svc ")]
+            assert fields(line) == {str(call): count for call, count in calls.items()}
+
+
 if __name__ == "__main__":
     peripherals()
     rule30()
     traps_and_bus()
     sector_transfers()
-    print("VCD serial, interrupt intervals, LED timing, Rule 30, user traps and sector bus timing passed.")
+    accounting()
+    print("VCD serial, interrupt intervals, LED timing, Rule 30, user traps, sector bus timing and profiles passed.")
