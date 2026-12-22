@@ -1,0 +1,94 @@
+namespace firefly
+
+fn wick_debugger() -> Debugger fails { Problem } {
+    let code = compile_wick(debug_sample())?
+    let d = debug_os([code.image], 7)?
+    feed(mut d.board.serial, "4\x02")?
+    d
+}
+
+test "wick source breakpoints reveal typed constants, slots and nested scopes" {
+    let d = wick_debugger()?
+    assert inspect(mut d, "source 1:5")?.contains("> 5 fn mix(")
+    let _ = inspect(mut d, "break 1:@10")?
+    assert inspect(mut d, "go")?.contains("pid=1 line=10")
+    assert inspect(mut d, "source 1")?.contains("> 10 ")
+    let values = inspect(mut d, "locals 1")?
+    assert values.contains("a:u16=10")
+    assert values.contains("b:u16=52")
+    assert values.contains("t:u16=62")
+    assert values.contains("k:i16=-2")
+    assert values.contains("yes:bool=true")
+    assert !values.contains("count:")
+    let chain = inspect(mut d, "stack 1")?
+    assert chain.starts_with("#0 mix line=10")
+    assert chain.contains("#1 main line=3")
+    assert inspect(mut d, "locals 1 1")?.contains("start:u16=10")
+    let _ = inspect(mut d, "break 1:@13")?
+    let _ = inspect(mut d, "go")?
+    let later = inspect(mut d, "locals 1")?
+    assert later.contains("count:u16=31")
+    assert !later.contains("yes:")
+}
+
+test "wick recovers caller registers and spills while suspended in the division helper" {
+    let d = wick_debugger()?
+    let _ = inspect(mut d, "break 1:__w_div")?
+    let _ = inspect(mut d, "go")?
+    let _ = inspect(mut d, "clear")?
+    let _ = inspect(mut d, "catch timer")?
+    let _ = inspect(mut d, "go")?
+    let _ = inspect(mut d, "go")?
+    assert !d.board.user.active
+    let stack = inspect(mut d, "stack 1")?
+    assert stack.starts_with("#0 __w_div")
+    assert stack.contains("#1 mix line=12")
+    assert stack.contains("#2 main line=3")
+    let values = inspect(mut d, "locals 1 1")?
+    assert values.contains("a:u16=10")
+    assert values.contains("k:i16=-1")
+    assert !values.contains("yes:")
+    assert !values.contains("count:")
+    assert inspect(mut d, "locals 1 2")?.contains("start:u16=10")
+}
+
+test "wick locals use saved values until the task restores clobbered state registers" {
+    let code = compile_wick("fn main() -> u16 { var a = 34; var b = 72; let k = state(1); return a + b + k; }")?
+    let d = debug_os([code.image], 32)?
+    for pc in 0..code.image.words.len() {
+        if code.image.words[pc] == 0xc801 {
+            let _ = inspect(mut d, "break 1:$pc")?
+            let _ = inspect(mut d, "go")?
+            assert d.board.cpu.r[3] != 34
+            assert d.board.cpu.r[4] != 72
+            for i in 0..2 {
+                let values = inspect(mut d, "locals 1")?
+                assert values.contains("a:u16=34")
+                assert values.contains("b:u16=72")
+                let _ = inspect(mut d, "step")?
+            }
+            return
+        }
+    }
+    assert false
+}
+
+test "wick source debugger rejects unavailable or damaged frames without stepping" {
+    let d = wick_debugger()?
+    for cmd in ["break 1:@0", "break 1:@4", "break 1:@999", "source 1:0", "source 2", "locals 1", "stack 1"] {
+        assert debug_error(mut d, cmd) != ""
+    }
+    assert d.board.cycles == 0
+    let _ = inspect(mut d, "break 1:@10")?
+    let _ = inspect(mut d, "go")?
+    assert debug_error(mut d, "locals 1 2").contains("frame")
+    let pc = d.board.cpu.pc
+    let original = d.board.ram[USER_START + pc]
+    d.board.ram[USER_START + pc] = 0
+    assert debug_error(mut d, "stack 1").contains("changed")
+    d.board.ram[USER_START + pc] = original
+    d.board.ram[USER_START + PAGE - 1] = 0
+    assert debug_error(mut d, "locals 1").contains("return")
+    let asm = debug_os([assemble("svc 0")?], 4)?
+    assert debug_error(mut asm, "source 1:1").contains("Wick")
+}

@@ -7,19 +7,21 @@ struct WFrame {
     epilogue: u64
     limit: u64
     linked: bool = false
+    saved: u64 = 0
     params: u64 = 0
     locals: Vec<WLocal> = []
 }
 
 struct WickInfo {
+    floor: u64 = 0
     source: Vec<str> = []
     frames: Vec<WFrame> = []
     depth: Vec<u64> = []
 }
 
-fn w_record_frame(mut a: WAssembly, f: WFunction, body: u64, epilogue: u64, linked: bool) {
+fn w_record_frame(mut a: WAssembly, f: WFunction, body: u64, epilogue: u64, linked: bool, saved: u64) {
     let frame = WFrame {
-        name: f.name.text, body, epilogue, limit: a.rows.len(), linked,
+        name: f.name.text, body, epilogue, limit: a.rows.len(), linked, saved,
         params: f.params.len(), locals: f.locals.clone(),
     }
     for i in 0..frame.locals.len() {

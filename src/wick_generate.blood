@@ -136,7 +136,7 @@ fn w_generate_function(m: WModule, mut g: WGen, id: u64) -> WAssembly fails { Pr
         if link { w_line(mut a, "pop r7") }
         w_line(mut a, "ret")
     }
-    w_record_frame(mut a, g.fun, body, epilogue, link)
+    w_record_frame(mut a, g.fun, body, epilogue, link, saved)
     g.depths[id] = saved + spills + g.peak
     if link { g.depths[id] += 1 }
     a
@@ -159,7 +159,7 @@ pub fn compile_wick(source: str) -> WickProgram fails { Problem } {
         let start = linked.rows.len()
         w_division(mut linked)
         let count = linked.rows.len() - start
-        linked.frames.push(WFrame { name: "__w_div", start, body: 0, epilogue: count, limit: count })
+        linked.frames.push(WFrame { name: "__w_div", start, saved: 1, body: 0, epilogue: count, limit: count })
     }
     if g.bounds {
         linked.line = 0

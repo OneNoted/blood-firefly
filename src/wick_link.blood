@@ -105,5 +105,6 @@ fn wick_link_storage(input: WAssembly, stack: u64, bss: u64, original: str) -> W
     }
     let info = wick_debug_info(original, image, a.frames, addresses)?
     image.wick = info
+    image.wick.floor = image.words.len() + bss
     WickProgram { source, image, stack, bss }
 }

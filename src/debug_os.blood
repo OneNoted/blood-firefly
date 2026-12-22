@@ -27,7 +27,9 @@ fn resolve(d: Debugger, text: str, length: u64) -> Location fails { Problem } {
         let pid = debug_pid(d, pair.before)?
         let symbols: Map<str, i64> = Map.new()
         if pid <= d.programs.len() { symbols = d.programs[pid - 1].symbols.clone() }
-        let address = literal(pair.after, symbols)?
+        let address = if pair.after.starts_with("@") {
+            wick_line_address(d, pid, pair.after[1..pair.after.len])?
+        } else { literal(pair.after, symbols)? }
         if address + length > PAGE { fail Problem { why: "outside task $pid" } }
         let physical = USER_START + (pid - 1) * PAGE + address
         return Location { pid, logical: address, physical }
@@ -37,13 +39,16 @@ fn resolve(d: Debugger, text: str, length: u64) -> Location fails { Problem } {
     Location { logical: address, physical: address }
 }
 
-fn saved_regs(d: Debugger, text: str) -> str fails { Problem } {
-    let pid = debug_pid(d, text)?
-    if running_pid(d) == pid { return registers(d.board.cpu) }
+fn task_core(d: Debugger, pid: u64) -> Core {
+    if running_pid(d) == pid { return d.board.cpu }
     let base = TABLE + (pid - 1) * STRIDE
     let cpu = Core { pc: d.board.ram[base + 8], flags: d.board.ram[base + 9] }
     for i in 0..8 { cpu.r[i] = d.board.ram[base + i] }
-    registers(cpu)
+    cpu
+}
+
+fn saved_regs(d: Debugger, text: str) -> str fails { Problem } {
+    registers(task_core(d, debug_pid(d, text)?))
 }
 
 fn trap_report(d: Debugger, pid: u64) -> str {
