@@ -13,6 +13,7 @@ struct WGen {
     strings: Vec<WToken> = []
     divide: bool = false
     bounds: bool = false
+    guard: WGuard = WGuard {}
 }
 
 fn w_stack(mut g: WGen, extra: u64) {

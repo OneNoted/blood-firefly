@@ -6,6 +6,7 @@ fn w_assign(m: WModule, mut g: WGen, n: WNode) fails { Problem } {
         return
     }
     let binding = if n.kind == "assign" { m.nodes[n.args[0]].binding } else { n.binding }
+    if g.guard.binding == binding { g.guard.active = false }
     let local = g.fun.locals[binding]
     if local.known { return }
     let id = n.args[n.args.len() - 1]
@@ -52,6 +53,7 @@ fn w_if(m: WModule, mut g: WGen, n: WNode) fails { Problem } {
 fn w_loop(m: WModule, mut g: WGen, n: WNode) fails { Problem } {
     let cond = m.nodes[n.args[0]]
     if cond.known && cond.value == 0 { return }
+    g.guard = WGuard {}
     let again = g.again.clone()
     let leave = g.leave.clone()
     g.again = w_label(mut g.out)
@@ -59,7 +61,9 @@ fn w_loop(m: WModule, mut g: WGen, n: WNode) fails { Problem } {
     w_line(mut g.out, "${g.again}:")
     let target = g.leave.clone()
     w_condition(m, mut g, n.args[0], target, false)?
+    g.guard = wick_guard(m, cond)
     w_stmt(m, mut g, n.args[1])?
+    g.guard = WGuard {}
     w_line(mut g.out, "jmp ${g.again}")
     w_line(mut g.out, "${g.leave}:")
     g.again = again
@@ -92,6 +96,7 @@ fn w_generate_function(m: WModule, mut g: WGen, id: u64) -> WAssembly fails { Pr
     g.temp = 0
     g.peak = 0
     g.linked = false
+    g.guard = WGuard {}
     g.out.rows = []
     g.epilogue = if main { "" } else { w_label(mut g.out) }
     w_stmt(m, mut g, f.body)?

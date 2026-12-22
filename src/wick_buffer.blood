@@ -76,9 +76,11 @@ fn w_index(m: WModule, mut g: WGen, n: WNode) fails { Problem } {
     let buf = m.buffers[n.binding]
     w_expr(m, mut g, n.args[0])?
     g.out.line = n.at.line
-    g.bounds = true
-    w_line(mut g.out, "cmpi r0, ${buf.size}")
-    w_branch(mut g.out, "bcs", "__w_bounds")
+    if !wick_proven(m, g.guard, n) {
+        g.bounds = true
+        w_line(mut g.out, "cmpi r0, ${buf.size}")
+        w_branch(mut g.out, "bcs", "__w_bounds")
+    }
     w_line(mut g.out, "addw r0, ${buf.name.text}")
 }
 
@@ -100,6 +102,7 @@ fn w_write_index(m: WModule, mut g: WGen, n: WNode, rhs: u64) fails { Problem } 
         w_line(mut g.out, "sta r0, ${n.at.text}+${index.value}")
         return
     }
+    if w_adjacent_copy(m, mut g, n, m.nodes[rhs]) { return }
     w_index(m, mut g, n)?
     if w_leaf(m.nodes[rhs]) {
         w_load(mut g, m.nodes[rhs], 1)

@@ -82,8 +82,25 @@ def check_ripple(disk):
     assert disk.read_bytes() == snapshot
 
 
+def installed_ripple(disk):
+    firefly("disk", "new", str(disk))
+    image = firefly("asm", RIPPLE).split()
+    assert len(image) <= 62
+    firefly("disk", "install", str(disk), "ripple", RIPPLE)
+    rows = [0] * 8
+    for steps in [3, 5, 2]:
+        output = firefly("shell", "--disk", str(disk), *(["run ripple"] * steps))
+        for _ in range(steps):
+            rows = rows[1:] + [(5 * rows[-1] + 1) % 256]
+        check_panel(output, bits(rows), steps)
+    snapshot = disk.read_bytes()
+    assert firefly("shell", "--ro", str(disk), "run ripple") == "exit 65530"
+    assert disk.read_bytes() == snapshot
+
+
 if __name__ == "__main__":
     with TemporaryDirectory(dir=ROOT) as folder:
         check_life(Path(folder) / "life.img")
         check_ripple(Path(folder) / "ripple.img")
-    print("Wick display tasks: 25 frames, individual toroidal neighborhoods and disk contents passed.")
+        installed_ripple(Path(folder) / "installed.img")
+    print("Wick display tasks: 25 direct frames, ten installed launches, toroidal neighborhoods and disk contents passed.")
