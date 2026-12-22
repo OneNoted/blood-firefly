@@ -44,10 +44,11 @@ Compare `external` with `adc_held` and `adc_count`. The converter samples on the
 
 The line `PWM=2E ADC=2E0` means duty 46 out of 64 cycles and a measured average of 736. The best reading can shift by a count or two with different initial phases. The program restores its chosen duty after logging. A new boot resets the circuit.
 
-The file `curve` begins with the requested level, chosen duty and corresponding measurement. Pairs of trial duty and measured level follow in execution order. To read the numerical words, use the directory output to choose a sector, then run `block N` in the debugger. After the first successful calibration on the fresh bench above the file is in sector 14.
+The file `curve` begins with the requested level, chosen duty and corresponding measurement. Pairs of trial duty and measured level follow in execution order. Inspect the words in hexadecimal or export the whole sequence as [little-endian pairs](storage.md#moving-files).
 
 ```sh
-mise run run -- debug-shell --ro bench.img 'block 14'
+mise run run -- disk dump bench.img curve
+mise run run -- disk export bench.img curve curve.bin --words
 ```
 
 An invalid target returns 1. Acquisition failure returns 2. A file error returns its [service code](kernel.md#file-services). On either acquisition or write failure the task requests zero duty. The display, converter and PWM output belong to the whole board. Keep one task in charge of the experiment if the measured feedback must correspond to its own output.

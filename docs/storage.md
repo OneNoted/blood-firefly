@@ -48,6 +48,23 @@ The host validates the assembled disk image before boot and again before saving.
 
 Saving creates a short-lived file named after the image with `.firefly-lock` appended. While holding it, Firefly compares the current host bytes against those read at boot and refuses to overwrite a changed file. Concurrent Firefly saves can therefore fail with an existing lock or a stale image. A process killed during save may leave a lock behind. Check that the volume is idle before removing a stale lock. Use a single writer and avoid editing the file externally during a save. Replacement relies on a same-directory rename and normal host filesystem semantics. Simulated power cuts model the sector device only.
 
+## Moving files
+
+```sh
+mise run run -- disk new trip.img
+mise run run -- disk import trip.img note examples/note.txt
+mise run run -- disk dump trip.img note
+mise run run -- disk export trip.img note copy.txt
+mise run run -- disk export trip.img note words.bin --words
+mise run run -- disk import trip.img note words.bin --words --replace
+```
+
+Import reads a regular host file. By default each byte, including zero and line endings, becomes one word. The maximum length is 448 bytes on an empty disk. An existing name requires `--replace`. This option also permits replacing an installed program. A new file needs at least one free slot even when empty. Export creates a new host file and rejects any word above 255 in byte mode.
+
+Use `--words` on either command for little-endian pairs, up to 896 bytes. A trailing unpaired byte is an error. `disk dump IMAGE NAME` prints hexadecimal word offsets, eight words per row and an ASCII column. Words outside 32–126 appear as dots. A file can span nonadjacent sectors. The dump follows the guest file order.
+
+The CLI boots a short task and transfers through the same file services as the [line editor](editor.md). Writes follow the usual disk publication rules. The transfer task keeps 448 words free in its own page, so it can fill a whole disk without installing itself.
+
 ## Installing a program
 
 ```sh

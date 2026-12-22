@@ -4,11 +4,11 @@
 mise run run -- shell help 'echo hello from RAM' 'sum 20 21 1' ps time led exit
 ```
 
-With no command arguments, `mise run run -- shell` opens a live terminal. Type `help` to see the commands and `exit` to finish. You can also pipe a script into standard input. A terminal shows a prompt. A pipe receives only the guest output. Both modes use a 100000-cycle budget.
+With no command arguments, `mise run run -- shell` opens a live terminal. Type `help` to see the commands and `exit` to finish. You can also pipe a script into standard input. A terminal shows `firefly>` while PID 1 waits for input. When a child reads the port, the prompt shows its PID, for example `pid 3>` in the [line editor](editor.md). A pipe receives only the guest output. Both modes use a 100000-cycle budget.
 
 When the supervisor reads an empty attached port, the machine pauses before the load retires. The CLI flushes output and waits for input. Feeding bytes resumes the same instruction. EOF detaches the port, so the read returns ffff. Time spent typing costs no simulated cycles. The port accepts up to 4,096 bytes per refill.
 
-In the scripted form each argument supplies one command. The CLI joins the arguments with line feeds and sends the bytes to the serial port. A user program in PID 1 reads them through system calls, edits a bounded line, looks up the command in memory and runs it. This works entirely inside the guest. The process terminates at end of input even if the last line has no newline.
+In the scripted form each argument supplies one line. An application that reads the serial port can consume subsequent lines. The CLI joins the arguments with line feeds and sends the bytes to the serial port. A user program in PID 1 reads them through system calls, edits a bounded line, looks up the command in memory and runs it. This works entirely inside the guest. The process terminates at end of input even if the last line has no newline.
 
 | Command | Behavior |
 | --- | --- |

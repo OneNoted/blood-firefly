@@ -47,6 +47,18 @@ mise run run -- disk check field.img
 
 The [disk guide](docs/storage.md) explains the 2 KiB volume, recovery and writeback rules. The guest kernel shares seven 64-word slots across files. A file can use up to 448 words. Run the [boot counter](examples/os/boots.ff) twice to see its value increase. Without a disk path each boot has fresh media.
 
+## Edit a host file on the guest
+
+```sh
+mise run run -- disk new desk.img
+mise run run -- disk install desk.img edit examples/wick/edit.wick
+mise run run -- disk import desk.img note examples/note.txt
+mise run run -- shell --disk desk.img 'run edit' note t n - '+Bring spare cells.' p x
+mise run run -- disk export desk.img note revised.txt
+```
+
+This replaces the second line of [the note](examples/note.txt) and prints both lines. The [editor](docs/editor.md) is a Wick program running in its own 512-word page. You can also [transfer 16-bit samples](docs/storage.md#moving-files) from the measurement lab.
+
 ## Install an application
 
 ```sh
@@ -125,4 +137,4 @@ The [device guide](docs/devices.md) covers the serial port, interrupt controller
 
 The Wick suite compares both constant-folded expressions and runtime computations with host integers, then runs the same code from source, system images and guest files.
 
-Read the release notes for [v0.13.0](docs/releases/v0.13.0.md), [v0.12.0](docs/releases/v0.12.0.md), [v0.11.0](docs/releases/v0.11.0.md), [v0.10.0](docs/releases/v0.10.0.md), [v0.9.0](docs/releases/v0.9.0.md), [v0.8.0](docs/releases/v0.8.0.md), [v0.7.0](docs/releases/v0.7.0.md), [v0.6.0](docs/releases/v0.6.0.md), [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
+Read the release notes for [v0.14.0](docs/releases/v0.14.0.md), [v0.13.0](docs/releases/v0.13.0.md), [v0.12.0](docs/releases/v0.12.0.md), [v0.11.0](docs/releases/v0.11.0.md), [v0.10.0](docs/releases/v0.10.0.md), [v0.9.0](docs/releases/v0.9.0.md), [v0.8.0](docs/releases/v0.8.0.md), [v0.7.0](docs/releases/v0.7.0.md), [v0.6.0](docs/releases/v0.6.0.md), [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).

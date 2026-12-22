@@ -124,7 +124,7 @@ The scalar interface exposes the first result word. Poll and timed receive retur
 
 ### Buffer services
 
-The following calls take buffer names directly. Pass a quoted file name of one through six visible ASCII bytes. The compiler supplies the terminator. All results are unsigned words, including [file error codes](kernel.md#file-services).
+For `read_file`, `put_file`, `remove_file` and `launch`, supply either a quoted name or a buffer of at least seven words. A name uses one through six ASCII codes in the range 33–126 followed by a zero. The compiler terminates literals. For runtime names the kernel checks the words before touching the destination. A name obtained by `list_file` is ready to use. The [editor](editor.md) builds its own name with `get()`. All results are unsigned words, including [file error codes](kernel.md#file-services).
 
 | Call | Effect |
 | --- | --- |
