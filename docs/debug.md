@@ -36,6 +36,51 @@ The session keeps one breakpoint and one watch. Setting another of the same kind
 
 Each invocation accepts up to 64 command arguments and 100000 steps total, including replays. A guest fault returns status 1 if the session ends on it. A deliberate pause or budget boundary in the debugger is a successful inspection.
 
+## Reverse execution
+
+Start recording before the part you want to examine. A reverse stop restores the entire machine to the start of the selected cycle. In this example the first word of the sort table still holds `000a` when `last write` stops. One step later it holds `ff91`.
+
+```sh
+mise run run -- debug examples/sort.ff record 'go 120' history 'last write data' 'mem data 2' step 'mem data 2' 'past 3'
+mise run run -- debug-os examples/os/bounds.ff -- record go 'last fault 5' 'regs 1'
+mise run run -- debug-os --input abc examples/wick/stream.wick examples/wick/meter.wick -- record 'break 2:@15' go 'previous 2' 'previous 2' 'locals 2'
+```
+
+| Command | Effect |
+| --- | --- |
+| `record` | Start recording or report the current window if already active |
+| `history` | Show the oldest available cycle, current cycle, segment count and spent budget |
+| `past N` | List up to 64 recorded cycles in chronological order without moving |
+| `back [N]` | Move back N cycles, default one |
+| `rewind CYCLE` | Move to an earlier absolute cycle, in decimal |
+| `last pc ADDRESS` | Stop before the last execution or guest fault at an instruction |
+| `last read ADDRESS`, `last write ADDRESS`, `last access ADDRESS` | Find a data transfer, including device access and stores that left the value unchanged |
+| `last call [N]`, `last fault [N]`, `last timer`, `last all` | Find a guest trap, optionally by service or fault number |
+| `last irq` | Find a supervisor interrupt entry |
+| `previous PID` | Step to the beginning of the previous recorded Wick source visit |
+| `last file NAME ADDRESS` | Find a registered application by logical PC, symbol or `@LINE`, even after collection |
+| `record off` | Release the rolling history |
+
+A forward watch reports the result of a transfer. A reverse search reports the recorded value and stops before the instruction. This lets you inspect a receive queue before a destructive read or check which register supplied a store. Each reverse move discards the later path. Run forward again to reconstruct it, or change the input to explore another outcome. Existing forward stop rules stay active. A failed search leaves the machine in place.
+
+### Source visits
+
+While a task is executing a Wick line, `previous PID` skips the rest of that visit, then finds the earliest retained instruction of the preceding visit. A backward jump begins a new visit even within one line. The search follows calls and skips compiler setup, teardown, runtime helpers and other tasks. If the task is suspended, the search starts with its most recent executed line. A PID address belongs to the current process instance. To reenter a collected application, use `last file` with [registered symbols](debug.md#following-an-installed-program).
+
+```sh
+mise run run -- disk new reverse.img
+mise run run -- disk install reverse.img bands examples/wick/bands.wick
+mise run run -- debug-shell --disk reverse.img --signal 128:0,1023 --symbols bands examples/wick/bands.wick 'feed run bands 32' record 'go 30000' history modules 'last file bands @33' 'buffer 3:record' 'previous 3' 'locals 3' 'last write 0xff31' drive step drive 'go 10' drive 'back 8' drive
+```
+
+Here the program has finished, its page has been collected and the shell has stopped. The file lookup brings back the process just before the display call. The preceding line shows the saved record length. Searching for the final command to the disk controller and stepping forward shows a write with three cycles remaining. After ten more cycles that transfer has committed. Going back eight leaves one cycle on the controller. All writes stay in the debugger's copy of the drive.
+
+### History limits
+
+The recorder keeps at most eight segments of up to 512 cycles each. Input, signal changes and publication of a new child start a new segment. Multiple changes at one cycle keep the latest configuration for that cycle. Older segments fall out as new ones arrive. Check `history` for the actual window.
+
+Restoring a manual mark starts fresh history at that snapshot if recording is active. A reverse move replays from the nearest retained checkpoint for up to 511 cycles. Actual replay work counts toward the 100000-cycle session budget. Moving backward never refunds time already spent. Stepping, profiling and waveform capture all feed the same history.
+
 ## Live sessions
 
 Append `-i` to a bare, OS or shell debug command. The debugger runs any earlier command arguments and continues from that exact machine state. A terminal shows a `debug>` prompt. A pipe receives only command output. Use `help` for the command list and `quit` or end of input to stop.

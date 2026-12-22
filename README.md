@@ -114,12 +114,13 @@ A listing prints the address, encoded words, decoded operands and original line 
 
 ```sh
 mise run run -- debug examples/sort.ff 'break shift' go 'watch data+1' go regs 'mem data 8'
+mise run run -- debug examples/sort.ff record 'go 120' 'last write data' 'mem data 2' step 'mem data 2'
 mise run run -- debug-shell 'line sum 2 3' 'break 1:sum' go tasks clear go uart
 mise run run -- debug-os --quantum 3 examples/os/duet.ff -- 'profile 6000' tasks uart
 mise run run -- debug-os examples/os/boots.ff -- 'catch call 16' go 'vcd 2000' > write.vcd
 ```
 
-The [debugger](docs/debug.md) can trace machine cycles, catch traps, inspect saved registers and replay a checkpoint including peripheral state. Append `-i` for a terminal session. With Wick tasks you can also [step by source line](docs/debug.md#following-wick-source), inspect typed locals and read caller frames. Supply [matching source files](docs/debug.md#following-an-installed-program) to inspect an application launched from disk. Profile an interval to find the busiest instructions or export a waveform starting at a selected system call.
+The [debugger](docs/debug.md) can trace machine cycles, catch traps, inspect saved registers and replay a checkpoint including peripheral state. Start [recording](docs/debug.md#reverse-execution) to find the last instruction that wrote to an address or step backwards across a function call. Append `-i` for a terminal session. With Wick tasks you can also [step by source line](docs/debug.md#following-wick-source), inspect typed locals and read caller frames. Supply [matching source files](docs/debug.md#following-an-installed-program) to inspect an application launched from disk. Profile an interval to find the busiest instructions or export a waveform starting at a selected system call.
 
 ## Drive the board
 
@@ -138,4 +139,4 @@ The [device guide](docs/devices.md) covers the serial port, interrupt controller
 
 The Wick suite compares both constant-folded expressions and runtime computations with host integers, then runs the same code from source, system images and guest files.
 
-Read the release notes for [v0.15.0](docs/releases/v0.15.0.md), [v0.14.0](docs/releases/v0.14.0.md), [v0.13.0](docs/releases/v0.13.0.md), [v0.12.0](docs/releases/v0.12.0.md), [v0.11.0](docs/releases/v0.11.0.md), [v0.10.0](docs/releases/v0.10.0.md), [v0.9.0](docs/releases/v0.9.0.md), [v0.8.0](docs/releases/v0.8.0.md), [v0.7.0](docs/releases/v0.7.0.md), [v0.6.0](docs/releases/v0.6.0.md), [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
+Read the release notes for [v0.16.0](docs/releases/v0.16.0.md), [v0.15.0](docs/releases/v0.15.0.md), [v0.14.0](docs/releases/v0.14.0.md), [v0.13.0](docs/releases/v0.13.0.md), [v0.12.0](docs/releases/v0.12.0.md), [v0.11.0](docs/releases/v0.11.0.md), [v0.10.0](docs/releases/v0.10.0.md), [v0.9.0](docs/releases/v0.9.0.md), [v0.8.0](docs/releases/v0.8.0.md), [v0.7.0](docs/releases/v0.7.0.md), [v0.6.0](docs/releases/v0.6.0.md), [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
