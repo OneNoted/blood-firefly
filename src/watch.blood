@@ -30,12 +30,22 @@ fn watch_report(board: Machine, watch: Watch, before: u64) -> str fails { Proble
     if bus.kind == 0 || bus.physical != address { return "" }
     let mode = if bus.kind == BUS_READ { "read" } else { "write" }
     if watch.mode != mode && watch.mode != "access" { return "" }
-    let text = "$mode ${hex4(address)} = ${hex4(bus.value)} from=${hex4(bus.pc)}"
+    transfer_summary(bus)
+}
+
+fn transfer_summary(bus: Transfer) -> str {
+    let mode = if bus.kind == BUS_READ { "read" } else { "write" }
+    let text = "$mode ${hex4(bus.physical)} = ${hex4(bus.value)} from=${hex4(bus.pc)}"
     if bus.logical != bus.physical { text.push(" logical=${hex4(bus.logical)}") }
     text
 }
 
-fn set_catch(mut d: Debugger, arg: str) -> str fails { Problem } {
+struct TrapFilter {
+    kind: str
+    detail: Option<u64> = .None
+}
+
+fn parse_catch(arg: str) -> TrapFilter fails { Problem } {
     let kind = arg.clone()
     let detail: Option<u64> = .None
     if arg.split_once(" ") is .Some(pair) {
@@ -51,7 +61,12 @@ fn set_catch(mut d: Debugger, arg: str) -> str fails { Problem } {
     if kind != "call" && kind != "timer" && kind != "fault" && kind != "all" {
         fail Problem { why: "expected call, timer, fault or all" }
     }
-    d.trap_kind = move kind
-    d.trap_detail = move detail
+    TrapFilter { kind, detail }
+}
+
+fn set_catch(mut d: Debugger, arg: str) -> str fails { Problem } {
+    let filter = parse_catch(arg)?
+    d.trap_kind = filter.kind
+    d.trap_detail = filter.detail
     "catch $arg"
 }

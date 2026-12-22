@@ -1,0 +1,100 @@
+namespace firefly
+
+test "inspect a profile backwards and stop before a same-value write or destructive read" {
+    let source = "lda r0, 0xff01\nsta r0, 200\nsta r0, 200\nlda r1, 200\nhalt"
+    let d = debug_program(source)?
+    for cmd in ["feed A", "record", "profile 10"] { let _ = inspect(mut d, cmd)? }
+    let before = inspect(mut d, "history")?
+    let log = inspect(mut d, "past 4")?
+    assert log.starts_with("cycle=1 pc=0002 ")
+    assert log.contains("read 00c8 = 0041")
+    assert inspect(mut d, "history")? == before
+    let read = inspect(mut d, "last access 200")?
+    assert read.starts_with("last read 00c8 = 0041")
+    assert d.board.cycles == 3
+    assert d.board.cpu.r[1] == 0
+    assert inspect(mut d, "last write 200")?.contains("cycle=2")
+    assert d.board.ram[200] == 65
+    assert inspect(mut d, "last write 200")?.contains("cycle=1")
+    assert d.board.ram[200] == 0
+    let _ = inspect(mut d, "last read 0xff01")?
+    assert d.board.serial.cursor == 0
+    assert d.board.cycles == 0
+    assert debug_error(mut d, "last read 0xff01") != ""
+}
+
+test "discarded future events cannot reappear after taking a different branch" {
+    let d = debug_program("nop\nlda r0, 0xff01\ncmpi r0, 65\nbne done\nsta r0, 200\ndone: halt")?
+    for cmd in ["record", "step", "feed A", "go", "rewind 0", "feed B", "go"] {
+        let _ = inspect(mut d, cmd)?
+    }
+    assert d.board.ram[200] == 0
+    let before = inspect(mut d, "history")?
+    assert debug_error(mut d, "last write 200") != ""
+    assert inspect(mut d, "history")? == before
+    assert inspect(mut d, "last pc 1")?.contains("cycle=1")
+    assert inspect(mut d, "past 8")?.starts_with("cycle=0 pc=0000 ")
+}
+
+test "find guest faults and timer preemption without overwriting the forward trap filter" {
+    let image = assemble("nop\nli r0, 42\nsvc 4\nhalt")?
+    let d = debug_os([image], 1)?
+    let _ = inspect(mut d, "record")?
+    let _ = inspect(mut d, "go")?
+    let _ = inspect(mut d, "catch call 4")?
+    assert inspect(mut d, "last fault 2")?.contains("pc=0004 pid=1")
+    assert inspect(mut d, "last call")?.starts_with("last call 4 cycle=")
+    assert d.board.cpu.r[0] == 42
+    assert inspect(mut d, "last timer")?.contains("pid=1 interrupt")
+    assert inspect(mut d, "go")?.starts_with("call 4 pid=1")
+}
+
+test "searches for mapped addresses stay within one process generation" {
+    let d = mixed_debugger()?
+    let _ = inspect(mut d, "record")?
+    let _ = inspect(mut d, "break-file bb start")?
+    let _ = inspect(mut d, "go 20000")?
+    assert d.board.cpu.r[0] == 22
+    assert debug_error(mut d, "last write 2:arg") != ""
+    let _ = inspect(mut d, "step")?
+    assert inspect(mut d, "last write 2:arg")?.contains("pid=2 file=bb")
+    assert d.board.cpu.r[0] == 22
+    assert debug_error(mut d, "last pc 2:start") != ""
+}
+
+test "search rejections preserve execution and input state" {
+    let d = debug_program("nop\nhalt")?
+    assert debug_error(mut d, "past 4") != ""
+    let _ = inspect(mut d, "record")?
+    let _ = inspect(mut d, "go")?
+    for cmd in ["past 0", "past 65", "last call 256", "last fault 0", "last read nope", "last write", "last pc 4096", "last timer 2", "last irq", "last unknown"] {
+        assert debug_error(mut d, cmd) != ""
+        assert d.board.cycles == 2
+        assert d.spent == 2
+    }
+}
+
+test "IRQ delivery, idle cycles and handler instructions are distinct in retained VCD history" {
+    let d = debug_program("ei\nwait\nhalt\nhandler: halt")?
+    store(mut d.board, TIMER_PERIOD, 4)?
+    store(mut d.board, TIMER_VECTOR, 3)?
+    let _ = inspect(mut d, "record")?
+    let _ = inspect(mut d, "vcd 10")?
+    let log = inspect(mut d, "past 8")?
+    assert log.contains("cycle=3 pc=0002 idle")
+    assert log.contains("cycle=4 pc=0002 irq")
+    assert log.contains("cycle=5 pc=0003 handler exec")
+    assert debug_error(mut d, "last pc 2") != ""
+    assert inspect(mut d, "last irq")?.ends_with("pc=0002 interrupt")
+    assert inspect(mut d, "step")?.contains("cycle=5 pc=0003")
+}
+
+test "a past listing spans adjacent checkpoints without replaying stale tail entries" {
+    let d = debug_program("li r0, 1000\nloop: addi r0, -1\nbne loop\nhalt")?
+    for cmd in ["record", "go 534", "rewind 509", "go 10", "back 4"] { let _ = inspect(mut d, cmd)? }
+    let log = inspect(mut d, "past 6")?
+    assert log.starts_with("cycle=509 pc=0002")
+    assert log.contains("cycle=512 pc=0003")
+    assert !log.contains("cycle=515")
+    assert inspect(mut d, "last pc loop")?.contains("cycle=513")
+}

@@ -1,0 +1,105 @@
+namespace firefly
+
+struct EventSearch {
+    mode: str
+    point: Option<Location> = .None
+    detail: Option<u64> = .None
+}
+
+fn replay_pid(event: Cycle) -> u64 {
+    if event.mode != MODE_USER { return 0 }
+    (event.base - USER_START) / PAGE + 1
+}
+
+fn recorded_kind(event: Cycle) -> str {
+    if event.kind == EVENT_IRQ { return "irq" }
+    if event.kind == EVENT_IDLE { return "idle" }
+    if event.kind == EVENT_CALL { return "call" }
+    if event.kind == EVENT_FAULT { return "fault" }
+    if event.kind == EVENT_PREEMPT { return "timer" }
+    "exec"
+}
+
+fn recorded_action(event: Cycle) -> str {
+    let name = recorded_kind(event)
+    if event.kind == EVENT_CALL || event.kind == EVENT_FAULT { return "$name ${event.detail}" }
+    name
+}
+
+fn past_cycles(d: Debugger, count: u64) -> str fails { Problem } {
+    if count > 64 { fail Problem { why: "past exceeds 64 cycles" } }
+    if d.past.segments.len() == 0 { fail Problem { why: "start recording with record" } }
+    let rows: Vec<str> = []
+    let first = if d.board.cycles > count { d.board.cycles - count } else { 0u64 }
+    for block in d.past.segments {
+        let start = block.board.cycles
+        let offset = if first > start { first - start } else { 0u64 }
+        if offset >= block.entries.len() { continue }
+        for i in offset..block.entries.len() {
+            let item = block.entries[i]
+            let event = item.event
+            let row = "cycle=${start + i} pc=${hex4(event.pc)}"
+            if event.mode == MODE_USER { row.push(" pid=${replay_pid(event)}") }
+            if event.mode == MODE_HANDLER { row.push(" handler") }
+            row.push(" ${recorded_action(event)}")
+            if event.retired || event.kind == EVENT_FAULT { row.push(" word=${hex4(event.word)}") }
+            if item.bus.kind != 0 { row.push(" ${transfer_summary(item.bus)}") }
+            rows.push(row)
+        }
+    }
+    if rows.len() == 0 { return "no recorded cycles" }
+    std.text.join(rows, "\n")
+}
+
+fn event_search(d: Debugger, arg: str) -> EventSearch fails { Problem } {
+    if arg == "irq" { return EventSearch { mode: arg } }
+    if arg.split_once(" ") is .Some(pair) {
+        let mode = pair.before
+        if mode == "pc" || mode == "read" || mode == "write" || mode == "access" {
+            let point = resolve(d, pair.after, 1)?
+            if mode == "pc" && point.physical >= RAM_WORDS { fail Problem { why: "PC outside RAM" } }
+            return EventSearch { mode, point: .Some { value: point } }
+        }
+    }
+    let filter = parse_catch(arg)?
+    EventSearch { mode: filter.kind, detail: filter.detail }
+}
+
+fn matches_event(query: EventSearch, item: Recorded, live: LiveMaps) -> bool {
+    let event = item.event
+    let mode = query.mode
+    if query.point is .Some(point) {
+        if point.pid != 0 && live.instance[point.pid - 1] != point.instance { return false }
+        if mode == "pc" {
+            return (event.retired || event.kind == EVENT_FAULT) &&
+                point.pid == replay_pid(event) && point.logical == event.pc
+        }
+        let bus = item.bus
+        if bus.kind == 0 || bus.physical != point.physical { return false }
+        return mode == "access" || (mode == "read" && bus.kind == BUS_READ) ||
+            (mode == "write" && bus.kind == BUS_WRITE)
+    }
+    if mode == "all" { return event.kind == EVENT_CALL || event.kind == EVENT_FAULT || event.kind == EVENT_PREEMPT }
+    if query.detail is .Some(number) { if event.detail != number { return false } }
+    recorded_kind(event) == mode
+}
+
+fn prior_event(mut d: Debugger, arg: str) -> str fails { Problem } {
+    let size = d.past.segments.len()
+    if size == 0 { fail Problem { why: "start recording with record" } }
+    let query = event_search(d, arg)?
+    for i in 0..size {
+        let block = d.past.segments[size - 1 - i]
+        for j in 0..block.entries.len() {
+            let index = block.entries.len() - 1 - j
+            let item = block.entries[index]
+            if !matches_event(query, item, block.live) { continue }
+            let target = block.board.cycles + index
+            let action = if query.mode == "pc" { "pc" }
+                else if query.point is .Some(point) { transfer_summary(item.bus) }
+                else { recorded_action(item.event) }
+            return replay_to(mut d, target, "last $action")?
+        }
+    }
+    fail Problem { why: "no recorded event for $arg" }
+}

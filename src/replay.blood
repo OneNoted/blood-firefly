@@ -3,9 +3,15 @@ namespace firefly
 const REPLAY_SPAN: u64 = 512
 const REPLAY_LIMIT: u64 = 8
 
+struct Recorded {
+    event: Cycle
+    bus: Transfer
+}
+
 struct Segment {
     board: Machine
     live: LiveMaps
+    entries: Vec<Recorded> = []
 }
 
 struct Replay {
@@ -45,6 +51,7 @@ fn tracked_cycle(mut board: Machine, mut loader: LoadTracker, mut past: Replay) 
     if board.bus.pc == loader.publish { observe_launch(board, mut loader) }
     let count = past.segments.len()
     if count != 0 {
+        past.segments[count - 1].entries.push(Recorded { event, bus: board.bus })
         let start = past.segments[count - 1].board.cycles
         if board.cycles - start >= REPLAY_SPAN || loader.issued != issued {
             replay_anchor(mut past, board, loader.live)
@@ -69,7 +76,10 @@ fn replay_to(mut d: Debugger, target: u64, reason: str) -> str fails { Problem }
     d.spent += cost
     if board.cycles != target { fail Problem { why: "recording ended before requested cycle" } }
     let keep: Vec<Segment> = []
-    for i in 0..index+1 { keep.push(d.past.segments[i]) }
+    for i in 0..index { keep.push(d.past.segments[i]) }
+    let tail = Segment { board: segment.board, live: segment.live }
+    for i in 0..cost { tail.entries.push(segment.entries[i]) }
+    keep.push(move tail)
     d.past.segments = move keep
     d.board = move board
     d.loader.live = segment.live.clone()
