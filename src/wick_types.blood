@@ -1,0 +1,157 @@
+namespace firefly
+
+struct WCheck {
+    fun: WFunction
+    active: Vec<u64> = []
+    loops: u64 = 0
+}
+
+fn wick_integer(ty: str) -> bool {
+    ty == "u16" || ty == "i16"
+}
+
+fn wick_scalar(ty: str) -> bool {
+    wick_integer(ty) || ty == "bool"
+}
+
+fn wick_require(at: WToken, expected: str, found: str) fails { Problem } {
+    if expected != found { fail wick_problem(at, "expected $expected, found $found") }
+}
+
+fn wick_service(name: str) -> u64 {
+    match name {
+        "put" => 1,
+        "get" => 2,
+        "yield" => 3,
+        "pid" => 4,
+        "ticks" => 5,
+        "send" => 6,
+        "recv" => 7,
+        "poll" => 8,
+        "state" => 9,
+        "sleep" => 10,
+        "timed" => 11,
+        "print" => 12,
+        "join" => 19,
+        _ => 256,
+    }
+}
+
+fn wick_reserved(name: str) -> bool {
+    wick_scalar(name) || name == "void" || wick_service(name) < 256
+}
+
+fn wick_bind(mut ctx: WCheck, name: WToken, ty: str, writable: bool) -> u64 fails { Problem } {
+    if wick_reserved(name.text) { fail wick_problem(name, "reserved name ${name.text}") }
+    for id in ctx.active {
+        if ctx.fun.locals[id].name.text == name.text { fail wick_problem(name, "duplicate binding ${name.text}") }
+    }
+    let slot = ctx.active.len()
+    if slot == 16 { fail wick_problem(name, "more than 16 live locals") }
+    let id = ctx.fun.locals.len()
+    ctx.fun.locals.push(WLocal { name, ty, writable, slot })
+    ctx.active.push(id)
+    if slot >= ctx.fun.slots { ctx.fun.slots = slot + 1 }
+    id
+}
+
+fn wick_resolve(ctx: WCheck, at: WToken) -> u64 fails { Problem } {
+    for id in ctx.active {
+        if ctx.fun.locals[id].name.text == at.text { return id }
+    }
+    fail wick_problem(at, "unknown local ${at.text}")
+}
+
+fn wick_call_type(mut m: WModule, mut ctx: WCheck, id: u64) -> str fails { Problem } {
+    let node = m.nodes[id]
+    let name = node.at.text
+    if wick_integer(name) {
+        if node.args.len() != 1 { fail wick_problem(node.at, "expected one argument to $name") }
+        let from = wick_type(mut m, mut ctx, node.args[0], "")?
+        if !wick_integer(from) && !(name == "u16" && from == "bool") {
+            fail wick_problem(node.at, "cannot convert $from to $name")
+        }
+        return name
+    }
+    let params: Vec<str> = []
+    let result = "u16"
+    let service = wick_service(name)
+    if service < 256 {
+        if service == 12 { params.push("text") }
+        else if service == 6 { params = ["u16", "u16"] }
+        else if service == 1 || service == 9 || service == 10 || service == 11 || service == 19 { params.push("u16") }
+        if service == 3 || service == 10 { result = "void" }
+    } else {
+        if name == "main" { fail wick_problem(node.at, "cannot call main") }
+        let found = false
+        for i in 0..m.functions.len() {
+            if m.functions[i].name.text != name { continue }
+            params = m.functions[i].types.clone()
+            result = m.functions[i].result.clone()
+            m.nodes[id].binding = i
+            if !ctx.fun.calls.contains(i) { ctx.fun.calls.push(i) }
+            found = true
+            break
+        }
+        if !found { fail wick_problem(node.at, "unknown function $name") }
+    }
+    if params.len() != node.args.len() { fail wick_problem(node.at, "$name expects ${params.len()} arguments") }
+    for i in 0..params.len() {
+        let arg = node.args[i]
+        let actual = wick_type(mut m, mut ctx, arg, params[i])?
+        wick_require(m.nodes[arg].at, params[i], actual)?
+    }
+    result
+}
+
+fn wick_unary_type(mut m: WModule, mut ctx: WCheck, node: WNode, hint: str) -> str fails { Problem } {
+    let arg = node.args[0]
+    let op = node.at.text
+    if op == "-" && m.nodes[arg].kind == "number" {
+        if m.nodes[arg].at.value > 32768 { fail wick_problem(node.at, "signed literal is below -32768") }
+        m.nodes[arg].ty = "i16"
+        return "i16"
+    }
+    let inner = wick_type(mut m, mut ctx, arg, hint)?
+    if op == "!" { wick_require(node.at, "bool", inner)? }
+    else if op == "-" { wick_require(node.at, "i16", inner)? }
+    else if !wick_integer(inner) { fail wick_problem(node.at, "expected integer operand") }
+    inner
+}
+
+fn wick_binary_type(mut m: WModule, mut ctx: WCheck, node: WNode, hint: str) -> str fails { Problem } {
+    let op = node.at.text
+    let shift = op == "<<" || op == ">>"
+    let left = wick_type(mut m, mut ctx, node.args[0], hint)?
+    let wanted = if shift { "u16" } else { left.clone() }
+    let right = wick_type(mut m, mut ctx, node.args[1], wanted)?
+    wick_require(node.at, wanted, right)?
+    if op == "&&" || op == "||" {
+        wick_require(node.at, "bool", left)?
+        return "bool"
+    }
+    if (op == "==" || op == "!=") && wick_scalar(left) { return "bool" }
+    if !wick_integer(left) { fail wick_problem(node.at, "expected integer operands") }
+    if op == "/" || op == "%" { wick_require(node.at, "u16", left)? }
+    if wick_precedence(op) == 7 { return "bool" }
+    left
+}
+
+fn wick_type(mut m: WModule, mut ctx: WCheck, id: u64, hint: str) -> str fails { Problem } {
+    let node = m.nodes[id]
+    let ty = ""
+    if node.kind == "number" {
+        ty = if hint == "i16" { "i16" } else { "u16" }
+        if ty == "i16" && node.at.value > 32767 { fail wick_problem(node.at, "signed literal exceeds 32767") }
+    } else if node.kind == "boolean" { ty = "bool" }
+    else if node.kind == "text" { ty = "text" }
+    else if node.kind == "name" {
+        let binding = wick_resolve(ctx, node.at)?
+        m.nodes[id].binding = binding
+        ty = ctx.fun.locals[binding].ty.clone()
+    } else if node.kind == "call" { ty = wick_call_type(mut m, mut ctx, id)? }
+    else if node.kind == "unary" { ty = wick_unary_type(mut m, mut ctx, node, hint)? }
+    else { ty = wick_binary_type(mut m, mut ctx, node, hint)? }
+    m.nodes[id].ty = ty.clone()
+    ty
+}

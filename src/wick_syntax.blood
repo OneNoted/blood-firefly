@@ -6,6 +6,15 @@ struct WNode {
     args: Vec<u64> = []
     hint: str = ""
     height: u64 = 1
+    ty: str = ""
+    binding: u64 = 0
+}
+
+struct WLocal {
+    name: WToken
+    ty: str
+    writable: bool
+    slot: u64
 }
 
 struct WFunction {
@@ -14,11 +23,17 @@ struct WFunction {
     types: Vec<str> = []
     result: str = "void"
     body: u64 = 0
+    locals: Vec<WLocal> = []
+    slots: u64 = 0
+    calls: Vec<u64> = []
+    live: bool = false
 }
 
 struct WModule {
     nodes: Vec<WNode> = []
     functions: Vec<WFunction> = []
+    entry: u64 = 0
+    order: Vec<u64> = []
 }
 
 struct WParser {
