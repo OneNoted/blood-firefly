@@ -19,6 +19,7 @@ The loader assembles the supervisor at physical zero and copies one to four inde
 | 0680–06bf | Cached disk catalog |
 | 06c0–06c7 | Active copy, filename and translated buffer address |
 | 06c8–06cc | Four parent links and the dynamic task high-water mark |
+| 06cd–06d0 | Current file head, continuation tag, remaining write length and candidate process slot |
 | 0800–0fff | Four 512-word user windows in argument order |
 
 User programs assemble at zero and start with r6 at 0200. Code, stack and writable data share the window. Keep space for the stack when laying out the program. The CPU checks logical addresses on every fetch, load and store. A fault ends just that task. The [instruction set](isa.md#protected-execution) describes the context and fault codes. Try `examples/os/bounds.ff` alongside a normal program.
@@ -104,18 +105,20 @@ A fresh boot includes a formatted, volatile [volume](storage.md). The first vali
 | Call | Inputs | Success in r0 |
 | --- | --- | --- |
 | 14, read file | r0 name address, r1 destination address, r2 capacity of 0–64 words | Word count, including zero for an empty file |
-| 15, list slot | r0 slot 0–6, r1 destination for seven words | Word count of the named file |
+| 15, list slot | r0 slot 0–6, r1 destination for seven words | Total word count of the named file |
+| 20, long read | Same as 14 with capacity up to 448 words | Word count |
 
 Names are NUL-terminated sequences of one to six visible ASCII words. The terminator must fit in the task's page. A list operation writes six name words with zero padding followed by a zero. A read validates the entire declared span, then verifies the checksum and trailing padding before copying any words. Only the file contents are copied.
 
-Both calls return ffff for invalid arguments, fffe for a missing name or empty slot, fffc for insufficient destination space and fffb for a damaged volume or payload. Programs can branch with `cmpi r0, 64` and `bhi error` to distinguish all errors from lengths.
+Read and list return ffff for invalid arguments, fffe for a missing name, empty slot or continuation slot, fffc for insufficient destination space and fffb for a damaged volume or payload. Programs can branch with `cmpi r0, 448` and `bhi error` to distinguish errors from lengths. A multi-sector read verifies every piece first, then reads them again to fill the destination. A damaged final sector leaves the entire destination untouched.
 
 | Call | Inputs | Success in r0 |
 | --- | --- | --- |
 | 16, put file | r0 name address, r1 source address, r2 length of 0–64 words | Word count written |
 | 17, remove file | r0 name address | Zero |
+| 21, long put | Same as 16 with a length up to 448 words | Word count written |
 
-Writing replaces a whole file. Creation takes the lowest free slot. An existing file can be replaced even when every slot is in use. An attempt to create an eighth file returns fffd. Both calls return fffa if write protection is active. Only the name is used for removal. A missing file returns fffe.
+Writing replaces a whole file. Creation takes the lowest free slot. A replacement can reuse its own slots even when the disk is full. A request requiring more space than is available returns fffd before any disk write. All three calls return fffa if write protection is active. Only the name is used for removal. A missing file returns fffe.
 
 Each call runs to completion in the supervisor. There is no implicit lock across multiple calls. Two tasks performing a read followed by a write can observe the same initial value. Use IPC to assign a single task responsibility for updating shared application state.
 
@@ -138,8 +141,11 @@ mise run run -- debug-os examples/os/duet.ff -- 'catch call' go go clear 'break 
 | --- | --- | --- |
 | 18, spawn | r0 source address, r1 word count, r2 argument | r0 child PID, ffff for an invalid span, fffe when no slot is free |
 | 19, join | r0 child PID | r0 result, r1 state (2 exited, 3 faulted). Invalid joins return ffff and zero respectively |
+| 22, launch | r0 file name address, r1 argument | r0 child PID, ffff invalid name, fffe missing file, fffd no window, fffb damaged file or volume, fff9 invalid application |
 
-The supervisor copies 1–512 words of the caller's memory into a fresh user window starting at logical zero. It clears the rest of the window, the record and mailbox, sets r6 to 512 and starts execution with the argument in r0 and the parent PID in r1. Other registers, PC and flags start at zero. Use relative branches or assemble code for a zero origin. Copying does not relocate absolute addresses.
+Launch reserves a free page while it checks each sector and loads up to 446 program words. The kernel strips the two-word header. It publishes the PID only after the payload is complete. A failed transfer cannot yield a runnable child. Programs installed on read-only disks can run normally.
+
+For spawn, the supervisor copies 1–512 words of the caller's memory into a fresh user window starting at logical zero. It clears the rest of the window, the record and mailbox, sets r6 to 512 and starts execution with the argument in r0 and the parent PID in r1. Other registers, PC and flags start at zero. Use relative branches or assemble code for a zero origin. Copying does not relocate absolute addresses.
 
 Only a direct parent can collect a child. Join waits if necessary, leaving other tasks runnable. The waiting parent's state is 7 and senders can still queue messages to it. An exit word may be ffff, so check r1 before interpreting the result. A collected child fault is handled and the OS can exit normally. An uncollected fault still makes the OS fail.
 

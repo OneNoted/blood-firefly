@@ -20,9 +20,11 @@ Sectors 0 and 1 are two generations of the catalog. A new disk starts at generat
 | 58–62 | Zeros |
 | 63 | Additive inverse of the preceding 63 words, modulo 65536 |
 
-An unused slot contains eight zeros. In an occupied slot, the first six words hold a name of one to six visible ASCII characters (33 through 126) followed by zero padding. Names are case-sensitive and flat. A slash in a name is a literal character. The next word holds a bank bit at bit 15 and the file's length of 0–64 words in bits 0–14. The last word is the sum of those data words modulo 65536. All payload words after the end must be zero.
+An unused slot contains eight zeros. In the first slot of a file, the first six words hold a name of one to six visible ASCII characters (33 through 126) followed by zero padding. Names are case-sensitive and flat. A slash in a name is a literal character. The next word holds a bank bit at bit 15 and the file's total length of 0–448 words in bits 0–14. The last word is the sum of this sector's payload words modulo 65536. The first sector contains up to 64 words. All payload words after the end must be zero.
 
-Slot *i* owns sectors *2 + 2i* and *3 + 2i*. The bank bit chooses the second sector when set. Replacing a file writes the other bank first. Switching to it takes one write to the older catalog. A power cut before that write completes leaves the current catalog and its data intact. Deleted and replaced content may remain on unreferenced sectors.
+Additional slots extend a file. Their first word is 0100 hexadecimal plus the first slot's index (0–6). The next five words are zero. The bank bit and checksum describe the local sector. Its length is the number of words in that sector, 64 except possibly for the last piece. Read the head first and then all its additional slots in ascending slot order, even those before the head. Every file occupies at least one slot. A 130-word file requires three slots with 64, 64 and 2 words. The directory shows a single name with length 130. Unextended files retain their original format.
+
+Slot *i* owns sectors *2 + 2i* and *3 + 2i*. The bank bit chooses the second sector when set. The guest checks that the file's existing slots plus free slots cover the request before issuing a write. Replacing a file writes the other bank of each reused slot and the first bank of newly allocated slots. One write to the older catalog publishes the entire file and releases any surplus slots. A power cut before that write completes leaves the current catalog and its data intact. Deleted and replaced content may remain on unreferenced sectors.
 
 ## Inspection and recovery
 
@@ -56,6 +58,6 @@ mise run run -- disk dis tools.img signal > extracted.ff
 mise run run -- os 500 extracted.ff
 ```
 
-`disk install` assembles a zero-origin program and boots a short installer task. That task uses the guest put service to store two header words and the program. Word 0 is f1a0 and word 1 is the count of following words. A file can hold 1–62 program words. Installing another program under the same name replaces it. The installer refuses an occupied name unless it already contains a well-formed application. Ordinary shell file commands can still remove or overwrite any name.
+`disk install` assembles a zero-origin program and boots a short installer task. That task uses the guest put service to store two header words and the program. Word 0 is f1a0 and word 1 is the count of following words. A file can hold 1–446 program words. Include both header words when calculating the number of 64-word slots. A 62-word program uses one slot and a 63-word program uses two. Run `check FILE.wick` to see the requirement for a compiled task. Installing another program under the same name replaces it. The installer refuses an occupied name unless it already contains a well-formed application. Ordinary shell file commands can still remove or overwrite any name.
 
 `disk dis` checks the volume and application header and prints the program as assembly. Reassembling preserves machine words. Names, data boundaries and original source locations are outside the format. A valid header identifies the layout only. It makes no promise that executing the words will finish or produce useful output.

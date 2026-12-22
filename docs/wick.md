@@ -13,7 +13,7 @@ mise run run -- os 20000 --input 'one two three' examples/wick/stream.wick meter
 
 [Stream](../examples/wick/stream.wick) sends bytes to PID 2 and closes the stream with a word of 65535. It yields and retries on a full mailbox. [Meter](../examples/wick/meter.wick) prints newline, word and byte counts. Both commands print `0 3 13` and both tasks return 13. Meter recognizes ASCII space and byte values 9 through 13 as separators. A non-ASCII input character may contribute several UTF-8 bytes.
 
-`check` reports the number of image words, worst-case reserved stack, zero-initialized storage (`bss`), remaining free words and whether the image fits a 62-word [application file](storage.md#installing-a-program). The source loader recognizes `.wick` in `asm`, `list`, `os`, `pack`, `debug-os` and `disk install`. Use the OS commands for execution because system calls require a user context.
+`check` reports the number of image words, worst-case reserved stack, zero-initialized storage (`bss`), remaining free words and whether the image fits a 446-word [application file](storage.md#installing-a-program). For larger installations it reports the number of 64-word disk slots including the two header words. The source loader recognizes `.wick` in `asm`, `list`, `os`, `pack`, `debug-os` and `disk install`. Use the OS commands for execution because system calls require a user context.
 
 ## Install a process inspector
 
@@ -49,7 +49,7 @@ fn upper(c: u16) -> u16 {
 }
 ```
 
-A file contains up to 32 functions. `main` returns a `u16` exit word and takes either no arguments or a single `u16` argument. Its initial value is zero on a normal boot. An assembly parent can set it through the [spawn service](kernel.md). Other functions take up to three named scalar parameters. Omit the result type for a function returning no value. Forward calls are allowed. The compiler rejects direct and indirect recursion, calls to `main`, paths missing a return and statements after an unconditional transfer.
+A file contains up to 32 functions. `main` returns a `u16` exit word and takes either no arguments or a single `u16` argument. Its initial value is zero on a normal boot. Set it from the shell with `run NAME N` or from a parent with [spawn or launch](kernel.md#starting-and-joining-tasks). Other functions take up to three named scalar parameters. Omit the result type for a function returning no value. Forward calls are allowed. The compiler rejects direct and indirect recursion, calls to `main`, paths missing a return and statements after an unconditional transfer.
 
 Use `let` for immutable bindings and `var` for mutable ones. Both require an initializer. The compiler infers a type unless one is specified, as in `var offset: i16 = -10;`. Parameters are immutable. Names are local to the block that introduced them. A name already in scope cannot be redeclared. Each function can have 16 simultaneous parameters and locals. Function names starting with `__w` are reserved for the linker.
 
@@ -117,6 +117,7 @@ Scalar functions in this table use `u16` arguments and return `u16` unless indic
 | `send(pid, word)` | Return zero on delivery, 65534 on full or 65535 on invalid destination |
 | `recv()`, `poll()`, `timed(cycles)` | Blocking, nonblocking or timed payload receive |
 | `join(pid)` | Wait for a child and collect its result |
+| `launch("name", arg)` | Start an installed child with one unsigned argument. Returns a PID from 1 to 4 or an error word |
 
 The scalar interface exposes the first result word. Poll and timed receive return zero both for a zero payload and for no message. Use a reserved sentinel in your protocol.
 
@@ -128,13 +129,13 @@ The following calls take buffer names directly. Pass a quoted file name of one t
 | --- | --- |
 | `write(buf, n)` | Write the first n low bytes in a single serial transfer |
 | `scan(buf)` | Display the first eight words as row patterns |
-| `read_file("name", buf)` | Load at most the buffer size or 64 words, whichever is smaller |
+| `read_file("name", buf)` | Load the file if it fits the buffer, up to 448 words |
 | `list_file(slot, buf)` | Fill seven words with the padded name and return the file length |
-| `put_file("name", buf, n)` | Replace an entire file with the first n words, up to 64 |
+| `put_file("name", buf, n)` | Replace an entire file with the first n words, up to 448 |
 | `remove_file("name")` | Delete the named file |
 | `spawn(buf, n, arg)` | Start n machine words from the buffer in a separate page with arg in r0 |
 
-Static buffer sizes must cover each fixed transfer. Dynamic lengths above capacity exit with 65533 before the system call. A file larger than the supplied read capacity returns 65532 without a partial copy. The compiler checks the span passed to `spawn`. The child executes its contents as machine code under normal user restrictions.
+The compiler selects the extended read and write calls for buffers above 64 words. Static buffer sizes must cover each fixed transfer. Dynamic lengths above capacity exit with 65533 before the system call. A file larger than the supplied read capacity returns 65532 without a partial copy. The compiler checks the span passed to `spawn`. The child executes its contents as machine code under normal user restrictions.
 
 ## Inspect the compiler output
 

@@ -48,6 +48,8 @@ def installed_life(folder):
     extracted.write_text(firefly("disk", "dis", disk, "glide"))
     assert [int(w, 16) for w in firefly("asm", extracted).split()] == words
     assert shell(disk, "cat glide") == "short"
+    listing = firefly("os", "7000", "--ro", disk, "examples/os/directory.ff")
+    assert listing.splitlines()[0] == "glide" and "result=0001" in listing
     rows = [64, 32, 224, 0, 0, 0, 0, 0]
     for step in range(5):
         check_panel(shell(disk, "run glide"), bits(rows))

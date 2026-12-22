@@ -11,7 +11,7 @@ next:
     svc SLOT
     cmpi r0, -2
     beq advance
-    cmpi r0, 64
+    cmpi r0, 448
     bhi error
     li r2, buffer
 emit:
