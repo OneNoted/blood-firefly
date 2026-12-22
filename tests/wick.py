@@ -1,4 +1,5 @@
 from pathlib import Path
+from random import Random
 import re
 import subprocess
 from tempfile import TemporaryDirectory
@@ -73,6 +74,43 @@ def expression_checks(path):
     return count
 
 
+def nested_checks(path):
+    rng = Random(15807)
+    total = 0
+    for _ in range(12):
+        a, b, c, d, e = (rng.randrange(65536) for _ in range(5))
+        x, y, z = (rng.randrange(33, 127) for _ in range(3))
+        rows = [
+            "buffer t[2] = [65535, 32768];",
+            "fn main() -> u16 {",
+            f"var a = {a}; var b = {b}; var c = {c}; var d = {d}; var e = {e};",
+            "put('[');",
+        ]
+        expected = bytearray(b"[")
+        cases = [
+            ("(a ^ b) + ((d * e) << c)", (a ^ b) + ((d * e) << (c & 15))),
+            ("(b + d) - ((~e + c) ^ a)", b + d - ((~e + c) ^ a)),
+            ("(a - e) * u16(i16(d) >> b)", (a - e) * (signed(d) >> (b & 15))),
+            ("(c * a) ^ (~t[1] & d)", (c * a) ^ (~32768 & d)),
+            ("(e | b) / ((d - a) | 1)", (e | b) // (((d - a) & 65535) | 1)),
+            ("(b & d) % ((a + c) | 1)", (b & d) % (((a + c) & 65535) | 1)),
+            ("u16(i16(c + d) >= i16(e - a))", signed((c + d) & 65535) >= signed((e - a) & 65535)),
+            ("get() + (get() * e) - get()", x + y * e - z),
+            ("(a * (b + c)) + (d ^ (e + b))", (a * (b + c)) + (d ^ (e + b))),
+        ]
+        for expr, result in cases:
+            rows.append(f"emit({expr});")
+            expected.extend((result & 65535).to_bytes(2, "little"))
+            total += 1
+        rows.extend(["put(']'); return 0;", "}", "fn emit(n: u16) { put(n); put(n >> 8); }"])
+        expected.append(93)
+        path.write_text("\n".join(rows))
+        text = "".join(map(chr, [x, y, z]))
+        output = firefly("os", "25000", "--quantum", "7", "--input", text, path)
+        assert output.startswith(terminal(expected) + "\npid=1 exited"), (output, expected)
+    return total
+
+
 def pipeline(folder):
     for text, quantum in [("", 1), ("one\ttwo\n \r\nthree\n", 3), ("café au lait", 19)]:
         data = text.encode()
@@ -122,6 +160,7 @@ if __name__ == "__main__":
     with TemporaryDirectory(dir=ROOT) as temp:
         folder = Path(temp)
         total = expression_checks(folder / "expressions.wick")
+        total += nested_checks(folder / "nested.wick")
         pipeline(folder)
         installed(folder)
         diagnostics(folder / "bad.wick")

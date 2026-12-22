@@ -82,3 +82,47 @@ test "out of range stores fail before the right side consumes serial data" {
     assert task_info(board, 0).result == 65533
     assert board.serial.cursor == 1
 }
+
+test "parallel integer subtrees can share scratch registers without touching the stack" {
+    let source = """
+        buffer table[1] = [120];
+        fn main() -> u16 {
+            let a = get();
+            let b = get();
+            return (a << 1) ^ ((b + a) >> 2) ^ (~table[0] & 255);
+        }
+        """
+    let program = compile_wick(source)?
+    assert program.stack == 0
+    assert task_info(wick_run(source, "AB")?, 0).result == 37
+}
+
+test "right subtrees use a third register to fetch operands from spilled locals" {
+    let source = """
+        fn main() -> u16 {
+            var a = 5;
+            var b = 10;
+            var c = 15;
+            var d = 20;
+            var e = 30;
+            return (a + b * c) - ((d + e) ^ a);
+        }
+        """
+    let program = compile_wick(source)?
+    assert program.stack == 2
+    assert program.source.contains("ld r2, r6, 1")
+    assert task_info(wick_run(source, "")?, 0).result == 100
+}
+
+test "nonlinear calls stay ordered for both commutative and asymmetric operators" {
+    let src = """
+        fn main() -> u16 {
+            let a = get() * get();
+            let b = get() - get();
+            if get() < get() { return a + b; }
+            return 0;
+        }
+        """
+    assert task_info(wick_run(src, "\x05\x06\x07\x02\x01\x02")?, 0).result == 35
+    assert task_info(wick_run(src, "\x05\x06\x07\x02\x02\x01")?, 0).result == 0
+}

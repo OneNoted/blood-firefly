@@ -113,7 +113,7 @@ fn w_operand(mut g: WGen, op: u64, dst: u64, rhs: WNode) {
         w_line(mut g.out, "${IMMEDIATE_NAMES[op]} r$dst, $value")
         return
     }
-    let reg: u64 = 1
+    let reg = if dst == 1 { 2u64 } else { 1u64 }
     if w_register(g, rhs) is .Some(saved) { reg = saved }
     else if rhs.kind == "name" {
         let line = g.out.line

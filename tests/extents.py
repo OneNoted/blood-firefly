@@ -38,12 +38,12 @@ def installed_life(folder):
     firefly("disk", "new", disk)
     words = [int(w, 16) for w in firefly("asm", LIFE).split()]
     code = [0xF1A0, len(words), *words]
-    assert 256 < len(code) <= 320
-    app = ("glide", [2, 4, 6, 8, 10], code)
+    assert 192 < len(code) <= 256
+    app = ("glide", [2, 4, 6, 8], code)
     firefly("disk", "install", disk, "glide", LIFE)
     directory, sectors = encode(1, [app])
     assert disk.read_bytes() == volume(header(0, {}), directory, sectors)
-    assert "slots=5/7" in firefly("disk", "check", disk)
+    assert "slots=4/7" in firefly("disk", "check", disk)
     extracted = folder / "glider.ff"
     extracted.write_text(firefly("disk", "dis", disk, "glide"))
     assert [int(w, 16) for w in firefly("asm", extracted).split()] == words
@@ -53,7 +53,7 @@ def installed_life(folder):
     rows = [64, 32, 224, 0, 0, 0, 0, 0]
     for step in range(5):
         check_panel(shell(disk, "run glide"), bits(rows))
-        current, new = encode(step + 2, [app, ("life", [12 + step % 2], rows)])
+        current, new = encode(step + 2, [app, ("life", [10 + step % 2], rows)])
         sectors.update(new)
         catalogs = (directory, current) if step % 2 else (current, directory)
         assert disk.read_bytes() == volume(*catalogs, sectors)
@@ -64,7 +64,7 @@ def installed_life(folder):
     firefly("disk", "install", disk, "copy", LIFE, expected=2)
     assert disk.read_bytes() == snapshot
     assert shell(disk, "rm glide", "ls") == "life 8"
-    after, _ = encode(7, [("life", [12], sectors[12])])
+    after, _ = encode(7, [("life", [10], sectors[10])])
     assert disk.read_bytes() == volume(directory, after, sectors)
 
 

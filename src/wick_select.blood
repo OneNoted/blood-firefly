@@ -12,7 +12,39 @@ fn w_compare(op: str, signed: bool) -> str fails { Problem } {
     }
 }
 
-fn w_pair(m: WModule, mut g: WGen, n: WNode) fails { Problem } {
+fn w_unary(mut g: WGen, n: WNode, reg: u64) {
+    g.out.line = n.at.line
+    if n.at.text == "!" { w_line(mut g.out, "xori r$reg, 1") }
+    else {
+        w_line(mut g.out, "not r$reg, r$reg")
+        if n.at.text == "-" { w_line(mut g.out, "addi r$reg, 1") }
+    }
+}
+
+fn w_second(m: WModule, mut g: WGen, id: u64) -> bool fails { Problem } {
+    let n = m.nodes[id]
+    if w_leaf(n) { w_load(mut g, n, 1); return true }
+    if n.kind == "index" && m.nodes[n.args[0]].known {
+        g.out.line = n.at.line
+        w_line(mut g.out, "lda r1, ${n.at.text}+${m.nodes[n.args[0]].value}")
+        return true
+    }
+    if n.kind == "call" && wick_integer(n.at.text) { return w_second(m, mut g, n.args[0])? }
+    if n.kind == "unary" {
+        if !w_second(m, mut g, n.args[0])? { return false }
+        w_unary(mut g, n, 1)
+        return true
+    }
+    if n.kind != "binary" || !wick_integer(n.ty) || n.at.text == "/" || n.at.text == "%" { return false }
+    let right = m.nodes[n.args[1]]
+    if !w_leaf(right) || !w_second(m, mut g, n.args[0])? { return false }
+    g.out.line = n.at.line
+    let op = w_alu(n.at.text, n.ty == "i16")?
+    w_operand(mut g, op, 1, right)
+    true
+}
+
+fn w_pair(m: WModule, mut g: WGen, n: WNode, commutes: bool) fails { Problem } {
     let left = m.nodes[n.args[0]]
     let right = m.nodes[n.args[1]]
     if w_leaf(left) && !w_leaf(right) {
@@ -22,11 +54,14 @@ fn w_pair(m: WModule, mut g: WGen, n: WNode) fails { Problem } {
         return
     }
     w_expr(m, mut g, n.args[0])?
-    if w_leaf(right) { w_load(mut g, right, 1); return }
+    if w_second(m, mut g, n.args[1])? { return }
     w_push(mut g, 0)
     w_expr(m, mut g, n.args[1])?
-    w_move(mut g, 1, 0)
-    w_pop(mut g, 0)
+    if commutes { w_pop(mut g, 1) }
+    else {
+        w_move(mut g, 1, 0)
+        w_pop(mut g, 0)
+    }
 }
 
 fn w_binary(m: WModule, mut g: WGen, node: WNode) fails { Problem } {
@@ -51,7 +86,7 @@ fn w_binary(m: WModule, mut g: WGen, node: WNode) fails { Problem } {
     }
     let dst: u64 = 0
     if op == 3 { dst = w_register(g, left) ?? 0 }
-    if !w_leaf(right) { w_pair(m, mut g, node)? }
+    if !w_leaf(right) { w_pair(m, mut g, node, commutes)? }
     else if dst == 0 { w_expr(m, mut g, node.args[0])? }
     g.out.line = node.at.line
     w_operand(mut g, op, dst, right)
@@ -107,7 +142,7 @@ fn w_divide(m: WModule, mut g: WGen, n: WNode) fails { Problem } {
         }
         return
     }
-    w_pair(m, mut g, n)?
+    w_pair(m, mut g, n, false)?
     g.out.line = n.at.line
     g.divide = true
     w_function_call(mut g, "__w_div", 1)
@@ -122,12 +157,7 @@ fn w_expr(m: WModule, mut g: WGen, id: u64) fails { Problem } {
     if n.kind == "call" { w_call(m, mut g, n)?; return }
     if n.kind == "unary" {
         w_expr(m, mut g, n.args[0])?
-        g.out.line = n.at.line
-        if n.at.text == "!" { w_line(mut g.out, "xori r0, 1") }
-        else {
-            w_line(mut g.out, "not r0, r0")
-            if n.at.text == "-" { w_line(mut g.out, "addi r0, 1") }
-        }
+        w_unary(mut g, n, 0)
     } else if n.ty == "bool" {
         let yes = w_label(mut g.out)
         let done = w_label(mut g.out)

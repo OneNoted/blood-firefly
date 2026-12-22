@@ -50,7 +50,7 @@ mise run run -- shell --disk life.img 'run glide'
 mise run run -- disk check life.img
 ```
 
-The program uses five disk slots and its saved rows use a sixth. Keep the executable name `glide` distinct from the data name `life`. [Life](../examples/wick/life.wick) creates a five-cell glider on the first run. Each subsequent boot advances one generation and saves the eight rows in `life`. It treats the top and bottom as neighbors, as well as the left and right edges.
+The program uses four disk slots and its saved rows use a fifth. Keep the executable name `glide` distinct from the data name `life`. [Life](../examples/wick/life.wick) creates a five-cell glider on the first run. Each subsequent boot advances one generation and saves the eight rows in `life`. It treats the top and bottom as neighbors, as well as the left and right edges.
 
 The update operates on all eight columns simultaneously. Two rotated copies of a row supply its horizontal neighbors. The top and bottom triples each produce a parity mask and a majority mask. The two middle neighbors use XOR and AND. Adding those three parity masks yields the overall odd bit and a carry. Exactly one of the three high bits and the carry must be set for a neighbor count of two or three. Intersect that mask with `odd OR current` to implement birth at three and survival at two or three.
 
