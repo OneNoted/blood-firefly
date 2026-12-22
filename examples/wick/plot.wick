@@ -1,0 +1,69 @@
+buffer path[128];
+buffer pulses[32];
+
+fn digit(c: u16) -> u16 {
+    if c >= '0' && c <= '9' { return c - '0'; }
+    if c >= 'A' && c <= 'V' { return c - ('A' - 10); }
+    return 65535;
+}
+
+fn main() -> u16 {
+    let count = read_file("path", path);
+    if count > len(path) { return count; }
+    for pass in 0..2 {
+        var cursor = 0;
+        while cursor < count {
+            let op = path[cursor];
+            cursor = cursor + 1;
+            if op == ' ' || op == '\n' || op == '\r' { continue; }
+            if op != 'M' && op != 'L' { return 1; }
+            if cursor + 2 > count { return 2; }
+            let x = digit(path[cursor]);
+            let y = digit(path[cursor + 1]);
+            if (x | y) > 31 { return 3; }
+            if pass == 1 {
+                let error = line(x, y, u16(op == 'L') << 4);
+                if error != 0 { return error; }
+            }
+            cursor = cursor + 2;
+        }
+    }
+    return 0;
+}
+
+fn line(x: u16, y: u16, ink: u16) -> u16 {
+    let pos = pen();
+    let x0 = pos & 255;
+    let y0 = pos >> 8;
+    var dir = ink;
+    var dx = x - x0;
+    if x < x0 {
+        dx = x0 - x;
+        dir = dir | 2;
+    }
+    var dy = y - y0;
+    if y < y0 {
+        dy = y0 - y;
+        dir = dir | 8;
+    }
+    var n = dx;
+    if dy > n { n = dy; }
+    if n == 0 { n = 1; }
+    var ax = n >> 1;
+    var ay = ax;
+    for i in 0..n {
+        var pins = dir;
+        ax = ax + dx;
+        if ax >= n {
+            ax = ax - n;
+            pins = pins | 1;
+        }
+        ay = ay + dy;
+        if ay >= n {
+            ay = ay - n;
+            pins = pins | 4;
+        }
+        pulses[i] = pins;
+    }
+    return stroke(pulses, n);
+}

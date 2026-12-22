@@ -95,8 +95,84 @@ def bounce(folder):
     assert sheet(firefly("debug", source, "go", "pbm")) == ink
 
 
+def render(path):
+    commands = "".join(path.split())
+    x = y = moves = 0
+    marks = set()
+    for i in range(0, len(commands), 3):
+        target = [int(c, 32) for c in commands[i + 1:i + 3]]
+        dx, dy = target[0] - x, target[1] - y
+        moves += abs(dx) + abs(dy)
+        if commands[i] == "L":
+            length = max(abs(dx), abs(dy), 1)
+            for k in range(length + 1):
+                offsets = [
+                    (1 if d >= 0 else -1) * ((2 * abs(d) * k + length) // (2 * length))
+                    for d in (dx, dy)
+                ]
+                marks.add((x + offsets[0], y + offsets[1]))
+        x, y = target
+    return marks, moves, (x, y)
+
+
+def vectors(folder):
+    disk = folder / "studio.img"
+    path = folder / "path"
+    program = "examples/wick/plot.wick"
+    firefly("disk", "new", disk)
+    path.write_text("M00" * 43)
+    firefly("disk", "import", disk, "path", path)
+    assert "result=fffc" in firefly("os", "8000", "--ro", disk, program)
+    firefly("shell", "--disk", disk, "rm path")
+    firefly("disk", "install", disk, "plot", program)
+    assert firefly("shell", "--ro", disk, "run plot") == "exit 65534"
+    flags = ["debug-shell", "--ro", disk, "feed run plot"]
+    rng = Random(31)
+    alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUV"
+    cases = [
+        (ROOT / "examples/sail.path").read_text(),
+        "L00 M11L11 M22 L33\r\nMVV LVV",
+        "MGG LVO LGG LOV LGG L8V LGG L0O LGG L08 LGG L80 LGG LO0 LGG LV8",
+        "M22L62L34L76L7AL42L22",
+        "M0VL00LV0LVVL0V".ljust(128),
+    ]
+    for _ in range(3):
+        cases.append(" ".join(
+            rng.choice("MLL") + rng.choice(alphabet) + rng.choice(alphabet)
+            for _ in range(10)
+        ))
+    for i, data in enumerate(cases):
+        path.write_text(data)
+        firefly("disk", "import", disk, "path", path, "--replace")
+        snapshot = disk.read_bytes()
+        expected, moves, (x, y) = render(data)
+        output = firefly("shell", "--ro", disk, "run plot")
+        assert output.startswith(f"plot x={x} y={y} pins=0000 ")
+        assert f"faults=0000 moves={moves} missed=0 marks={len(expected)}" in output
+        assert sheet(firefly(*flags, "go 100000", "pbm")) == expected
+        if i == 0:
+            assert len(expected) == 219 and moves == 424
+            assert "slots=7/7" in firefly("disk", "check", disk)
+            capture = firefly(*flags, "watch write 0xff93", "go 60000", "vcd 512")
+            samples = list(parse_vcd(capture))
+            assert samples[0]["bus_kind"] == 0
+            assert max(row["plot_moves"] for row in samples) == 38
+            assert trajectory(capture) == (set(), 0)
+        assert snapshot == disk.read_bytes()
+    for tail, code in [("X55", 1), ("L", 2), ("M0", 2), ("L0W", 3), ("LaV", 3), ("M 4", 3)]:
+        path.write_text("L44 L80 " + tail)
+        firefly("disk", "import", disk, "path", path, "--replace")
+        assert firefly("shell", "--ro", disk, "run plot") == f"exit {code}"
+        assert not sheet(firefly(*flags, "go 40000", "pbm"))
+    path.write_text("M55MV0")
+    firefly("disk", "import", disk, "path", path, "--replace")
+    state = firefly(*flags, "go 40000", "plotter")
+    assert "x=31 y=0" in state and "marks=0" in state
+
+
 if __name__ == "__main__":
     with TemporaryDirectory(dir=ROOT) as folder:
         spiral()
         bounce(Path(folder))
-    print("Motor edge timing, limit switches, missed steps, 513 spiral points and bitmap export passed.")
+        vectors(Path(folder))
+    print("Stepper timing, faults, 513 spiral points and eight installed vector drawings passed.")
