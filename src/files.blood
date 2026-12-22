@@ -83,6 +83,8 @@ fn file_source() -> str {
         ld r0, r4, 0
         cmpi r0, 0
         beq missing
+        cmpi r0, $TAIL_TAG
+        bcs missing
         mov r0, r4
         lda r1, BUFFER
         li r2, 6
@@ -101,8 +103,15 @@ fn file_source() -> str {
         add r0, r1
         ret
 
+    long_read:
+        ld r1, r5, 2
+        cmpi r1, $FILE_WORDS
+        bhi file_invalid
+        call file_span
+        bra read_span
     file_read:
         call file_buffer
+    read_span:
         sta r2, BUFFER
         call read_key
         call mount
@@ -114,12 +123,30 @@ fn file_source() -> str {
         ld r1, r5, 2
         cmp r0, r1
         bhi too_small
+        cmpi r0, 64
+        bls short_read
+        jmp read_chain
+    short_read:
+        call read_checked
+        call copy_piece
+        jmp file_length
+
+    piece_size:
+        ld r2, r4, 6
+        andi r2, 32767
+        cmpi r2, 64
+        bls size_ready
+        li r2, 64
+    size_ready:
+        ret
+
+    read_checked:
+        push r7
         call data_sector
         li r1, 1
         call sector_io
         li r0, STAGE
-        ld r2, r4, 6
-        andi r2, 32767
+        call piece_size
         call sum_words
         ld r3, r4, 7
         cmp r1, r3
@@ -133,16 +160,23 @@ fn file_source() -> str {
         addi r0, 1
         bra check_tail
     data_ready:
+        pop r7
+        ret
+    copy_piece:
+        push r7
         li r0, STAGE
         lda r1, BUFFER
-        ld r2, r4, 6
-        andi r2, 32767
+        call piece_size
         call copy_words
+        sta r1, BUFFER
+        pop r7
+        ret
     file_length:
         ld r0, r4, 6
         andi r0, 32767
         jmp respond
     bad_data:
+        pop r7
         jmp damaged
     too_small:
         li r0, -4

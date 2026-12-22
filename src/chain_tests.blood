@@ -1,0 +1,67 @@
+namespace firefly
+
+fn long_read(capacity: u64) -> str {
+    "li r0, key\nli r1, 64\nli r2, $capacity\nsvc 20\nsvc 0\nkey: .asciz \"x\"\n.org 64\n.fill 448, 0xeeee"
+}
+
+test "guest walks a fragmented input only after validating every component" {
+    let board = run_files(fragmented_volume(), [long_read(448)])?
+    assert task_info(board, 0).result == 130
+    assert board.drive.reads == 8
+    let dest = USER_START + 64
+    assert board.ram[dest] == APP_MAGIC
+    assert board.ram[dest + 1] == 128
+    for i in 4..130 { assert board.ram[dest + i] == i }
+    assert board.ram[dest + 130] == 0xeeee
+    assert board.ram[TABLE + 6] == PAGE
+}
+
+test "guest short and extended calls reject bad spans and hide tail slots" {
+    let disk = fragmented_volume()
+    let board = run_files(disk, [long_read(129), long_read(449), read_call("x", 300, 64), list_call(0, 204)])?
+    assert task_info(board, 0).result == 65532
+    assert task_info(board, 1).result == 65535
+    assert task_info(board, 2).result == 65532
+    assert task_info(board, 3).result == 65534
+    assert board.drive.reads == 2
+    let shell = file_session(disk, "ls\ncat x")?
+    assert terminal(shell.serial) == "x 130\nshort\n"
+}
+
+test "a damaged final sector never leaks a partially copied file into guest memory" {
+    for index in [512, 195, 769, 771] {
+        let disk = fragmented_volume()
+        disk.media[index] += 1
+        let board = run_files(disk, [long_read(130)])?
+        assert task_info(board, 0).result == 65531
+        for i in 64..194 { assert board.ram[USER_START + i] == 0xeeee }
+        assert board.cpu.r[6] == USER_START
+    }
+}
+
+test "guest rejects wrong tail ownership, order and padding before using the catalog" {
+    for index in [2, 3, 8, 32, 42, 43, 48] {
+        let disk = fragmented_volume()
+        disk.media[index] += 1
+        seal_catalog(mut disk, 0)
+        let board = run_files(disk, [long_read(130)])?
+        assert task_info(board, 0).result == 65531
+        assert board.drive.reads == 2
+        assert board.cpu.r[6] == USER_START
+    }
+}
+
+test "removing and truncating a fragmented file releases every tail together" {
+    let original = fragmented_volume()
+    let deleted = run_files(original, [remove_call("x")])?
+    assert task_info(deleted, 0).result == 0
+    assert catalog(deleted.drive)?.used == 0
+    assert deleted.drive.writes == 1
+    let changed = run_files(original, [put_call("x", 1, 123)])?
+    let directory = catalog(changed.drive)?
+    assert directory.used == 1
+    assert directory.files[0].length == 1
+    assert directory.files[0].sector == 9
+    assert changed.drive.media[9 * 64] == 123
+    assert parse_catalog(changed.drive, 0)?.files[0].length == 130
+}

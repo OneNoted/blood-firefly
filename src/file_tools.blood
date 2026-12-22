@@ -80,7 +80,7 @@ fn file_tools() -> str {
         svc FILE_SLOT
         cmpi r0, -2
         beq advance_slot
-        cmpi r0, 64
+        cmpi r0, $FILE_WORDS
         bhi file_error
         push r0
         li r0, ARG

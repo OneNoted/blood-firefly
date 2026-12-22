@@ -18,6 +18,10 @@ fn update_source() -> str {
         call find_file
         cmpi r4, 0
         beq no_file
+        call discard_tails
+        call clear_entry
+        jmp publish
+    clear_entry:
         li r0, 0
         mov r1, r4
         li r2, 8
@@ -26,7 +30,7 @@ fn update_source() -> str {
         addi r1, 1
         addi r2, -1
         bne erase_slot
-        jmp publish
+        ret
     no_file:
         jmp missing
 
@@ -39,6 +43,7 @@ fn update_source() -> str {
         call find_file
         cmpi r4, 0
         beq create_file
+        call discard_tails
         ld r3, r4, 6
         andi r3, 0x8000
         xori r3, 0x8000

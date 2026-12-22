@@ -146,10 +146,22 @@ fn mount_source() -> str {
         bcc reserved
         li r4, ENTRIES
     validate_entry:
+        ld r0, r4, 0
+        cmpi r0, $TAIL_TAG
+        bcc named_entry
+        call valid_owner
+        bne invalid_catalog
+        bra entry_ok
+    named_entry:
         ld r0, r4, 6
         andi r0, 32767
-        cmpi r0, 64
+        cmpi r0, $FILE_WORDS
         bhi invalid_catalog
+        cmpi r0, 64
+        bls check_name
+        call valid_chain
+        bne invalid_catalog
+    check_name:
         mov r0, r4
         li r1, 6
         li r2, 0
