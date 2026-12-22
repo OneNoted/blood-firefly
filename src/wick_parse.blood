@@ -1,0 +1,85 @@
+namespace firefly
+
+fn wick_block(mut p: WParser, depth: u64) -> u64 fails { Problem } {
+    let at = wick_here(p)
+    wick_expect(mut p, "{")?
+    let block = WNode { kind: "block", at }
+    while !wick_accept(mut p, "}") {
+        if wick_here(p).tag == "end" { fail wick_problem(wick_here(p), "expected '}'") }
+        let stmt = wick_stmt(mut p, depth + 1)?
+        block.args.push(stmt)
+    }
+    wick_add(mut p, block)?
+}
+
+fn wick_stmt(mut p: WParser, depth: u64) -> u64 fails { Problem } {
+    let start = wick_here(p)
+    let word = start.text
+    if depth > 16 { fail wick_problem(start, "statement nesting exceeds 16") }
+    if word == "if" || word == "while" {
+        p.pos += 1
+        let test = wick_expr(mut p, 1, 1)?
+        let body = wick_block(mut p, depth)?
+        let args: Vec<u64> = [test, body]
+        if word == "if" && wick_accept(mut p, "else") {
+            let other = if wick_here(p).text == "if" { wick_stmt(mut p, depth + 1)? }
+                else { wick_block(mut p, depth)? }
+            args.push(other)
+        }
+        return wick_add(mut p, WNode { kind: word, at: start, args })?
+    }
+    let node = WNode { kind: word, at: start }
+    if word == "let" || word == "var" {
+        p.pos += 1
+        node.at = wick_name(mut p)?
+        if wick_accept(mut p, ":") { node.hint = wick_name(mut p)?.text }
+        wick_expect(mut p, "=")?
+        node.args.push(wick_expr(mut p, 1, 1)?)
+    } else if word == "return" || word == "break" || word == "continue" {
+        p.pos += 1
+        if word == "return" && wick_here(p).text != ";" {
+            node.args.push(wick_expr(mut p, 1, 1)?)
+        }
+    } else {
+        let id = wick_expr(mut p, 1, 1)?
+        node.args.push(id)
+        node.kind = "eval"
+        if wick_accept(mut p, "=") {
+            if p.tree.nodes[id].kind != "name" { fail wick_problem(start, "expected assignment target") }
+            node.kind = "assign"
+            node.args.push(wick_expr(mut p, 1, 1)?)
+        }
+    }
+    wick_expect(mut p, ";")?
+    wick_add(mut p, node)?
+}
+
+fn wick_function(mut p: WParser) -> WFunction fails { Problem } {
+    wick_expect(mut p, "fn")?
+    let name = wick_name(mut p)?
+    let f = WFunction { name }
+    wick_expect(mut p, "(")?
+    if !wick_accept(mut p, ")") {
+        for n in 0..4 {
+            if n == 3 { fail wick_problem(wick_here(p), "at most three parameters") }
+            f.params.push(wick_name(mut p)?)
+            wick_expect(mut p, ":")?
+            f.types.push(wick_name(mut p)?.text)
+            if wick_accept(mut p, ")") { break }
+            wick_expect(mut p, ",")?
+        }
+    }
+    if wick_accept(mut p, "->") { f.result = wick_name(mut p)?.text }
+    f.body = wick_block(mut p, 0)?
+    f
+}
+
+fn wick_parse(source: str) -> WModule fails { Problem } {
+    let p = WParser { tokens: wick_tokens(source)? }
+    while wick_here(p).tag != "end" {
+        if p.tree.functions.len() == 32 { fail wick_problem(wick_here(p), "at most 32 functions") }
+        let f = wick_function(mut p)?
+        p.tree.functions.push(f)
+    }
+    p.tree
+}

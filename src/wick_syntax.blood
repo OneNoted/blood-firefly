@@ -1,0 +1,133 @@
+namespace firefly
+
+struct WNode {
+    kind: str
+    at: WToken
+    args: Vec<u64> = []
+    hint: str = ""
+    height: u64 = 1
+}
+
+struct WFunction {
+    name: WToken
+    params: Vec<WToken> = []
+    types: Vec<str> = []
+    result: str = "void"
+    body: u64 = 0
+}
+
+struct WModule {
+    nodes: Vec<WNode> = []
+    functions: Vec<WFunction> = []
+}
+
+struct WParser {
+    tokens: Vec<WToken>
+    pos: u64 = 0
+    tree: WModule = WModule {}
+}
+
+fn wick_here(p: WParser) -> WToken {
+    p.tokens[p.pos]
+}
+
+fn wick_accept(mut p: WParser, symbol: str) -> bool {
+    if wick_here(p).text != symbol { return false }
+    p.pos += 1
+    true
+}
+
+fn wick_expect(mut p: WParser, symbol: str) fails { Problem } {
+    if !wick_accept(mut p, symbol) { fail wick_problem(wick_here(p), "expected '$symbol'") }
+}
+
+fn wick_keyword(word: str) -> bool {
+    match word {
+        "fn" | "let" | "var" | "if" | "else" | "while" | "return" | "break" | "continue" | "true" | "false" => true,
+        _ => false,
+    }
+}
+
+fn wick_name(mut p: WParser) -> WToken fails { Problem } {
+    let at = wick_here(p)
+    if at.tag != "name" || wick_keyword(at.text) { fail wick_problem(at, "expected a name") }
+    p.pos += 1
+    at
+}
+
+fn wick_add(mut p: WParser, node: WNode) -> u64 fails { Problem } {
+    let index = p.tree.nodes.len()
+    let item = node.clone()
+    for arg in node.args {
+        let height = p.tree.nodes[arg].height + 1
+        if height > 32 { fail wick_problem(node.at, "syntax tree exceeds 32 levels") }
+        if height > item.height { item.height = height }
+    }
+    p.tree.nodes.push(item)
+    index
+}
+
+fn wick_precedence(op: str) -> u64 {
+    match op {
+        "||" => 1,
+        "&&" => 2,
+        "|" => 3,
+        "^" => 4,
+        "&" => 5,
+        "==" | "!=" => 6,
+        "<" | ">" | "<=" | ">=" => 7,
+        "<<" | ">>" => 8,
+        "+" | "-" => 9,
+        "*" | "/" | "%" => 10,
+        _ => 0,
+    }
+}
+
+fn wick_primary(mut p: WParser, depth: u64) -> u64 fails { Problem } {
+    let at = wick_here(p)
+    if depth > 24 { fail wick_problem(at, "expression nesting exceeds 24") }
+    if wick_accept(mut p, "(") {
+        let arg = wick_expr(mut p, depth + 1, 1)?
+        wick_expect(mut p, ")")?
+        return arg
+    }
+    if at.text == "-" || at.text == "!" || at.text == "~" {
+        p.pos += 1
+        let child = wick_expr(mut p, depth + 1, 11)?
+        return wick_add(mut p, WNode { kind: "unary", at, args: [child] })?
+    }
+    if at.tag == "number" || at.tag == "text" {
+        p.pos += 1
+        return wick_add(mut p, WNode { kind: at.tag, at })?
+    }
+    if at.text == "true" || at.text == "false" {
+        p.pos += 1
+        return wick_add(mut p, WNode { kind: "boolean", at })?
+    }
+    let name = wick_name(mut p)?
+    if !wick_accept(mut p, "(") { return wick_add(mut p, WNode { kind: "name", at: name })? }
+    let args: Vec<u64> = []
+    if !wick_accept(mut p, ")") {
+        for n in 0..4 {
+            if n == 3 { fail wick_problem(wick_here(p), "at most three arguments") }
+            let arg = wick_expr(mut p, depth + 1, 1)?
+            args.push(arg)
+            if wick_accept(mut p, ")") { break }
+            wick_expect(mut p, ",")?
+        }
+    }
+    wick_add(mut p, WNode { kind: "call", at: name, args })?
+}
+
+fn wick_expr(mut p: WParser, depth: u64, minimum: u64) -> u64 fails { Problem } {
+    let left = wick_primary(mut p, depth)?
+    while p.pos < p.tokens.len() {
+        let at = wick_here(p)
+        let prec = wick_precedence(at.text)
+        if prec < minimum { break }
+        p.pos += 1
+        let right = wick_expr(mut p, depth + 1, prec + 1)?
+        left = wick_add(mut p, WNode { kind: "binary", at, args: [left, right] })?
+    }
+    left
+}

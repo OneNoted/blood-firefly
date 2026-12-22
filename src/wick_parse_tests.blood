@@ -1,0 +1,78 @@
+namespace firefly
+
+fn parse_error(source: str) -> str {
+    try {
+        let _ = wick_parse(source)?
+        ""
+    } catch { Problem { why } => why }
+}
+
+test "wick parse preserves arithmetic and boolean precedence" {
+    let m = wick_parse("fn test(a: u16, b: i16) -> bool { return !false && 1 + 2 * 3 << 4 == a || b < -2; }")?
+    let f = m.functions[0]
+    assert f.params.len() == 2
+    assert f.types[1] == "i16"
+    assert f.result == "bool"
+    let ret = m.nodes[m.nodes[f.body].args[0]]
+    let either = m.nodes[ret.args[0]]
+    assert either.at.text == "||"
+    let both = m.nodes[either.args[0]]
+    assert both.at.text == "&&"
+    let eq = m.nodes[both.args[1]]
+    assert eq.at.text == "=="
+    let shift = m.nodes[eq.args[0]]
+    assert shift.at.text == "<<"
+    let plus = m.nodes[shift.args[0]]
+    assert plus.at.text == "+"
+    assert m.nodes[plus.args[1]].at.text == "*"
+    assert m.nodes[m.nodes[either.args[1]].args[1]].kind == "unary"
+}
+
+test "wick parse groups calls, assignments, loops and branches" {
+    let m = wick_parse("""
+        fn start() {
+            let a = bits(1, 2, next());
+            var b: u16 = 10 - 2 - 3;
+            while b != 0 {
+                b = b - 1;
+                if a == b { continue; } else if b < 2 { break; } else { put(b); }
+            }
+            return;
+        }
+        fn next() -> u16 { return 7; }
+        """)?
+    let body = m.nodes[m.functions[0].body]
+    assert body.args.len() == 4
+    let var_b = m.nodes[body.args[1]]
+    assert var_b.hint == "u16"
+    let diff = m.nodes[var_b.args[0]]
+    assert m.nodes[diff.args[0]].at.text == "-"
+    let loop_node = m.nodes[body.args[2]]
+    let block = m.nodes[loop_node.args[1]]
+    assert m.nodes[block.args[0]].kind == "assign"
+    let branch = m.nodes[block.args[1]]
+    assert m.nodes[branch.args[2]].kind == "if"
+    assert m.functions[1].name.text == "next"
+}
+
+test "wick parse stops at the offending token or end of file" {
+    assert parse_error("fn f() {\n  return 3\n}").starts_with("3:1: ")
+    assert parse_error("fn f() {").starts_with("1:9: ")
+    for text in ["fn true() {}", "fn f(a: x, b: y, c: z, d: q) {}", "fn f(,) {}", "fn f(a u16) {}", "fn f() -> {}"] {
+        assert parse_error(text) != ""
+    }
+    for text in ["let = 1;", "var x;", "return 1 + ;", "if ok return;", "f(1,2,3,4);", "f(2,);", "a = ;", "while {}", "1 = 2;", "continue", "if a {} else 7;"] {
+        assert parse_error("fn f() { $text }") != ""
+    }
+}
+
+test "wick limits nesting and long left associative expressions separately" {
+    let inner = "1"
+    let chain = "1"
+    for i in 0..48 { inner = "($inner)"; chain.push("+1") }
+    assert parse_error("fn f() { return $inner; }").contains("nesting")
+    assert parse_error("fn f() { return $chain; }").contains("tree")
+    let blocks = "break;"
+    for i in 0..32 { blocks = "if a { $blocks }" }
+    assert parse_error("fn f() { $blocks }").contains("nesting")
+}
