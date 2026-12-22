@@ -79,6 +79,19 @@ mise run run -- run examples/charge.ff 1800
 
 The [measurement bench](docs/lab.md) combines a simulated PWM pin, a low-pass circuit, a timed converter and guest software. Install the scope and the calibration tool together to measure a repeating input and save the trial readings from a feedback loop. The [Walsh analyzer](docs/lab.md#measure-changes-of-direction) displays eight signed signal components by magnitude and lets you replay a recording.
 
+## Plot a drawing
+
+```sh
+mise run run -- paper examples/spiral.ff 5000
+mise run run -- disk new studio.img
+mise run run -- disk install studio.img plot examples/wick/plot.wick
+mise run run -- disk import studio.img path examples/sail.path
+mise run run -- shell --ro studio.img 'run plot'
+mise run run -- debug-shell --ro studio.img 'feed run plot' 'go 100000' pbm > sail.pbm
+```
+
+Draw a spiral by driving the motor pins from assembly. Then use the [vector program](docs/plotter.md) to draw a sailboat on the simulated 32 by 32 sheet. A Wick task converts the file into steps, and the guest supervisor times the pulses. Export the result as a portable bitmap or inspect individual pulses in the debugger.
+
 ## Boot the operating system
 
 ```sh
@@ -131,7 +144,7 @@ mise run run -- panel examples/embers.ff 400
 mise run run -- wave examples/rule30.ff 500 > rule30.vcd
 ```
 
-The [device guide](docs/devices.md) covers the serial port, interrupt controller, periodic timer, disk controller and multiplexed LED matrix. The guest drives individual row and column signals. Firefly integrates their on-time to display a frame and can export transitions for a logic analyzer.
+The [device guide](docs/devices.md) covers the serial port, interrupt controller, periodic timer, disk controller, multiplexed LED matrix, analog inputs and plotter. The guest drives individual row and column signals. Firefly integrates their on-time to display a frame and can export transitions for a logic analyzer.
 
 ## Verification
 
@@ -139,4 +152,4 @@ The [device guide](docs/devices.md) covers the serial port, interrupt controller
 
 The Wick suite compares both constant-folded expressions and runtime computations with host integers, then runs the same code from source, system images and guest files.
 
-Read the release notes for [v0.16.0](docs/releases/v0.16.0.md), [v0.15.0](docs/releases/v0.15.0.md), [v0.14.0](docs/releases/v0.14.0.md), [v0.13.0](docs/releases/v0.13.0.md), [v0.12.0](docs/releases/v0.12.0.md), [v0.11.0](docs/releases/v0.11.0.md), [v0.10.0](docs/releases/v0.10.0.md), [v0.9.0](docs/releases/v0.9.0.md), [v0.8.0](docs/releases/v0.8.0.md), [v0.7.0](docs/releases/v0.7.0.md), [v0.6.0](docs/releases/v0.6.0.md), [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
+Read the release notes for [v0.17.0](docs/releases/v0.17.0.md), [v0.16.0](docs/releases/v0.16.0.md), [v0.15.0](docs/releases/v0.15.0.md), [v0.14.0](docs/releases/v0.14.0.md), [v0.13.0](docs/releases/v0.13.0.md), [v0.12.0](docs/releases/v0.12.0.md), [v0.11.0](docs/releases/v0.11.0.md), [v0.10.0](docs/releases/v0.10.0.md), [v0.9.0](docs/releases/v0.9.0.md), [v0.8.0](docs/releases/v0.8.0.md), [v0.7.0](docs/releases/v0.7.0.md), [v0.6.0](docs/releases/v0.6.0.md), [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).

@@ -148,6 +148,8 @@ For `read_file`, `put_file`, `remove_file` and `launch`, supply either a quoted 
 | `write(buf, n)` | Write the first n low bytes in a single serial transfer |
 | `scan(buf)` | Display the first eight words as row patterns |
 | `sample(buf, channel, interval)` | Read eight 10-bit codes. Returns 8 or 65535 |
+| `stroke(buf, n)` | Send 1–32 [step commands](kernel.md#plotter-services). Return the fault mask or 65535 on invalid input |
+| `pen()` | Read the plotter position, column in the low byte and row in the high byte |
 | `read_file("name", buf)` | Load the file if it fits the buffer, up to 448 words |
 | `list_file(slot, buf)` | Fill seven words with the padded name and return the file length |
 | `put_file("name", buf, n)` | Replace an entire file with the first n words, up to 448 |
@@ -155,6 +157,8 @@ For `read_file`, `put_file`, `remove_file` and `launch`, supply either a quoted 
 | `spawn(buf, n, arg)` | Start n machine words from the buffer in a separate page with arg in r0 |
 
 The [measurement driver](kernel.md#measurement-services) accepts channel numbers 0–3 and intervals 4–512. The compiler rejects constant settings outside the hardware limits. Dynamic settings are checked by the kernel.
+
+The [vector example](../examples/wick/plot.wick) fills a pulse buffer before each stroke. A constant length must fit the buffer and be in 1–32. A dynamic length above either upper bound exits with 65533. A dynamic zero reaches the driver and returns 65535.
 
 The compiler selects the extended read and write calls for buffers above 64 words. Static buffer sizes must cover each fixed transfer. Dynamic lengths above capacity exit with 65533 before the system call. A file larger than the supplied read capacity returns 65532 without a partial copy. The compiler checks the span passed to `spawn`. The child executes its contents as machine code under normal user restrictions.
 

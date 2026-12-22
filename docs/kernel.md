@@ -104,6 +104,14 @@ mise run run -- os 500 examples/os/signal.ff
 
 `svc 24` collects eight samples into consecutive words at r0. Set r1 to channel 0–3 and r2 to an interval of 4–512 cycles. The kernel checks the full user span, both settings and converter availability before changing any register. An invalid request or busy converter returns ffff. Otherwise the driver waits for the burst to finish, drains the FIFO and returns 8. The longest burst takes 3588 cycles plus setup, polling and copying. Other tasks wait during this service. The [device map](devices.md#pwm-and-sampling) describes the channels and conversion timing.
 
+## Plotter services
+
+`svc 25` accepts a user buffer address in r0 and a command count of 1–32 in r1. Each word supplies the five [pin bits](devices.md#plotter) for one pulse. A word of 17 steps right with the pen down. A word of 4 moves down with the pen up. A word of 16 sets a dot without stepping.
+
+The driver checks the entire span and all words first. An invalid request returns ffff without touching the device. Otherwise the driver clears the fault latch, runs every pulse with interrupts masked, raises the pen and returns the fault mask. It continues through a travel stop. Completed steps remain in effect. The next valid call starts with fresh fault bits. Cumulative move and miss counters survive.
+
+`svc 26` returns the current X coordinate in the low byte and Y in the high byte. Another task can move the head before the caller runs again. The [vector application](plotter.md) assumes a single writer.
+
 ## File services
 
 A fresh boot includes a formatted, volatile [volume](storage.md). The first valid file request loads both catalog sectors through the [disk controller](devices.md#sector-controller). The guest chooses the newer generation, validates names and lengths and caches the chosen catalog in supervisor RAM. Later calls share the cache. To see the seven-slot scan on an empty volume, run `mise run run -- os 5000 examples/os/directory.ff`.

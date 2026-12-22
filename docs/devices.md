@@ -125,3 +125,27 @@ The filter uses a charge q, initially zero, with 65536 units per converter count
 Conversion starts in the command cycle after that cycle's PWM and filter update. Channel 2 maps low and high to 0 and 1023. For channel 3 let p be the cycle modulo 256. The test code is `min(1023, 8 × min(p, 256 − p))`. The [measurement bench](lab.md) explains how to supply channel 1.
 
 The converter holds its sampled code until the end of the fourth cycle including the trigger cycle. A burst of N codes with interval P completes in `4 + (N − 1) × P` cycles. A FIFO read before completion on that same cycle consumes only a previous result. A full FIFO drops the new code and increments the loss count. A stop cancels pending conversions and retains completed data. Starting an idle converter empties the queue and clears the counters. Changing the channel, interval or starting again while busy faults. The PWM control remains writable during sampling.
+
+## Plotter
+
+The [plotter lab](plotter.md) starts at column 0, row 0 with the pen up and all pins low. The origin is at the top left. One successful positive X step moves right and one positive Y step moves down. Both can occur on the same cycle.
+
+| Address | Access | Meaning |
+| --- | --- | --- |
+| ff90 | R/W | Bit 0 X step, bit 1 negative X, bit 2 Y step, bit 3 negative Y, bit 4 pen down |
+| ff91 | R | Y in the high byte, X in the low byte |
+| ff92 | R | Bits 0–3 indicate X=0, X=31, Y=0 and Y=31 |
+| ff93 | R/W | Sticky faults. Write one to clear each selected bit |
+| ff94 | R | Low 16 bits of rejected axis steps |
+| ff95 | R | Low 16 bits of completed axis steps |
+| ff96 | R | Distinct points inked, 0–1024 |
+| ff97 | R/W | Row selector, 0–31 |
+| ff98 | R | Columns 0–15 of the selected row, leftmost bit first |
+| ff99 | R | Columns 16–31 in the same order |
+| ff9a | R/W | Write 1 to clear ink with the pen up and both step pins low. Reads zero |
+
+A rising step pin requests motion. Direction must have been stable for at least two cycles. Allow at least two cycles after a falling edge and six after any rising edge, including a rejected one. A step at cycle 10 may be followed by a fall at 14 and another rise at 16. Holding a step pin high has no further effect.
+
+Timing faults occupy bits 0 and 1 for X and Y direction setup, bits 2 and 3 for low time or rising-edge spacing. Either timing violation suppresses travel on that axis. Otherwise a step past the boundary sets bit 4 for X or bit 5 for Y and leaves that axis at the stop. Each rejected axis increments the miss count once, even if it violates several timing rules.
+
+Lowering the pen inks the starting point. With the pen down, every pin write also inks the final point after both axes have been evaluated. Raising the pen and moving in the same write leaves no ink. Clearing removes the marks without moving the head or resetting faults and counters. Invalid fields, reserved bits and a clear while the pen or a step pin is active are bus errors.

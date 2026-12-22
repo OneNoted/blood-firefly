@@ -24,6 +24,9 @@ Each quoted argument is one debugger command. Without commands the debugger prin
 | `feed TEXT` | Append input bytes to the serial port |
 | `uart` | Show accumulated serial output without draining |
 | `panel` | Inspect LED exposure |
+| `plotter` | Show head position, pins, limits, fault bits and motion totals |
+| `paper` | Inspect the [plotter sheet](plotter.md) as text |
+| `pbm` | Export the current sheet as a plain bitmap, final scripted command only |
 | `analog` | Read PWM state, converter settings, counters and queued codes without advancing |
 | `signal P:L0,L1,...` | Start a new [external input waveform](lab.md#choose-a-waveform) on the next cycle |
 | `drive` | Show transfer state, sector and completion counters |
@@ -92,7 +95,7 @@ mise run run -- debug-shell attach -i
 
 `attach` makes a read from an empty serial queue stall until you provide more input. At the second prompt, try `go`, `line sum 2 3`, `go` and `uart`. The guest waits for another command after printing 5. Use `eof` and `go` to let the shell finish. Guest input goes through `feed TEXT` or `line TEXT`. The debugger does not automatically forward its own command stream.
 
-Input accepts LF, CR or CRLF and a final line without a terminator. Up to 256 additional commands can be read, with a 1024-byte line limit and 64 KiB total. Errors print on standard error. The session continues after malformed input or a command error. A pipe with any such error ends with status 2. Run `vcd` as the final command argument in a separate scripted invocation to keep the export stream clean.
+Input accepts LF, CR or CRLF and a final line without a terminator. Up to 256 additional commands can be read, with a 1024-byte line limit and 64 KiB total. Errors print on standard error. The session continues after malformed input or a command error. A pipe with any such error ends with status 2. Run `vcd` or `pbm` as the final command argument in a separate scripted invocation to keep the export stream clean.
 
 ## Following Wick source
 
@@ -187,6 +190,8 @@ Timestamp zero records the initial state with no bus transfer. Each later timest
 | `pwm_duty`, `pwm_active`, `pwm_pin`, `pwm_filter`, `external` | Requested and latched duty, output bit, filtered and external levels |
 | `adc_input`, `adc_interval`, `adc_remaining`, `adc_held` | Channel, sample interval, remaining conversions and most recently sampled level |
 | `adc_count`, `adc_total`, `adc_lost` | FIFO depth, completed and dropped conversions |
+| `plot_pins`, `plot_x`, `plot_y`, `plot_limits` | Step, direction and pen outputs, head coordinates and travel switches |
+| `plot_faults`, `plot_moves`, `plot_missed`, `plot_marks` | Sticky errors, accepted and rejected axis steps and distinct inked points |
 | `event` | 0 initial, 1 ordinary retirement, 2 idle, 3 IRQ entry, 4 system call, 5 preemption, 6 user fault |
 | `origin`, `context` | Mode before the step (0 supervisor, 1 user, 2 handler) and physical user descriptor address |
 | `event_pc`, `instruction`, `detail`, `retired` | PC before the step, fetched word for retirements or faults, trap detail and retirement bit |
