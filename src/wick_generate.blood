@@ -150,6 +150,7 @@ fn w_generate_function(m: WModule, mut g: WGen, id: u64) -> WAssembly fails { Pr
 pub fn compile_wick(source: str) -> WickProgram fails { Problem } {
     let m = wick_analyze(source)?
     wick_fold(mut m)?
+    wick_plan(mut m)
     let g = WGen { fun: m.functions[m.entry] }
     let functions: Vec<WAssembly> = []
     for i in 0..m.functions.len() { functions.push(WAssembly {}) }

@@ -31,6 +31,10 @@ test "wick resolves later declarations and reuses out of scope local slots" {
     assert f.calls.len() == 1
     assert f.calls[0] == 1
     assert m.order[0] == 1
+    wick_fold(mut m)?
+    wick_plan(mut m)
+    assert m.functions[0].live
+    assert m.functions[1].live
     assert !m.functions[2].live
 }
 

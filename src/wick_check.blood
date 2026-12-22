@@ -116,13 +116,6 @@ fn wick_call_order(mut m: WModule) fails { Problem } {
             if !m.order.contains(i) { fail wick_problem(m.functions[i].name, "recursive call chain") }
         }
     }
-    m.functions[m.entry].live = true
-    for step in 0..count {
-        let i = m.order[count - step - 1]
-        if !m.functions[i].live { continue }
-        let calls = m.functions[i].calls
-        for callee in calls { m.functions[callee].live = true }
-    }
 }
 
 fn wick_analyze(source: str) -> WModule fails { Problem } {
