@@ -3,20 +3,25 @@ namespace firefly
 fn launcher_source() -> str {
     """
     launch:
-        cmpi r0, 3
-        bcc not_app
-        lda r1, ARG
-        cmpi r1, $APP_MAGIC
-        bne not_app
-        addi r0, -2
-        lda r1, ARG+1
-        cmp r0, r1
-        bne not_app
-        li r0, ARG+2
         li r2, 0
-        svc SPAWN
+    argument:
+        ld r3, r1, 0
+        cmpi r3, 0
+        beq invoke
+        subi r3, 48
+        cmpi r3, 9
+        bhi malformed
+        muli r2, 10
+        bcs malformed
+        add r2, r3
+        bcs malformed
+        addi r1, 1
+        bra argument
+    invoke:
+        mov r1, r2
+        svc LAUNCH
         cmpi r0, 4
-        bhi no_window
+        bhi file_error
         svc JOIN
         mov r5, r0
         li r0, fault
@@ -34,14 +39,6 @@ fn launcher_source() -> str {
         li r0, 10
         svc PUT
     launched:
-        jmp reply
-    no_window:
-        li r0, full
-        bra launch_error
-    not_app:
-        li r0, wrong_format
-    launch_error:
-        call puts
         jmp reply
     wrong_format: .asciz "not code\\n"
     """

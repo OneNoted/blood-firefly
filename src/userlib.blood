@@ -17,6 +17,7 @@ fn user_abi() -> str {
     .equ REMOVE_FILE, 17
     .equ SPAWN, 18
     .equ JOIN, 19
+    .equ LAUNCH, 22
     .equ PROCESSES, 1
     .equ TIME, 2
     .equ DISPLAY, 3

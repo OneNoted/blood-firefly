@@ -1,0 +1,73 @@
+namespace firefly
+
+fn launch_file(name: str, argument: u64) -> str {
+    "li r0, key\nli r1, $argument\nsvc 22\nsvc 0\nkey: .asciz \"$name\""
+}
+
+test "guest launches a scattered image with an argument and no header in child memory" {
+    let board = run_files(fragmented_volume(), [launch_file("x", 41)])?
+    assert task_info(board, 0).result == 2
+    assert task_info(board, 1).result == 42
+    assert board.drive.reads == 5
+    let base = USER_START + PAGE
+    assert board.ram[base] == 0x3001
+    assert board.ram[base + 1] == 0x0100
+    for i in 2..128 { assert board.ram[base + i] == i + 2 }
+    for i in 128..PAGE { assert board.ram[base + i] == 0 }
+}
+
+test "a damaged late sector or invalid header cannot claim a process slot" {
+    for index in [512, 195, 769, 771] {
+        let disk = fragmented_volume()
+        disk.media[index] += 1
+        let board = run_files(disk, [launch_file("x", 17)])?
+        assert task_info(board, 0).result == 65531
+        assert board.ram[OS_COUNT] == 1
+        assert board.ram[TABLE + STRIDE + 16] == 0
+        assert board.cpu.r[6] == USER_START
+    }
+    let disk = fragmented_volume()
+    disk.media[513] = 127
+    disk.media[33] -= 1
+    seal_catalog(mut disk, 0)
+    let board = run_files(disk, [launch_file("x", 17)])?
+    assert task_info(board, 0).result == 65529
+    assert board.ram[OS_COUNT] == 1
+}
+
+test "guest loader fails cleanly when all four windows belong to tasks" {
+    let sources = [launch_file("x", 7), "svc 0", "svc 0", "svc 0"]
+    let board = run_files(fragmented_volume(), sources)?
+    assert task_info(board, 0).result == 65533
+    assert board.ram[OS_COUNT] == 4
+    for i in 1..4 {
+        assert task_info(board, i).result == 0
+        assert board.ram[USER_START + i * PAGE] == 0x0100
+    }
+}
+
+test "wick can launch an installed child and collect its scalar return" {
+    let child = compile_wick("fn main(arg: u16) -> u16 { return arg * 2; }")?
+    let disk = install_program(format_volume(), "double", child.image.words)?.drive
+    let parent = compile_wick("fn main() -> u16 { return join(launch(\"double\", 21)); }")?
+    let board = run_files(disk, [parent.source])?
+    assert task_info(board, 0).result == 42
+    assert task_info(board, 1).state == REAPED
+    assert wick_error("fn main() -> u16 { return launch(\"\", 0); }").contains("file name")
+}
+
+test "the shell parses one decimal word and can reuse a large application slot" {
+    let disk = fragmented_volume()
+    let board = file_session(disk, "run x 41\nrun x 65535\nrun x 65536\nrun x 1x\nrun x 1 2\nrun x")?
+    assert terminal(board.serial) == "exit 42\n?\n?\n?\nexit 1\n"
+    assert board.ram[OS_COUNT] == 3
+    assert tasks(board).len() == 2
+}
+
+test "a 446-word image can read its last word and the cleared end of the page" {
+    let source = "lda r0, 445\nlda r1, 511\nadd r0, r1\nsvc 0\n.org 445\n.word 1234"
+    let disk = with_program(format_volume(), "large", source)?
+    let board = file_session(disk, "run large\nls")?
+    assert terminal(board.serial) == "exit 1234\nlarge 448\n"
+    assert board.drive.reads == 9
+}

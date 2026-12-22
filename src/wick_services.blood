@@ -28,6 +28,7 @@ fn wick_service(name: str) -> WService {
         "remove_file" => WService { number: 17, types: ["text"] },
         "spawn" => WService { number: 18, types: ["buffer", "u16", "u16"] },
         "join" => WService { number: 19, types: ["u16"] },
+        "launch" => WService { number: 22, types: ["text", "u16"] },
         _ => WService { number: 256 },
     }
 }
@@ -67,7 +68,7 @@ fn wick_span(m: WModule, node: WNode) -> Option<WSpan> {
 
 fn wick_check_service(m: WModule, node: WNode) fails { Problem } {
     let name = node.at.text
-    if name == "read_file" || name == "put_file" || name == "remove_file" {
+    if name == "read_file" || name == "put_file" || name == "remove_file" || name == "launch" {
         wick_file_name(m.nodes[node.args[0]].at)?
     }
     if name == "scan" && wick_size(m, node.args[0]) < 8 {

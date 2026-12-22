@@ -13,6 +13,12 @@ fn process_source() -> str {
     spawn_span:
         call span
         mov r3, r2
+        call vacant_window
+        cmpi r4, 0
+        bne claim_window
+        li r0, -2
+        jmp respond
+    vacant_window:
         li r4, TABLE
         lda r0, LIMIT
     find_window:
@@ -20,16 +26,21 @@ fn process_source() -> str {
         bcs grow
         ld r1, r4, STATE
         cmpi r1, REAPED
-        beq window
+        beq located_window
         addi r4, STRIDE
         bra find_window
     grow:
         lda r1, COUNT
         cmpi r1, 4
-        bcc extend_table
-        li r0, -2
-        jmp respond
-    extend_table:
+        bcc located_window
+        li r4, 0
+    located_window:
+        ret
+    claim_window:
+        lda r0, LIMIT
+        cmp r4, r0
+        bcc window
+        lda r1, COUNT
         addi r1, 1
         sta r1, COUNT
         sta r1, DYNAMIC
@@ -59,14 +70,23 @@ fn process_source() -> str {
         li r1, $PAGE
         st r1, r4, 6
         st r1, r4, 11
-        ld r1, r5, 2
-        st r1, r4, 0
         ld r1, r5, PID
         st r1, r4, 1
+        ld r1, r5, DETAIL
+        cmpi r1, 22
+        bne memory_child
+        ld r1, r5, 1
+        st r1, r4, 0
+        lda r1, BUFFER
+        bra clear_rest
+    memory_child:
+        ld r1, r5, 2
+        st r1, r4, 0
         mov r1, r0
         mov r0, r3
         ld r2, r5, 1
         call copy_words
+    clear_rest:
         ld r2, r4, 10
         addw r2, $PAGE
         sub r2, r1

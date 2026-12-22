@@ -24,13 +24,14 @@ fn file_tools() -> str {
     action:
         li r0, ARG
         cmpi r5, RUN
-        beq show
+        beq split_args
         cmpi r5, CAT
         beq show
         cmpi r5, REMOVE
         beq erase
         cmpi r5, SAVE
         bne malformed
+    split_args:
         li r1, ARG
     split:
         ld r2, r1, 0
@@ -45,6 +46,10 @@ fn file_tools() -> str {
         st r2, r1, 0
         addi r1, 1
     save:
+        cmpi r5, RUN
+        bne write_text
+        jmp launch
+    write_text:
         mov r2, r4
         sub r2, r1
         svc PUT_FILE
@@ -61,10 +66,6 @@ fn file_tools() -> str {
         svc READ_FILE
         cmpi r0, 64
         bhi file_error
-        cmpi r5, RUN
-        bne display_text
-        jmp launch
-    display_text:
         mov r1, r0
         li r0, ARG
         svc WRITE
@@ -105,7 +106,7 @@ fn file_tools() -> str {
         ld r0, r1, 0
         call puts
         jmp reply
-    errors: .word bad, missing, full, short, damaged, protected
+    errors: .word bad, missing, full, short, damaged, protected, wrong_format
     bad: .asciz "?\\n"
     missing: .asciz "missing\\n"
     full: .asciz "full\\n"
