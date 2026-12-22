@@ -24,11 +24,15 @@ fn console_prompt(board: Machine) -> str {
     "firefly> "
 }
 
-fn flush_console(mut board: Machine, previous: u64, prompt: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
+fn flush_console(mut board: Machine, previous: u64, marks: u64, prompt: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let output = std.bytes.Bytes.new()
     output.push_str(terminal(board.serial))
     if board.matrix.frames != previous {
         output.push_str(panel(board))
+        output.push_str("\n")
+    }
+    if board.plotter.marks != marks {
+        output.push_str(paper(board.plotter))
         output.push_str("\n")
     }
     if prompt { output.push_str(console_prompt(board)) }
@@ -41,9 +45,10 @@ fn interact(mut board: Machine, limit: u64) needs { std.sys.Stdio } fails { Prob
     attach(mut board.serial)
     while board.cycles < limit && board.stop == "" {
         let previous = board.matrix.frames
+        let marks = board.plotter.marks
         let remaining = limit - board.cycles
         run(mut board, remaining)
-        flush_console(mut board, previous, prompt)?
+        flush_console(mut board, previous, marks, prompt)?
         if !board.serial.stalled { break }
         let input = std.bytes.Bytes.new()
         let count = std.sys.Stdio.read_in(mut input)?
@@ -66,6 +71,7 @@ fn run_shell(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { P
         run(mut board, 100000)
         print_terminal(board.serial)
         if board.matrix.frames > 0 { std.sys.Stdio.println(panel(board)) }
+        if board.plotter.marks > 0 { std.sys.Stdio.println(paper(board.plotter)) }
     }
     let status = os_status(board)
     if status != 0u8 {

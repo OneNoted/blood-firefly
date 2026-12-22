@@ -8,7 +8,7 @@ const DEBUG_HELP: str = """
     break ADDRESS   watch [read|write|access] ADDRESS   catch all|timer|call [N]|fault [N]
     modules   break-file NAME ADDRESS
     regs [PID]   mem ADDRESS COUNT   tasks   drive   block N   panel   uart
-    analog   signal PERIOD:LEVEL[,LEVEL...]
+    plotter   paper   analog   signal PERIOD:LEVEL[,LEVEL...]
     attach   feed TEXT   line TEXT   eof
     source PID[:LINE]   locals PID [DEPTH]   stack PID   break PID:@LINE
     buffers PID   buffer PID:NAME[INDEX] [COUNT]
@@ -52,7 +52,7 @@ fn debug_byte(mut line: DebugInput, byte: u8) -> DebugLine {
 }
 
 fn debug_reply(mut d: Debugger, command: str) -> DebugLine {
-    if command.starts_with("vcd ") { return DebugLine { error: "use vcd only as the final scripted command" } }
+    if export_command(command) { return DebugLine { error: "use vcd and pbm only as the final scripted command" } }
     try {
         let output = inspect(mut d, command)?
         DebugLine { text: output }

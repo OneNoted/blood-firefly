@@ -23,6 +23,7 @@ run = [
     "python3 tests/hardware.py",
     "python3 tests/analog.py",
     "python3 tests/bands.py",
+    "python3 tests/plotter.py",
     "python3 tests/supervisor.py",
     "python3 tests/userland.py",
     "python3 tests/storage.py",

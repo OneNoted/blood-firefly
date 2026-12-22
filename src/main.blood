@@ -8,6 +8,7 @@ usage: firefly compile FILE
        firefly dis WORD...
        firefly run FILE [CYCLES [INPUT]]
        firefly panel FILE [CYCLES [INPUT]]
+       firefly paper FILE [CYCLES [INPUT]]
        firefly wave FILE CYCLES [INPUT]
        firefly hex CYCLES WORD...
        firefly debug FILE [COMMAND ...] [-i]
@@ -55,6 +56,7 @@ fn execute(words: Vec<u64>, limit: u64, input: str, mode: str) -> u8 needs { std
     run(mut board, limit)
     print_terminal(board.serial)
     if mode == "panel" { std.sys.Stdio.println(panel(board)) }
+    if mode == "paper" { std.sys.Stdio.println(paper(board.plotter)) }
     std.sys.Stdio.println(report(board))
     exit_status(board)
 }
@@ -110,7 +112,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Pr
         std.sys.Stdio.println(disassemble(parse_words(args, 1)?)?)
         return 0u8
     }
-    if (args[0] == "run" || args[0] == "panel" || args[0] == "wave" || args[0] == "load") && args.len() <= 4 {
+    if (args[0] == "run" || args[0] == "panel" || args[0] == "paper" || args[0] == "wave" || args[0] == "load") && args.len() <= 4 {
         if args[0] == "wave" && args.len() < 3 { fail Problem { why: USAGE } }
         let limit = if args.len() >= 3 { budget(args[2])? } else { 10000u64 }
         let input = if args.len() == 4 { args[3].clone() } else { "" }

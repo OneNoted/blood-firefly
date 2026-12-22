@@ -17,6 +17,9 @@ pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
     if command == "regs" { return registers(d.board.cpu) }
     if command == "analog" { return analog_status(d.board.analog) }
     if command == "drive" { return drive_status(d.board.drive) }
+    if command == "plotter" { return plot_status(d.board.plotter) }
+    if command == "paper" { return paper(d.board.plotter) }
+    if command == "pbm" { return pbm(d.board.plotter) }
     if command == "panel" { return panel(d.board) }
     if command == "uart" { return terminal(d.board.serial) }
     if command == "step" { return advance_debug(mut d, 1, false, true)? }
@@ -97,17 +100,21 @@ pub fn inspect(mut d: Debugger, command: str) -> str fails { Problem } {
     fail Problem { why: "unknown debug command: $command" }
 }
 
+fn export_command(command: str) -> bool {
+    command == "pbm" || command.starts_with("vcd ")
+}
+
 fn run_debug(mut d: Debugger, args: Vec<str>, start: u64) -> u8 needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
     if args.len() > start + 64 { fail Problem { why: "expected at most 64 debug commands" } }
     if start == args.len() { std.sys.Stdio.println(position(d)) }
-    let exporting = start < args.len() && args[args.len() - 1].starts_with("vcd ")
+    let exporting = start < args.len() && export_command(args[args.len() - 1])
     for i in start..args.len() {
         if args[i] == "-i" {
             if i + 1 != args.len() { fail Problem { why: "-i must be last" } }
             return debug_console(mut d)?
         }
-        if i + 1 < args.len() && args[i].starts_with("vcd ") {
-            fail Problem { why: "vcd must be the last command" }
+        if i + 1 < args.len() && export_command(args[i]) {
+            fail Problem { why: "exports must be the last command" }
         }
         let output = inspect(mut d, args[i])?
         if exporting && i + 1 < args.len() { std.sys.Stdio.eprintln(output) }

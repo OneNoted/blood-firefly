@@ -63,6 +63,7 @@ fn run_os(opts: BootOptions) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { P
     run(mut board, opts.cycles)
     print_terminal(board.serial)
     if board.matrix.frames > 0 { std.sys.Stdio.println(panel(board)) }
+    if board.plotter.marks > 0 { std.sys.Stdio.println(paper(board.plotter)) }
     if board.stop == "halt" && board.ram[OS_RESULT] == 2 { std.sys.Stdio.eprintln("deadlock: no runnable task") }
     std.sys.Stdio.println(task_table(board))
     std.sys.Stdio.println(report(board))

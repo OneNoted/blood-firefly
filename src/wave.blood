@@ -1,13 +1,14 @@
 namespace firefly
 
-const SIGNAL_IDS: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQR"
-const SIGNAL_BITS: [u64; 44] = [
+const SIGNAL_IDS: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const SIGNAL_BITS: [u64; 52] = [
     8, 8, 8, 16, 1, 1, 1, 13, 13, 8,
     16, 4, 1, 1, 16, 4, 2, 3, 16, 16,
     3, 2, 16, 12, 16, 8, 2, 16, 16, 16, 1, 32,
     7, 7, 1, 10, 10, 2, 16, 16, 10, 5, 16, 16,
+    5, 5, 5, 4, 6, 16, 16, 11,
 ]
-const SIGNAL_NAMES: [str; 44] = [
+const SIGNAL_NAMES: [str; 52] = [
     "rows", "shift", "latch", "frames", "pending", "handler", "waiting",
     "rx_consumed", "tx_count", "tx_data",
     "pc", "flags", "user", "enabled", "countdown",
@@ -16,13 +17,15 @@ const SIGNAL_NAMES: [str; 44] = [
     "bus_kind", "bus_address", "bus_value", "bus_logical", "retired", "cycles",
     "pwm_duty", "pwm_active", "pwm_pin", "pwm_filter", "external",
     "adc_input", "adc_interval", "adc_remaining", "adc_held", "adc_count", "adc_total", "adc_lost",
+    "plot_pins", "plot_x", "plot_y", "plot_limits", "plot_faults", "plot_moves", "plot_missed", "plot_marks",
 ]
 
 fn pin(flag: bool) -> u64 { if flag { 1u64 } else { 0u64 } }
 
-fn sample(board: Machine, event: Cycle) -> [u64; 44] {
+fn sample(board: Machine, event: Cycle) -> [u64; 52] {
     let bus = if event.kind == 0 { Transfer {} } else { board.bus }
     let count = board.serial.tx.len()
+    let p = board.plotter
     let chip = board.analog
     let adc = chip.adc
     let last = if count == 0 { 0u64 } else { board.serial.tx[count - 1].to_u64() }
@@ -37,6 +40,7 @@ fn sample(board: Machine, event: Cycle) -> [u64; 44] {
         bus.kind, bus.physical, bus.value, bus.logical, pin(event.retired), board.cycles & 0xffffffff,
         chip.duty, chip.active, chip.level, filtered(chip), chip.external,
         adc.channel, adc.interval, adc.remaining, adc.held, adc.count, adc.total & 65535, adc.lost & 65535,
+        p.pins, p.x.at, p.y.at, plot_limits(p), p.faults, p.moves & 65535, p.missed & 65535, p.marks,
     ]
 }
 
