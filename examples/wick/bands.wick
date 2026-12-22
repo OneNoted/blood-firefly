@@ -1,0 +1,48 @@
+buffer record[16];
+buffer work[8];
+buffer order[8] = [0,4,6,2,3,7,5,1];
+buffer screen[8];
+
+fn main(period: u16) -> u16 {
+    if period == 1 {
+        let n = read_file("wave", record);
+        if n != 8 && n != 16 { return 2; }
+    } else {
+        var interval = period;
+        if interval == 0 { interval = 32; }
+        if sample(record, 1, interval) != 8 { return 1; }
+    }
+    for i in 0..8 {
+        if record[i] > 1023 { return 3; }
+        work[i] = record[i] - 512;
+    }
+    transform();
+    for x in 0..8 {
+        let value = i16(work[order[x]]);
+        record[x + 8] = u16(value);
+        var magnitude = u16(value);
+        if value < 0 { magnitude = u16(-value); }
+        let height = (magnitude + 511) >> 9;
+        let mask = 128 >> x;
+        for y in 8 - height..8 {
+            screen[y] = screen[y] | mask;
+        }
+    }
+    let count = put_file("wave", record, len(record));
+    if count != len(record) { return count; }
+    return scan(screen);
+}
+
+fn transform() {
+    var stride = 1;
+    while stride < 8 {
+        for i in 0..8 {
+            if (i & stride) != 0 { continue; }
+            let a = work[i];
+            let b = work[i + stride];
+            work[i] = a + b;
+            work[i + stride] = a - b;
+        }
+        stride = stride << 1;
+    }
+}
