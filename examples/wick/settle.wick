@@ -1,0 +1,80 @@
+buffer readings[8];
+buffer curve[17];
+
+fn main(target: u16) -> u16 {
+    if target > 1023 { return 1; }
+    var low = 0;
+    var high = 64;
+    var best = 0;
+    var level = 0;
+    var error = 1024;
+    var used = 3;
+    while low <= high {
+        let duty = (low + high) >> 1;
+        pwm(duty);
+        sleep(896);
+        if sample(readings, 0, 8) != 8 {
+            pwm(0);
+            return 2;
+        }
+        let value = average();
+        curve[used] = duty;
+        curve[used + 1] = value;
+        used = used + 2;
+        let delta = distance(value, target);
+        if delta < error {
+            best = duty;
+            level = value;
+            error = delta;
+        }
+        if value == target { break; }
+        if value < target {
+            low = duty + 1;
+        } else {
+            if duty == 0 { break; }
+            high = duty - 1;
+        }
+    }
+    curve[0] = target;
+    curve[1] = best;
+    curve[2] = level;
+    let saved = put_file("curve", curve, used);
+    if saved != used {
+        pwm(0);
+        return saved;
+    }
+    pwm(best);
+    print("PWM=");
+    digit(best >> 4);
+    digit(best);
+    print(" ADC=");
+    digit(level >> 8);
+    digit(level >> 4);
+    digit(level);
+    put('\n');
+    return 0;
+}
+
+fn distance(a: u16, b: u16) -> u16 {
+    if a > b { return a - b; }
+    return b - a;
+}
+
+fn average() -> u16 {
+    var total = 4;
+    var i = 0;
+    while i < 8 {
+        total = total + readings[i];
+        i = i + 1;
+    }
+    return total >> 3;
+}
+
+fn digit(n: u16) {
+    let code = n & 15;
+    if code < 10 {
+        put('0' + code);
+    } else {
+        put('A' - 10 + code);
+    }
+}
