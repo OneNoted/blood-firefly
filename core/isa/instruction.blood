@@ -1,0 +1,105 @@
+namespace isa
+
+@derive(Copy, Eq)
+pub enum Instruction {
+    Halt
+    Nop
+    EnableInterrupts
+    DisableInterrupts
+    InterruptReturn
+    Wait
+    Service(u8)
+    Enter(Reg)
+    Compute { op: Op, dst: Reg, src: Reg }
+    ComputeWith { op: Op, dst: Reg, value: u16 }
+    Set { dst: Reg, value: u16 }
+    Add { dst: Reg, amount: i16 }
+    Load { dst: Reg, base: Reg, offset: i16 }
+    Store { src: Reg, base: Reg, offset: i16 }
+    LoadFrom { dst: Reg, address: u16 }
+    StoreTo { src: Reg, address: u16 }
+    Branch { when: Condition, offset: i16 }
+    Jump(u16)
+    Call(u16)
+    JumpTo(Reg)
+    Push(Reg)
+    Pop(Reg)
+}
+
+pub fn Instruction.decode(word: u16, extension: u16) -> Option<Instruction> {
+    let dst = Reg((word >> 9 & 7).to_u8())
+    let src = Reg((word >> 6 & 7).to_u8())
+    let op = Op.of((word & 15).to_u64())
+    let decoded: Instruction = match word >> 12 {
+        0 => match word {
+            0 => .Halt,
+            1 => .Nop,
+            2 => .EnableInterrupts,
+            3 => .DisableInterrupts,
+            4 => .InterruptReturn,
+            5 => .Wait,
+            _ => .Service(word.to_u8()),
+        },
+        1 => .Compute { op, dst, src },
+        2 => .Set { dst, value: extension },
+        3 => .Add { dst, amount: sign_extend(word, 9) },
+        4 => .Load { dst, base: src, offset: sign_extend(word, 6) },
+        5 => .Store { src: dst, base: src, offset: sign_extend(word, 6) },
+        6 => .LoadFrom { dst, address: extension },
+        7 => .StoreTo { src: dst, address: extension },
+        8 => {
+            let .Some(when) = Condition.at((word >> 8 & 15).to_u64()) else { return .None }
+            .Branch { when, offset: sign_extend(word, 8) }
+        },
+        9 => .Jump(word & 0xfff),
+        10 => .Call(word & 0xfff),
+        11 => .JumpTo(dst),
+        12 if word & 1 == 0 => .Push(dst),
+        12 if dst != STACK => .Pop(dst),
+        13 => .Enter(dst),
+        14 if op != .Mov && op != .Not => .ComputeWith { op, dst, value: extension },
+        _ => return .None,
+    }
+    if decoded.encode() == word { .Some(decoded) } else { .None }
+}
+
+pub fn Instruction.extension(i: Instruction) -> Option<u16> {
+    match i {
+        .Set { value, .. } | .ComputeWith { value, .. } => .Some(value),
+        .LoadFrom { address, .. } | .StoreTo { address, .. } => .Some(address),
+        _ => .None,
+    }
+}
+
+pub fn Instruction.size(i: Instruction) -> u16 { if i.extension().is_some() { 2 } else { 1 } }
+
+pub fn Instruction.encode(i: Instruction) -> u16 {
+    match i {
+        .Halt => 0,
+        .Nop => 1,
+        .EnableInterrupts => 2,
+        .DisableInterrupts => 3,
+        .InterruptReturn => 4,
+        .Wait => 5,
+        .Service(number) => 0x0100 | number.to_u16(),
+        .Compute { op, dst, src } => 0x1000 | at_dst(dst) | at_src(src) | op.index().to_u16(),
+        .Set { dst, .. } => 0x2000 | at_dst(dst),
+        .Add { dst, amount } => 0x3000 | at_dst(dst) | amount.to_u16() & 0x1ff,
+        .Load { dst, base, offset } => 0x4000 | at_dst(dst) | at_src(base) | offset.to_u16() & 0x3f,
+        .Store { src, base, offset } => 0x5000 | at_dst(src) | at_src(base) | offset.to_u16() & 0x3f,
+        .LoadFrom { dst, .. } => 0x6000 | at_dst(dst),
+        .StoreTo { src, .. } => 0x7000 | at_dst(src),
+        .Branch { when, offset } => 0x8000 | when.index().to_u16() << 8 | offset.to_u16() & 0xff,
+        .Jump(address) => 0x9000 | address,
+        .Call(address) => 0xa000 | address,
+        .JumpTo(r) => 0xb000 | at_dst(r),
+        .Push(r) => 0xc000 | at_dst(r),
+        .Pop(r) => 0xc001 | at_dst(r),
+        .Enter(r) => 0xd000 | at_dst(r),
+        .ComputeWith { op, dst, .. } => 0xe000 | at_dst(dst) | op.index().to_u16(),
+    }
+}
+
+priv fn at_dst(r: Reg) -> u16 { r.to_u16() << 9 }
+
+priv fn at_src(r: Reg) -> u16 { r.to_u16() << 6 }

@@ -1,0 +1,84 @@
+namespace board
+
+@derive(Copy, Eq, bind.Pack)
+pub enum Fault {
+    Illegal(u16)
+    Fetch(u16)
+    Read(u16)
+    Write(u16)
+    ServiceOutsideUser
+    NestedInterrupt
+    ReturnOutsideInterrupt
+    WaitWhileMasked
+    EnterWhileUnmasked
+    BadContext
+    BadWindow
+    SerialFull
+    VectorOutsideRam
+    BadRow
+    BadStrobe
+    CaptureWhileLit
+    DiskBusy
+    BadSector
+    BadDiskCommand
+    DiskProtected
+    DutyTooHigh
+    ConverterBusy
+    BadChannel
+    BadInterval
+    BadBurst
+    BadPins
+    BadFaultMask
+    BadPaperRow
+    ClearWhileActive
+}
+
+@derive(Copy, Eq, bind.Pack, std.arena.Ordinal)
+pub enum UserFault { Illegal, Privileged, Fetch, Read, Write }
+
+@derive(Copy, Eq, bind.Pack)
+pub enum Trap { Call(u8), Timer, Fault(UserFault) }
+
+pub fn UserFault.number(f: UserFault) -> u16 { f.index().to_u16() + 1 }
+
+pub fn Trap.cause(t: Trap) -> u16 { match t { .Call(_) => 1, .Timer => 2, .Fault(_) => 3 } }
+
+pub fn Trap.detail(t: Trap) -> u16 {
+    match t { .Call(number) => number.to_u16(), .Timer => 0, .Fault(f) => f.number() }
+}
+
+impl std.Show for Fault {
+    fn show(f: Fault, mut out: str) {
+        out.push(match f {
+            .Illegal(word) => "illegal ${isa.hex(word)}",
+            .Fetch(address) => "fetch at ${isa.hex(address)}",
+            .Read(address) => "read at ${isa.hex(address)}",
+            .Write(address) => "write at ${isa.hex(address)}",
+            .ServiceOutsideUser => "svc outside user mode",
+            .NestedInterrupt => "nested interrupt",
+            .ReturnOutsideInterrupt => "iret outside interrupt",
+            .WaitWhileMasked => "wait while masked",
+            .EnterWhileUnmasked => "enter requires masked supervisor",
+            .BadContext => "invalid context address",
+            .BadWindow => "invalid user window",
+            .SerialFull => "serial transmit full",
+            .VectorOutsideRam => "timer vector outside RAM",
+            .BadRow => "invalid row mask",
+            .BadStrobe => "expected strobe value 1",
+            .CaptureWhileLit => "capture while lit",
+            .DiskBusy => "disk busy",
+            .BadSector => "sector outside disk",
+            .BadDiskCommand => "invalid disk command",
+            .DiskProtected => "disk write protected",
+            .DutyTooHigh => "PWM duty exceeds 64",
+            .ConverterBusy => "converter busy",
+            .BadChannel => "invalid converter channel",
+            .BadInterval => "conversion takes four cycles",
+            .BadBurst => "expected 1..16 samples or continuous mode",
+            .BadPins => "invalid plotter pins",
+            .BadFaultMask => "invalid plotter fault mask",
+            .BadPaperRow => "plotter row outside paper",
+            .ClearWhileActive => "raise pen and lower step pins before clearing",
+        })
+    }
+}

@@ -1,0 +1,105 @@
+namespace board
+
+pub const SECTORS: u16 = 16
+pub const SECTOR_WORDS: u16 = 64
+pub const DISK_WORDS: u16 = SECTORS * SECTOR_WORDS
+priv const TRANSFER_CYCLES: u16 = 4
+
+@derive(Copy, Eq, std.Variants, std.arena.Ordinal)
+pub enum DrivePort { Select, Command, Status, Sectors, Words, Reads, Writes }
+
+@derive(Copy, Eq, bind.Pack, std.Name)
+pub enum DiskCommand { Read, Write }
+
+@derive(Copy, bind.Pack)
+pub struct Moving {
+    pub command: DiskCommand
+    pub remaining: u16
+}
+
+@derive(bind.Pack)
+pub struct Drive {
+    pub media: Memory = Memory.blank(1024)
+    pub is_protected: bool = false
+    pub selected: u16 = 0
+    pub moving: Option<Moving> = .None
+    pub reads: u64 = 0
+    pub writes: u64 = 0
+    pub stage: Memory = Memory.blank(64)
+}
+
+pub fn Drive.restart(d: Drive) -> Drive { Drive { media: d.media.clone(), is_protected: d.is_protected } }
+
+pub fn DiskCommand.number(c: DiskCommand) -> u16 { match c { .Read => 1, .Write => 2 } }
+
+pub fn Drive.command_number(d: Drive) -> u16 { match d.moving { .Some(moving) => moving.command.number(), .None => 0 } }
+
+pub fn Drive.remaining(d: Drive) -> u16 { match d.moving { .Some(moving) => moving.remaining, .None => 0 } }
+
+pub fn Drive.read(d: Drive, port: DrivePort) -> u16 {
+    match port {
+        .Select => d.selected,
+        .Command => d.command_number(),
+        .Status => isa.bit(d.moving.is_some()) | isa.bit(d.is_protected) << 1,
+        .Sectors => SECTORS,
+        .Words => SECTOR_WORDS,
+        .Reads => d.reads.to_u16(),
+        .Writes => d.writes.to_u16(),
+    }
+}
+
+pub fn Drive.write(mut d: Drive, port: DrivePort, value: u16) fails { Fault } {
+    if d.moving.is_some() { fail .DiskBusy }
+    match port {
+        .Select => {
+            if value >= SECTORS { fail .BadSector }
+            d.selected = value
+        },
+        .Command => {
+            let command: DiskCommand = match value { 1 => .Read, 2 => .Write, _ => fail .BadDiskCommand }
+            if command == .Write && d.is_protected { fail .DiskProtected }
+            d.moving = .Some(Moving { command, remaining: TRANSFER_CYCLES })
+        },
+        _ => fail .Write(Port.Drive(port).address()),
+    }
+}
+
+pub fn Drive.write_stage(mut d: Drive, index: u16, value: u16) fails { Fault } {
+    if d.moving.is_some() { fail .DiskBusy }
+    d.stage.set(index, value)
+}
+
+pub fn Drive.tick(mut d: Drive) {
+    let .Some(moving) = d.moving else { return }
+    if moving.remaining > 1 {
+        d.moving = .Some(Moving { command: moving.command, remaining: moving.remaining - 1 })
+        return
+    }
+    d.moving = .None
+    let start = d.selected * SECTOR_WORDS
+    match moving.command {
+        .Read => {
+            d.stage.put(0, d.media.block(start, SECTOR_WORDS))
+            d.reads += 1
+        },
+        .Write => {
+            d.media.put(start, d.stage.block(0, SECTOR_WORDS))
+            d.writes += 1
+        },
+    }
+}
+
+pub fn Drive.status(d: Drive) -> str {
+    let mode = if d.is_protected { "ro" } else { "rw" }
+    let activity = match d.moving { .Some(moving) => moving.command.name(), .None => "idle" }
+    "$mode sector=${d.selected} $activity remaining=${d.remaining()} reads=${d.reads} writes=${d.writes}"
+}
+
+pub fn Drive.dump_sector(d: Drive, sector: u16) -> str {
+    let rows: Vec<str> = []
+    for row in 0u16..8 {
+        let start = sector * SECTOR_WORDS + row * 8
+        rows.push("${isa.hex(start)}  ${asm.format_words(d.media.block(start, 8))}")
+    }
+    std.text.join(rows, "\n")
+}

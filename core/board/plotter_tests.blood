@@ -1,0 +1,69 @@
+namespace board
+
+test "a diagonal step marks both ends once and a held pin steps no further" {
+    let m = power_on("li r0, 21\nsta r0, 0xff90\nsta r0, 0xff90\nsta r0, 0xff90\nhalt")?
+    assert m.plotter.limits() == 5
+    m.run(8)
+    assert m.status == .Halted
+    assert registers(m, 0xff90)[..10].to_vec() == [21, 257, 0, 0, 0, 2, 2, 0, 0x8000, 0]
+    poke(mut m, 0xff97, 1)?
+    assert word(m, 0xff98)? == 0x4000 && word(m, 0xff99)? == 0
+}
+
+test "early turns and early steps set their own faults" {
+    let p = Plotter {}
+    p.write(.Pins, 1, 0)?
+    p.write(.Pins, 0, 2)?
+    p.write(.Pins, 1, 5)?
+    assert p.x.at == 1 && p.missed == 1 && p.faults == 4
+    p.write(.Pins, 2, 10)?
+    p.write(.Pins, 3, 11)?
+    assert p.faults == 5 && p.missed == 2
+    p.write(.Pins, 2, 15)?
+    p.write(.Pins, 3, 17)?
+    assert p.x.at == 0 && p.moves == 2
+    p.write(.Faults, 4, 18)?
+    assert p.faults == 1 && p.missed == 2
+}
+
+test "each axis has its own stops and a raised pen draws nothing" {
+    let p = Plotter {}
+    p.write(.Pins, 8, 0)?
+    for i in 0u64..31 {
+        p.write(.Pins, 13, i * 6 + 2)?
+        p.write(.Pins, 8, i * 6 + 4)?
+    }
+    assert p.marks == 0 && p.x.at == 31 && p.y.at == 0 && p.limits() == 6
+    assert p.missed == 31 && p.moves == 31 && p.faults == 32
+    p.write(.Pins, 16, 186)?
+    p.write(.Pins, 21, 188)?
+    assert p.read(.Position) == 287 && p.faults == 48 && p.marks == 2 && p.read(.Right) == 1
+    p.write(.Row, 1, 189)?
+    assert p.read(.Right) == 1
+    p.write(.Pins, 0, 190)?
+    p.write(.Clear, 1, 191)?
+    assert p.marks == 0 && p.read(.Right) == 0 && p.moves == 32 && p.faults == 48
+}
+
+test "refused writes change nothing and tasks cannot reach the pins" {
+    let p = Plotter {}
+    p.write(.Pins, 16, 0)?
+    for port in [PlotterPort.Pins, .Position, .Row, .Limits, .Clear, .Faults] {
+        assert (try p.write(port, if port == .Clear { 1 } else { 64 }, 2)).is_err()
+        assert p.pins == 16 && p.marks == 1 && p.read(.Row) == 0 && p.faults == 0
+    }
+    let user = sandbox("li r0, 16\nsta r0, 0xff90")?
+    user.run(10)
+    assert user.ram.at(CONTEXT + 13) == UserFault.Write.number() && user.plotter.marks == 0
+    let bad = power_on("li r0, 32\nsta r0, 0xff90\nhalt")?
+    bad.run(5)
+    assert crash(bad) == .Some(.BadPins) && bad.cpu.pc == 2 && bad.cycles == 1 && bad.plotter.pins == 0
+}
+
+test "the sheet and the bitmap show the same dots" {
+    let p = Plotter {}
+    p.write(.Pins, 16, 0)?
+    p.write(.Pins, 17, 6)?
+    assert p.sheet().starts_with("plot x=1 y=0 pins=0011 limits=0004 faults=0000 moves=1 missed=0 marks=2\n##..")
+    assert p.bitmap().starts_with("P1\n32 32\n1 1 0 0 ") && p.bitmap().len() == 2056
+}

@@ -1,0 +1,35 @@
+namespace board
+
+pub fn Machine.attach_input(mut m: Machine) { m.serial.is_attached = true }
+
+pub fn Machine.end_input(mut m: Machine) {
+    m.serial.is_attached = false
+    m.resume()
+}
+
+pub fn Machine.feed(mut m: Machine, input: [u8]) fails { SerialFull } {
+    m.serial.receive(input)?
+    if !input.is_empty() { m.resume() }
+}
+
+priv fn Machine.resume(mut m: Machine) { if m.status == .NeedsInput { m.status = .Running } }
+
+pub fn Machine.play(mut m: Machine, signal: Stimulus) { m.analog.attach(signal, m.cycles) }
+
+pub fn Machine.panel(m: Machine) -> str { m.leds.panel(m.cycles) }
+
+pub fn Core.describe(cpu: Core) -> str {
+    let text = "pc=${isa.hex(cpu.pc)} flags=${isa.hex(cpu.flags.bits())}"
+    for i in 0u64..8 { text.push(" r$i=${isa.hex(cpu.r[i])}") }
+    text
+}
+
+pub fn Machine.report(m: Machine) -> str {
+    let reason = match m.status {
+        .Running => "budget",
+        .Halted => "halt",
+        .NeedsInput => "input",
+        .Crashed(fault) => "$fault",
+    }
+    "$reason cycles=${m.cycles} ${m.cpu.describe()}"
+}

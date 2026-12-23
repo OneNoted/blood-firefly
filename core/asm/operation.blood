@@ -1,0 +1,113 @@
+namespace asm
+
+pub enum Operation {
+    Fixed(isa.Instruction)
+    Service
+    Compute(isa.Op)
+    ComputeWith(isa.Op)
+    Set
+    Add
+    Load
+    Store
+    LoadFrom
+    StoreTo
+    Branch(isa.Condition)
+    Jump
+    Call
+    JumpTo
+    Push
+    Pop
+    Enter
+}
+
+pub fn Operation.named(name: str) -> Option<Operation> {
+    let operation: Operation = match name {
+        "halt" => .Fixed(.Halt),
+        "nop" => .Fixed(.Nop),
+        "ei" => .Fixed(.EnableInterrupts),
+        "di" => .Fixed(.DisableInterrupts),
+        "iret" => .Fixed(.InterruptReturn),
+        "wait" => .Fixed(.Wait),
+        "ret" => .Fixed(.JumpTo(isa.LINK)),
+        "svc" => .Service,
+        "li" => .Set,
+        "addi" => .Add,
+        "ld" => .Load,
+        "st" => .Store,
+        "lda" => .LoadFrom,
+        "sta" => .StoreTo,
+        "jmp" => .Jump,
+        "call" => .Call,
+        "jr" => .JumpTo,
+        "push" => .Push,
+        "pop" => .Pop,
+        "enter" => .Enter,
+        _ => {
+            if isa.Condition.from_name(name) is .Some(when) { return .Some(.Branch(when)) }
+            if isa.Op.from_name(name) is .Some(op) { return .Some(.Compute(op)) }
+            if isa.Op.from_immediate_name(name) is .Some(op) { return .Some(.ComputeWith(op)) }
+            return .None
+        },
+    }
+    .Some(operation)
+}
+
+pub fn Operation.size(o: Operation) -> u16 {
+    if o is .Set | .ComputeWith(_) | .LoadFrom | .StoreTo { 2 } else { 1 }
+}
+
+pub fn Operation.operand_count(o: Operation) -> u64 {
+    match o {
+        .Fixed(_) => 0,
+        .Service | .Branch(_) | .Jump | .Call | .JumpTo | .Push | .Pop | .Enter => 1,
+        .Compute(_) | .ComputeWith(_) | .Set | .Add | .LoadFrom | .StoreTo => 2,
+        .Load | .Store => 3,
+    }
+}
+
+priv fn register(text: str) -> isa.Reg fails { Error } {
+    isa.Reg.parse(text) ?? fail bad("expected r0..r7, found $text")
+}
+
+priv fn signed(value: i64, width: i64, kind: str) -> i16 fails { Error } {
+    let limit = 1i64 << width - 1
+    if value < -limit || value >= limit { fail bad("$kind out of range") }
+    value.to_i16()
+}
+
+pub fn Operation.bind(o: Operation, a: Vec<str>, address: u16, symbols: Map<str, i64>) -> isa.Instruction fails { Error } {
+    match o {
+        .Fixed(i) => i,
+        .Service => {
+            let number = evaluate(a[0], symbols)?
+            if number < 0 || number > 255 { fail bad("system call out of range") }
+            .Service(number.to_u8())
+        },
+        .Compute(op) => .Compute { op, dst: register(a[0])?, src: register(a[1])? },
+        .ComputeWith(op) => .ComputeWith { op, dst: register(a[0])?, value: evaluate_word(a[1], symbols)? },
+        .Set => .Set { dst: register(a[0])?, value: evaluate_word(a[1], symbols)? },
+        .Add => .Add { dst: register(a[0])?, amount: signed(evaluate(a[1], symbols)?, 9, "addend")? },
+        .Load => .Load {
+            dst: register(a[0])?, base: register(a[1])?, offset: signed(evaluate(a[2], symbols)?, 6, "offset")?
+        },
+        .Store => .Store {
+            src: register(a[0])?, base: register(a[1])?, offset: signed(evaluate(a[2], symbols)?, 6, "offset")?
+        },
+        .LoadFrom => .LoadFrom { dst: register(a[0])?, address: evaluate_word(a[1], symbols)? },
+        .StoreTo => .StoreTo { src: register(a[0])?, address: evaluate_word(a[1], symbols)? },
+        .Branch(when) => {
+            let distance = evaluate_target(a[0], symbols)?.to_i64() - address.to_i64() - 1
+            .Branch { when, offset: signed(distance, 8, "branch")? }
+        },
+        .Jump => .Jump(evaluate_target(a[0], symbols)?),
+        .Call => .Call(evaluate_target(a[0], symbols)?),
+        .JumpTo => .JumpTo(register(a[0])?),
+        .Push => .Push(register(a[0])?),
+        .Pop => {
+            let r = register(a[0])?
+            if r == isa.STACK { fail bad("the stack pointer cannot be popped") }
+            .Pop(r)
+        },
+        .Enter => .Enter(register(a[0])?),
+    }
+}

@@ -1,0 +1,79 @@
+namespace isa
+
+test "every legal word survives decoding and encoding, and every other word is refused" {
+    let legal: u64 = 0
+    for word in 0..=std.u16.MAX {
+        let i = Instruction.decode(word, 0xbeef) ?? continue
+        legal += 1
+        assert i.encode() == word
+        assert i.extension() == (if i.size() == 2 { .Some(0xbeef) } else { .None })
+    }
+    assert legal == 6 + 256 + 1024 + 8 + 4096 + 2 * 4096 + 8 + 8 + 15 * 256 + 2 * 4096 + 8 + 15 + 8 + 14 * 8
+}
+
+test "words with stray bits are refused" {
+    for word in [0x00ffu16, 0x1010, 0x2001, 0x60ff, 0x8f00, 0xb002, 0xcc01, 0xc002, 0xd001, 0xe040, 0xe00d, 0xffff] {
+        assert Instruction.decode(word, 0).is_none()
+    }
+}
+
+test "arithmetic agrees with wide integers" {
+    verify.property(seed: 16, trials: 2000) { mut t =>
+        let a = t.draw<u16>()
+        let b = t.draw<u16>()
+        let before = Flags.from_bits(t.draw<u16>())
+        let carry = bit(before.carry).to_i64()
+        let sum = [a.to_i64() + b.to_i64(), a.to_i64() + b.to_i64() + carry]
+        let signed_sum = [a.to_i16().to_i64() + b.to_i16().to_i64(), a.to_i16().to_i64() + b.to_i16().to_i64() + carry]
+        let gap = [a.to_i64() - b.to_i64(), a.to_i64() - b.to_i64() - 1 + carry]
+        let signed_gap = [a.to_i16().to_i64() - b.to_i16().to_i64(), a.to_i16().to_i64() - b.to_i16().to_i64() - 1 + carry]
+        matches(Op.Add.apply(a, b, before), sum[0], sum[0] > 65535, signed_sum[0])
+            && matches(Op.Adc.apply(a, b, before), sum[1], sum[1] > 65535, signed_sum[1])
+            && matches(Op.Sub.apply(a, b, before), gap[0], gap[0] >= 0, signed_gap[0])
+            && matches(Op.Sbc.apply(a, b, before), gap[1], gap[1] >= 0, signed_gap[1])
+            && Op.Cmp.apply(a, b, before) == Op.Sub.apply(a, b, before)
+            && matches(Op.Mul.apply(a, b, before), a.to_i64() * b.to_i64(), a.to_i64() * b.to_i64() > 65535, 0)
+    }
+}
+
+priv fn matches(got: Outcome, exact: i64, carry: bool, signed: i64) -> bool {
+    let value = exact.to_u16()
+    got.value == value && got.flags == Flags {
+        zero: value == 0, negative: value.to_i16() < 0, carry, overflow: signed < -32768 || signed > 32767
+    }
+}
+
+test "conditions after a comparison order signed and unsigned words" {
+    verify.property(seed: 15, trials: 2000) { mut t =>
+        let a = t.draw<u16>()
+        let b = if t.draw<bool>() { a } else { t.draw<u16>() }
+        let f = Op.Cmp.apply(a, b, Flags {}).flags
+        let truth: [bool; 15] = [
+            true, a == b, a != b, a >= b, a < b, a.wrapping_sub(b).to_i16() < 0, a.wrapping_sub(b).to_i16() >= 0,
+            f.overflow, !f.overflow, a.to_i16() < b.to_i16(), a.to_i16() >= b.to_i16(),
+            a.to_i16() <= b.to_i16(), a.to_i16() > b.to_i16(), a <= b, a > b,
+        ]
+        let holds = [when.holds(f) for when in Condition.values()]
+        holds == truth.to_vec()
+    }
+}
+
+test "opposite conditions never agree" {
+    assert Condition.Always.opposite().is_none()
+    for when in Condition.values() {
+        let other = when.opposite() ?? continue
+        assert other.opposite() == .Some(when)
+        for bits in 0u16..16 { assert when.holds(Flags.from_bits(bits)) != other.holds(Flags.from_bits(bits)) }
+    }
+}
+
+test "shifts and rotates report the last displaced bit" {
+    let clear = Flags {}
+    let carry = Flags { carry: true }
+    assert Op.Sar.apply(0x8001, 1, clear) == Outcome { value: 0xc000, flags: Flags { negative: true, carry: true } }
+    assert Op.Shr.apply(0xc000, 15, clear) == Outcome { value: 1, flags: carry }
+    assert Op.Ror.apply(1, 1, clear) == Outcome { value: 0x8000, flags: Flags { negative: true, carry: true } }
+    assert Op.Rol.apply(0x8000, 1, clear) == Outcome { value: 1, flags: carry }
+    assert Op.Shl.apply(0x8000, 1, clear) == Outcome { value: 0, flags: Flags { zero: true, carry: true } }
+    for op in [Op.Shl, .Shr, .Sar, .Rol, .Ror] { assert op.apply(7, 16, carry) == Outcome { value: 7, flags: carry } }
+}

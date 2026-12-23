@@ -1,0 +1,111 @@
+namespace board
+
+priv const SHADES: str = " .:-=+*#@"
+
+@derive(Copy, Eq, std.Variants, std.arena.Ordinal)
+pub enum LedPort { Row, Shift, Latch, Capture, Unsafe, Span }
+
+@derive(bind.Pack)
+pub struct Frame {
+    pub dwell: Vec<u32> = Vec.filled(8, 0)
+    pub energy: Vec<u32> = Vec.filled(64, 0)
+    pub span: u32 = 0
+    pub unsafe_edges: u32 = 0
+}
+
+@derive(bind.Pack)
+pub struct Leds {
+    pub row: u16 = 0
+    pub shift: u16 = 0
+    pub latch: u16 = 0
+    pub frames: u64 = 0
+    pub unsafe_edges: u64 = 0
+    pub last: Frame = Frame {}
+    current: Frame = Frame {}
+    since: u64 = 0
+}
+
+priv fn Frame.expose(mut f: Frame, row: u16, columns: u16, duration: u32) {
+    f.span += duration
+    if row == 0 { return }
+    let y = row.trailing_zeros().to_u64()
+    f.dwell[y] += duration
+    for x in 0u16..8 {
+        if columns << x & 0x80 != 0 { f.energy[y * 8 + x.to_u64()] += duration }
+    }
+}
+
+pub fn Leds.live(leds: Leds, now: u64) -> Frame {
+    let frame = leds.current.clone()
+    frame.expose(leds.row, leds.latch, (now - leds.since).to_u32())
+    frame
+}
+
+pub fn Leds.read(leds: Leds, port: LedPort) -> u16 {
+    match port {
+        .Row => leds.row,
+        .Shift => leds.shift,
+        .Latch => leds.latch,
+        .Capture => leds.frames.to_u16(),
+        .Unsafe => leds.unsafe_edges.to_u16(),
+        .Span => leds.last.span.to_u16(),
+    }
+}
+
+pub fn Leds.write(mut leds: Leds, port: LedPort, value: u16, now: u64) fails { Fault } {
+    match port {
+        .Shift => leds.shift = value & 0xff,
+        .Row => {
+            if value > 0xff || value.popcount() > 1 { fail .BadRow }
+            leds.settle(now, value != 0 && value != leds.row)
+            leds.row = value
+        },
+        .Latch => {
+            if value != 1 { fail .BadStrobe }
+            leds.settle(now, leds.shift != leds.latch)
+            leds.latch = leds.shift
+        },
+        .Capture => {
+            if value != 1 { fail .BadStrobe }
+            if leds.row != 0 { fail .CaptureWhileLit }
+            leds.settle(now, false)
+            leds.last = std.mem.replace(mut leds.current, Frame {})
+            leds.frames += 1
+        },
+        .Unsafe | .Span => fail .Write(Port.Leds(port).address()),
+    }
+}
+
+priv fn Leds.settle(mut leds: Leds, now: u64, changes_output: bool) {
+    leds.current.expose(leds.row, leds.latch, (now - leds.since).to_u32())
+    leds.since = now
+    if leds.row == 0 || !changes_output { return }
+    leds.current.unsafe_edges += 1
+    leds.unsafe_edges += 1
+}
+
+pub fn Frame.levels(f: Frame) -> Vec<u8> {
+    let peak: u32 = 1
+    for dwell in f.dwell { peak = std.num.max(peak, dwell) }
+    [((8 * energy + peak - 1) / peak).to_u8() for energy in f.energy]
+}
+
+pub fn Frame.picture(f: Frame) -> str {
+    let levels = f.levels()
+    let rows: Vec<str> = []
+    for y in 0u64..8 {
+        let row = ""
+        for x in 0u64..8 {
+            let level = levels[y * 8 + x].to_u64()
+            row.push(SHADES[level..level + 1])
+        }
+        rows.push(row)
+    }
+    std.text.join(rows, "\n")
+}
+
+pub fn Leds.panel(leds: Leds, now: u64) -> str {
+    let frame = if leds.frames == 0 { leds.live(now) } else { leds.last.clone() }
+    let dwell = std.text.join(["$cycles" for cycles in frame.dwell], ",")
+    "frame=${leds.frames} span=${frame.span} unsafe=${frame.unsafe_edges} dwell=$dwell\n${frame.picture()}"
+}

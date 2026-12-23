@@ -1,0 +1,138 @@
+namespace board
+
+priv const PERIOD: u64 = 64
+priv const QUEUE: u64 = 16
+priv const CONVERSION_CYCLES: u16 = 4
+
+@derive(Copy, Eq, std.Variants, std.arena.Ordinal)
+pub enum AnalogPort { Duty, Active, Pin, Filter, Channel, Interval, Trigger, Count, Data, Lost, Total, External }
+
+@derive(Copy, Eq, bind.Pack, std.Variants, std.arena.Ordinal)
+pub enum Channel { Filter, External, Pin, Triangle }
+
+@derive(Copy, Eq, bind.Pack)
+pub enum Burst { Stopped, Samples(u16), Endless }
+
+@derive(bind.Pack)
+pub struct Converter {
+    pub channel: Channel = .Filter
+    pub interval: u16 = 16
+    pub burst: Burst = .Stopped
+    pub held: u16 = 0
+    pub total: u64 = 0
+    pub lost: u64 = 0
+    pub queue: Vec<u16> = []
+    elapsed: u16 = 0
+}
+
+@derive(bind.Pack)
+pub struct Analog {
+    pub duty: u16 = 0
+    pub active: u16 = 0
+    pub is_high: bool = false
+    pub external: u16 = 0
+    pub adc: Converter = Converter {}
+    is_running: bool = false
+    charge: u32 = 0
+    signal: Option<Stimulus> = .None
+}
+
+pub fn Analog.filtered(a: Analog) -> u16 { ((a.charge + 0x8000) >> 16).to_u16() }
+
+pub fn Burst.word(b: Burst) -> u16 { match b { .Stopped => 0, .Samples(left) => left, .Endless => NOTHING } }
+
+pub fn Analog.read(a: Analog, port: AnalogPort) -> u16 {
+    match port {
+        .Duty => a.duty,
+        .Active => a.active,
+        .Pin => isa.bit(a.is_high),
+        .Filter => a.filtered(),
+        .Channel => a.adc.channel.index().to_u16(),
+        .Interval => a.adc.interval,
+        .Trigger => a.adc.burst.word(),
+        .Count => a.adc.queue.len().to_u16(),
+        .Data => a.adc.queue.get_cloned(0) ?? NOTHING,
+        .Lost => a.adc.lost.to_u16(),
+        .Total => a.adc.total.to_u16(),
+        .External => a.external,
+    }
+}
+
+pub fn Analog.write(mut a: Analog, port: AnalogPort, value: u16) fails { Fault } {
+    if port == .Duty {
+        if value.to_u64() > PERIOD { fail .DutyTooHigh }
+        a.duty = value
+        a.is_running = true
+        return
+    }
+    if port == .Trigger && value == 0 {
+        a.adc.burst = .Stopped
+        a.adc.elapsed = 0
+        return
+    }
+    if a.adc.burst != .Stopped { fail .ConverterBusy }
+    match port {
+        .Channel => a.adc.channel = Channel.at(value.to_u64()) ?? fail .BadChannel,
+        .Interval => {
+            if value < CONVERSION_CYCLES { fail .BadInterval }
+            a.adc.interval = value
+        },
+        .Trigger => {
+            if value.to_u64() > QUEUE && value != NOTHING { fail .BadBurst }
+            let burst: Burst = if value == NOTHING { .Endless } else { .Samples(value) }
+            a.adc = Converter { channel: a.adc.channel, interval: a.adc.interval, burst }
+            a.is_running = true
+        },
+        _ => fail .Write(Port.Analog(port).address()),
+    }
+}
+
+pub fn Analog.attach(mut a: Analog, signal: Stimulus, now: u64) {
+    a.external = signal.points[0]
+    a.signal = .Some(Stimulus { start: now, ..signal.clone() })
+    a.is_running = true
+}
+
+priv fn Analog.input(a: Analog, cycle: u64) -> u16 {
+    match a.adc.channel {
+        .Filter => a.filtered(),
+        .External => a.external,
+        .Pin => if a.is_high { TOP_LEVEL } else { 0 },
+        .Triangle => {
+            let phase = cycle % 256
+            std.num.min(TOP_LEVEL, (8 * std.num.min(phase, 256 - phase)).to_u16())
+        },
+    }
+}
+
+priv fn Converter.finish(mut c: Converter) {
+    if c.queue.len() == QUEUE { c.lost += 1 } else { c.queue.push(c.held) }
+    c.total += 1
+    if c.burst is .Samples(left) { c.burst = if left == 1 { .Stopped } else { .Samples(left - 1) } }
+}
+
+pub fn Analog.tick(mut a: Analog, cycle: u64) {
+    if !a.is_running { return }
+    let phase = (cycle % PERIOD).to_u16()
+    if phase == 0 { a.active = a.duty }
+    a.is_high = phase < a.active
+    let target: u64 = if a.is_high { TOP_LEVEL.to_u64() << 16 } else { 0 }
+    a.charge = ((127 * a.charge.to_u64() + target + 64) >> 7).to_u32()
+    if a.signal is .Some(signal) { a.external = signal.level(cycle) }
+    if a.adc.burst == .Stopped { return }
+    if a.adc.elapsed == 0 { a.adc.held = a.input(cycle) }
+    a.adc.elapsed += 1
+    if a.adc.elapsed == CONVERSION_CYCLES { a.adc.finish() }
+    if a.adc.elapsed == a.adc.interval { a.adc.elapsed = 0 }
+}
+
+pub fn Analog.status(a: Analog) -> str {
+    let adc = a.adc
+    let fifo = "fifo"
+    for level in adc.queue { fifo.push(" $level") }
+    std.text.join([
+        "duty=${a.duty} active=${a.active} pin=${isa.bit(a.is_high)} filter=${a.filtered()} external=${a.external}",
+        "input=${adc.channel.index()} interval=${adc.interval} remaining=${adc.burst.word()} queued=${adc.queue.len()} lost=${adc.lost} total=${adc.total}",
+        fifo,
+    ], "\n")
+}

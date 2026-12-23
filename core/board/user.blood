@@ -1,0 +1,53 @@
+namespace board
+
+pub const USER_START: u16 = 0x800
+pub const CONTEXT_WORDS: u16 = 16
+
+@derive(Copy, bind.Pack)
+pub struct User {
+    pub context: u16
+    pub base: u16
+    pub size: u16
+    pub started: u64
+    pub supervisor: Core
+}
+
+pub fn User.translate(user: User, address: u16) -> Option<u16> {
+    if address < user.size { .Some(user.base + address) } else { .None }
+}
+
+pub fn Core.restore(ram: Memory, context: u16) -> Core {
+    let cpu = Core { pc: ram.at(context + 8), flags: isa.Flags.from_bits(ram.at(context + 9)) }
+    for i in 0u16..8 { cpu.r[i.to_u64()] = ram.at(context + i) }
+    cpu
+}
+
+pub fn Core.save(cpu: Core, mut ram: Memory, context: u16) {
+    ram.put(context, cpu.r)
+    ram.set(context + 8, cpu.pc)
+    ram.set(context + 9, cpu.flags.bits())
+}
+
+pub fn Machine.enter_user(mut m: Machine, context: u16, resume: u16) fails { Fault } {
+    if m.interrupts != .Masked { fail .EnterWhileUnmasked }
+    if context >= USER_START || context % CONTEXT_WORDS != 0 { fail .BadContext }
+    let base = m.ram.at(context + 10)
+    let size = m.ram.at(context + 11)
+    if base < USER_START || base >= isa.RAM_WORDS || size == 0 || size > isa.RAM_WORDS - base { fail .BadWindow }
+    let supervisor = Core { pc: resume, ..m.cpu }
+    m.user = .Some(User { context, base, size, started: m.retired + 1, supervisor })
+    m.cpu = Core.restore(m.ram, context)
+}
+
+pub fn Machine.leave_user(mut m: Machine, user: User, trap: Trap) {
+    let context = user.context
+    let retired = m.retired - user.started + (if trap is .Call(_) { 1 } else { 0 })
+    if trap == .Timer { m.timer.entries = m.timer.entries.wrapping_add(1) }
+    m.cpu.save(mut m.ram, context)
+    m.ram.set(context + 12, trap.cause())
+    m.ram.set(context + 13, trap.detail())
+    m.ram.bump(context + 14, retired.to_u16())
+    m.ram.bump(context + 15, 1)
+    m.cpu = user.supervisor
+    m.user = .None
+}

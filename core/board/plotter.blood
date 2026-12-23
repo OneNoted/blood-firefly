@@ -1,0 +1,129 @@
+namespace board
+
+pub const PAPER: u16 = 32
+priv const PEN: u16 = 16
+priv const STEPS: u16 = 0b101
+priv const FAULTS: u16 = 0b111111
+
+@derive(Copy, Eq, std.Variants, std.arena.Ordinal)
+pub enum PlotterPort { Pins, Position, Limits, Faults, Missed, Moves, Marks, Row, Left, Right, Clear }
+
+@derive(Copy, bind.Pack)
+pub struct Axis {
+    pub at: u16 = 0
+    direction_ready: u64 = 0
+    low_ready: u64 = 0
+    next_edge: u64 = 0
+}
+
+@derive(bind.Pack)
+pub struct Plotter {
+    pub x: Axis = Axis {}
+    pub y: Axis = Axis {}
+    pub pins: u16 = 0
+    pub moves: u64 = 0
+    pub missed: u64 = 0
+    pub faults: u16 = 0
+    pub marks: u16 = 0
+    pub paper: Vec<u32> = Vec.filled(32, 0)
+    row: u16 = 0
+}
+
+priv fn Axis.limits(axis: Axis) -> u16 { isa.bit(axis.at == 0) | isa.bit(axis.at == PAPER - 1) << 1 }
+
+pub fn Plotter.limits(p: Plotter) -> u16 { p.x.limits() | p.y.limits() << 2 }
+
+pub fn Plotter.read(p: Plotter, port: PlotterPort) -> u16 {
+    match port {
+        .Pins => p.pins,
+        .Position => p.y.at << 8 | p.x.at,
+        .Limits => p.limits(),
+        .Faults => p.faults,
+        .Missed => p.missed.to_u16(),
+        .Moves => p.moves.to_u16(),
+        .Marks => p.marks,
+        .Row => p.row,
+        .Left => (p.paper[p.row.to_u64()] >> 16).to_u16(),
+        .Right => p.paper[p.row.to_u64()].to_u16(),
+        .Clear => 0,
+    }
+}
+
+pub fn Plotter.write(mut p: Plotter, port: PlotterPort, value: u16, now: u64) fails { Fault } {
+    match port {
+        .Pins => {
+            if value > (PEN | 0b1111) { fail .BadPins }
+            p.drive(value, now)
+        },
+        .Faults => {
+            if value > FAULTS { fail .BadFaultMask }
+            p.faults &= ~value
+        },
+        .Row => {
+            if value >= PAPER { fail .BadPaperRow }
+            p.row = value
+        },
+        .Clear => {
+            if value != 1 || p.pins & (PEN | STEPS) != 0 { fail .ClearWhileActive }
+            p.paper = Vec.filled(32, 0)
+            p.marks = 0
+        },
+        _ => fail .Write(Port.Plotter(port).address()),
+    }
+}
+
+priv fn Axis.step(mut axis: Axis, old: u16, pins: u16, now: u64) -> u16 {
+    let was_high = old & 1 != 0
+    let is_high = pins & 1 != 0
+    if (old ^ pins) & 2 != 0 { axis.direction_ready = now + 2 }
+    if was_high && !is_high { axis.low_ready = now + 2 }
+    if was_high || !is_high { return 0 }
+    let error = isa.bit(now < axis.direction_ready) | isa.bit(now < axis.low_ready || now < axis.next_edge) << 2
+    axis.next_edge = now + 6
+    if error != 0 { return error }
+    let is_backward = pins & 2 != 0
+    if axis.at == (if is_backward { 0 } else { PAPER - 1 }) { return 16 }
+    axis.at = if is_backward { axis.at - 1 } else { axis.at + 1 }
+    0
+}
+
+priv fn Plotter.drive(mut p: Plotter, pins: u16, now: u64) {
+    let old = p.pins
+    let is_down = pins & PEN != 0
+    if is_down && old & PEN == 0 { p.ink() }
+    let x = p.x.step(old, pins, now)
+    let y = p.y.step(old >> 2, pins >> 2, now)
+    p.faults |= x | y << 1
+    let rising = pins & ~old
+    if rising & 1 != 0 { p.count(x) }
+    if rising & 4 != 0 { p.count(y) }
+    p.pins = pins
+    if is_down { p.ink() }
+}
+
+priv fn Plotter.count(mut p: Plotter, error: u16) { if error == 0 { p.moves += 1 } else { p.missed += 1 } }
+
+priv fn Plotter.ink(mut p: Plotter) {
+    let dot = 0x8000_0000u32 >> p.x.at.to_u32()
+    let y = p.y.at.to_u64()
+    if p.paper[y] & dot == 0 { p.marks += 1 }
+    p.paper[y] |= dot
+}
+
+pub fn Plotter.status(p: Plotter) -> str {
+    let head = "plot x=${p.x.at} y=${p.y.at} pins=${isa.hex(p.pins)} limits=${isa.hex(p.limits())}"
+    "$head faults=${isa.hex(p.faults)} moves=${p.moves} missed=${p.missed} marks=${p.marks}"
+}
+
+priv fn Plotter.rows(p: Plotter, blank: str, ink: str, gap: str) -> str {
+    let rows: Vec<str> = []
+    for row in p.paper {
+        let dots = [if row << x & 0x8000_0000 != 0 { ink.clone() } else { blank.clone() } for x in 0u32..32]
+        rows.push(std.text.join(dots, gap))
+    }
+    std.text.join(rows, "\n")
+}
+
+pub fn Plotter.sheet(p: Plotter) -> str { "${p.status()}\n${p.rows(".", "#", "")}" }
+
+pub fn Plotter.bitmap(p: Plotter) -> str { "P1\n32 32\n${p.rows("0", "1", " ")}" }

@@ -1,0 +1,115 @@
+namespace board
+
+@derive(Copy, Eq)
+pub enum Port {
+    Ram(u16)
+    Serial(SerialPort)
+    Timer(TimerPort)
+    Leds(LedPort)
+    Drive(DrivePort)
+    Sector(u16)
+    Analog(AnalogPort)
+    Plotter(PlotterPort)
+}
+
+@derive(Copy, Eq, bind.Pack)
+pub enum Direction { Read, Write }
+
+@derive(Copy, Eq, bind.Pack)
+pub struct Transfer {
+    pub direction: Direction
+    pub logical: u16
+    pub physical: u16
+    pub value: u16
+}
+
+pub fn Port.at(address: u16) -> Option<Port> {
+    if address < isa.RAM_WORDS { return .Some(.Ram(address)) }
+    let index = (address & 15).to_u64()
+    let port: Port = match address >> 4 {
+        0xff0 => .Serial(SerialPort.at(index)?),
+        0xff1 => .Timer(TimerPort.at(index)?),
+        0xff2 => .Leds(LedPort.at(index)?),
+        0xff3 => .Drive(DrivePort.at(index)?),
+        0xff4 | 0xff5 | 0xff6 | 0xff7 => .Sector(address - 0xff40),
+        0xff8 => .Analog(AnalogPort.at(index)?),
+        0xff9 => .Plotter(PlotterPort.at(index)?),
+        _ => return .None,
+    }
+    .Some(port)
+}
+
+pub fn Port.address(port: Port) -> u16 {
+    match port {
+        .Ram(address) => address,
+        .Serial(p) => 0xff00 + p.index().to_u16(),
+        .Timer(p) => 0xff10 + p.index().to_u16(),
+        .Leds(p) => 0xff20 + p.index().to_u16(),
+        .Drive(p) => 0xff30 + p.index().to_u16(),
+        .Sector(index) => 0xff40 + index,
+        .Analog(p) => 0xff80 + p.index().to_u16(),
+        .Plotter(p) => 0xff90 + p.index().to_u16(),
+    }
+}
+
+pub fn Machine.peek(m: Machine, address: u16) -> Option<u16> {
+    let word = match Port.at(address)? {
+        .Ram(at) => m.ram.at(at),
+        .Serial(port) => m.serial.read(port),
+        .Timer(port) => m.timer.read(port, m.cycles),
+        .Leds(port) => m.leds.read(port),
+        .Drive(port) => m.drive.read(port),
+        .Sector(index) => m.drive.stage.at(index),
+        .Analog(port) => m.analog.read(port),
+        .Plotter(port) => m.plotter.read(port),
+    }
+    .Some(word)
+}
+
+pub fn Machine.fetch(m: Machine, address: u16) -> u16 fails { Refusal } {
+    let physical = match m.user {
+        .Some(user) => user.translate(address) ?? fail .User(.Fetch),
+        .None => if address < isa.RAM_WORDS { address } else { fail .Crash(.Fetch(address)) },
+    }
+    m.ram.at(physical)
+}
+
+pub fn Machine.load(mut m: Machine, address: u16) -> Transfer fails { Refusal } {
+    if m.user is .Some(user) {
+        let physical = user.translate(address) ?? fail .User(.Read)
+        return Transfer { direction: .Read, logical: address, physical, value: m.ram.at(physical) }
+    }
+    let value = m.peek(address) ?? fail .Crash(.Read(address))
+    match Port.at(address) {
+        .Some(.Serial(.Data)) => {
+            if m.serial.waiting() > 0 { m.serial.cursor += 1 } else if m.serial.is_attached { fail .Starved }
+        },
+        .Some(.Analog(.Data)) => m.analog.adc.queue.drop_front(1),
+        _ => {},
+    }
+    Transfer { direction: .Read, logical: address, physical: address, value }
+}
+
+pub fn Machine.store(mut m: Machine, address: u16, value: u16) -> Transfer fails { Refusal } {
+    if m.user is .Some(user) {
+        let physical = user.translate(address) ?? fail .User(.Write)
+        m.ram.set(physical, value)
+        return Transfer { direction: .Write, logical: address, physical, value }
+    }
+    m.store_port(address, value) catch { fault => fail .Crash(fault) }
+    Transfer { direction: .Write, logical: address, physical: address, value }
+}
+
+pub fn Machine.store_port(mut m: Machine, address: u16, value: u16) fails { Fault } {
+    match Port.at(address) ?? fail .Write(address) {
+        .Ram(at) => m.ram.set(at, value),
+        .Serial(.Data) => m.serial.transmit(value)?,
+        .Serial(_) => fail .Write(address),
+        .Timer(port) => m.timer.write(port, value)?,
+        .Leds(port) => m.leds.write(port, value, m.cycles)?,
+        .Drive(port) => m.drive.write(port, value)?,
+        .Sector(index) => m.drive.write_stage(index, value)?,
+        .Analog(port) => m.analog.write(port, value)?,
+        .Plotter(port) => m.plotter.write(port, value, m.cycles)?,
+    }
+}

@@ -1,0 +1,60 @@
+namespace board
+
+pub const SERIAL_CAPACITY: u64 = 4096
+pub const NOTHING: u16 = 0xffff
+
+@derive(Copy, Eq, std.Variants, std.arena.Ordinal)
+pub enum SerialPort { Status, Data, Waiting, Sent }
+
+@derive(bind.Pack)
+pub struct Serial {
+    pub is_attached: bool = false
+    pub received: Vec<u8> = []
+    pub cursor: u64 = 0
+    pub sent: Vec<u8> = []
+}
+
+pub struct SerialFull {}
+
+pub fn Serial.waiting(s: Serial) -> u64 { s.received.len() - s.cursor }
+
+pub fn Serial.read(s: Serial, port: SerialPort) -> u16 {
+    match port {
+        .Status => isa.bit(s.waiting() > 0) | isa.bit(s.sent.len() < SERIAL_CAPACITY) << 1,
+        .Data => if s.waiting() == 0 { NOTHING } else { s.received[s.cursor].to_u16() },
+        .Waiting => s.waiting().to_u16(),
+        .Sent => s.sent.len().to_u16(),
+    }
+}
+
+pub fn Serial.transmit(mut s: Serial, value: u16) fails { Fault } {
+    if s.sent.len() >= SERIAL_CAPACITY { fail .SerialFull }
+    s.sent.push(value.to_u8())
+}
+
+pub fn Serial.receive(mut s: Serial, input: [u8]) fails { SerialFull } {
+    if input.len() > SERIAL_CAPACITY - s.waiting() { fail SerialFull {} }
+    let unread = s.received.view_of()[s.cursor..].to_vec()
+    for byte in input { unread.push(byte) }
+    s.received = move unread
+    s.cursor = 0
+}
+
+pub fn Serial.drain(mut s: Serial) -> Vec<u8> { std.mem.take(mut s.sent) }
+
+pub fn Serial.text(s: Serial) -> str { printable(s.sent, true) }
+
+pub fn printable(bytes: [u8], keeps_lines: bool) -> str {
+    let text = std.text.Builder.with_capacity(bytes.len())
+    for byte in bytes {
+        if (byte >= ' ' && byte <= '~') || (byte == '\n' && keeps_lines) {
+            text.push_byte(byte & 127)
+        } else {
+            text.push_str("\\x")
+            text.push_hex(byte.to_u64(), 2, .Lower)
+        }
+    }
+    text.finish()
+}
+
+pub fn glyph(word: u16) -> str { if word >= ' ' && word <= '~' { printable([word.to_u8()], false) } else { "." } }

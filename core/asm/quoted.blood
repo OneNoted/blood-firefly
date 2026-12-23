@@ -1,0 +1,56 @@
+namespace asm
+
+pub fn find_unquoted(text: str, mark: u8) -> Option<u64> {
+    let is_quoted = false
+    let at: u64 = 0
+    while at < text.len() {
+        let c = text.byte(at)
+        if c == mark && !is_quoted { return .Some(at) }
+        if c == '"' { is_quoted = !is_quoted }
+        at += if c == '\\' && is_quoted { 2 } else { 1 }
+    }
+    .None
+}
+
+pub fn unquote(text: str) -> Vec<u8> fails { Error } {
+    if text.len() < 2 || text.byte(0) != '"' { fail bad("expected a quoted string") }
+    let bytes: Vec<u8> = []
+    let at: u64 = 1
+    while at < text.len() {
+        let c = text.byte(at)
+        at += 1
+        match c {
+            '"' => {
+                if at < text.len() { fail bad("trailing text after string") }
+                return bytes
+            },
+            '\\' => bytes.push(escape(text, mut at)?),
+            _ => {
+                if c < ' ' || c > '~' { fail bad("expected printable ASCII") }
+                bytes.push(c)
+            },
+        }
+    }
+    fail bad("unterminated string")
+}
+
+priv fn escape(text: str, mut at: u64) -> u8 fails { Error } {
+    if at == text.len() { fail bad("unfinished escape") }
+    let c = text.byte(at)
+    at += 1
+    match c {
+        'n' => '\n',
+        't' => '\t',
+        'r' => '\r',
+        '0' => 0,
+        '\\' | '"' => c,
+        'x' => {
+            let is_whole = at + 2 <= text.len() && text.is_char_boundary(at) && text.is_char_boundary(at + 2)
+            if !is_whole { fail bad("expected two hexadecimal digits") }
+            let value = isa.parse_hex(text[at..at + 2]) ?? fail bad("expected two hexadecimal digits")
+            at += 2
+            value.to_u8()
+        },
+        _ => fail bad("unknown string escape"),
+    }
+}

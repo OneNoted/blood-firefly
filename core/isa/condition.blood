@@ -1,0 +1,65 @@
+namespace isa
+
+@derive(Copy, Eq, std.Variants, std.arena.Ordinal, std.Name, std.FromName)
+pub enum Condition {
+    @std.Name(text: "bra")
+    Always
+    @std.Name(text: "beq")
+    Equal
+    @std.Name(text: "bne")
+    NotEqual
+    @std.Name(text: "bcs")
+    CarrySet
+    @std.Name(text: "bcc")
+    CarryClear
+    @std.Name(text: "bmi")
+    Minus
+    @std.Name(text: "bpl")
+    Plus
+    @std.Name(text: "bvs")
+    OverflowSet
+    @std.Name(text: "bvc")
+    OverflowClear
+    @std.Name(text: "blt")
+    Less
+    @std.Name(text: "bge")
+    AtLeast
+    @std.Name(text: "ble")
+    AtMost
+    @std.Name(text: "bgt")
+    Greater
+    @std.Name(text: "bls")
+    LowerOrSame
+    @std.Name(text: "bhi")
+    Higher
+}
+
+pub fn Condition.holds(when: Condition, f: Flags) -> bool {
+    match when {
+        .Always => true,
+        .Equal => f.zero,
+        .NotEqual => !f.zero,
+        .CarrySet => f.carry,
+        .CarryClear => !f.carry,
+        .Minus => f.negative,
+        .Plus => !f.negative,
+        .OverflowSet => f.overflow,
+        .OverflowClear => !f.overflow,
+        .Less => f.negative != f.overflow,
+        .AtLeast => f.negative == f.overflow,
+        .AtMost => f.zero || f.negative != f.overflow,
+        .Greater => !f.zero && f.negative == f.overflow,
+        .LowerOrSame => !f.carry || f.zero,
+        .Higher => f.carry && !f.zero,
+    }
+}
+
+pub fn Condition.opposite(when: Condition) -> Option<Condition> {
+    if when == .Always { return .None }
+    let index = when.index()
+    match when {
+        .Less | .AtMost | .LowerOrSame => Condition.at(index + 1),
+        .AtLeast | .Greater | .Higher => Condition.at(index - 1),
+        _ => Condition.at(if index % 2 == 1 { index + 1 } else { index - 1 }),
+    }
+}

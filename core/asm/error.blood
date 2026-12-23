@@ -1,0 +1,17 @@
+namespace asm
+
+pub struct Error {
+    pub line: Option<u32> = .None
+    pub message: str
+}
+
+impl std.Show for Error {
+    fn show(e: Error, mut out: str) {
+        if e.line is .Some(line) { out.push("line $line: ") }
+        out.push(e.message)
+    }
+}
+
+pub fn bad(move message: str) -> Error { Error { message } }
+
+pub fn Error.on(e: Error, line: Option<u32>) -> Error { Error { line, message: e.message.clone() } }

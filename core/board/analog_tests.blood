@@ -1,0 +1,131 @@
+namespace board
+
+test "a new duty waits for the next 64-cycle period and charges a low-pass filter" {
+    let m = power_on("bra 0")?
+    poke(mut m, 0xff80, 16)?
+    m.run(1)
+    assert m.analog.active == 16 && m.analog.is_high && m.analog.filtered() == 8
+    poke(mut m, 0xff80, 64)?
+    m.run(15)
+    assert m.analog.duty == 64 && m.analog.active == 16 && m.analog.is_high && m.analog.filtered() == 121
+    m.run(48)
+    assert !m.analog.is_high && m.analog.filtered() == 83
+    m.run(1)
+    assert m.analog.active == 64 && m.analog.is_high
+    m.run(1023)
+    assert m.analog.filtered() == TOP_LEVEL
+    poke(mut m, 0xff80, 0)?
+    m.run(1024)
+    assert !m.analog.is_high && m.analog.filtered() == 0
+}
+
+test "a conversion samples on its first cycle and answers after four" {
+    let m = power_on("li r0, 3\nsta r0, 0xff86\nnop\nnop\nnop\nlda r1, 0xff88\nlda r2, 0xff88\nidle: bra idle")?
+    poke(mut m, 0xff84, 3)?
+    poke(mut m, 0xff85, 7)?
+    m.run(4)
+    assert word(m, 0xff86)? == 3 && word(m, 0xff88)? == NOTHING
+    m.run(1)
+    assert word(m, 0xff87)? == 1 && word(m, 0xff88)? == 8 && word(m, 0xff88)? == 8
+    m.run(1)
+    assert m.cpu.r[1] == 8 && word(m, 0xff87)? == 0
+    m.run(1)
+    assert m.cpu.r[2] == NOTHING
+    m.run(11)
+    assert word(m, 0xff86)? == 1 && word(m, 0xff87)? == 1
+    m.run(1)
+    assert m.analog.adc.burst == .Stopped && m.analog.adc.queue == [64, 120] && m.analog.adc.total == 3
+}
+
+test "endless sampling drops the newest codes when the queue is full" {
+    let m = power_on("bra 0")?
+    poke(mut m, 0xff84, 3)?
+    poke(mut m, 0xff85, 4)?
+    poke(mut m, 0xff86, NOTHING)?
+    m.run(72)
+    assert registers(m, 0xff80)[7..11].to_vec() == [16, 0, 2, 18]
+    m.ram.put(0, [0x6000, 0xff88, 0x9000])
+    m.run(4)
+    assert m.cpu.r[0] == 32 && word(m, 0xff87)? == 15
+    poke(mut m, 0xff86, 0)?
+    for i in 2u16..16 {
+        m.run(2)
+        assert m.cpu.r[0] == i * 32
+    }
+    m.run(2)
+    assert m.cpu.r[0] == 576 && word(m, 0xff88)? == NOTHING
+    poke(mut m, 0xff86, 1)?
+    assert m.analog.adc.lost == 0 && m.analog.adc.total == 0
+    m.run(3)
+    poke(mut m, 0xff86, 0)?
+    m.run(4)
+    assert m.analog.adc.queue.is_empty()
+}
+
+test "stalled input stops the converter and a waiting processor does not" {
+    let m = power_on("lda r0, 0xff01\nei\nwait\nhalt")?
+    m.attach_input()
+    poke(mut m, 0xff86, 1)?
+    m.run(10)
+    assert m.cycles == 0 && m.analog.adc.queue.is_empty()
+    m.feed("x")?
+    m.run(4)
+    assert m.interrupts == .Waiting && m.analog.adc.queue.len() == 1 && m.analog.adc.burst == .Stopped
+}
+
+test "bad settings are refused without losing a conversion" {
+    for address in [0xff84u16, 0xff85, 0xff86] {
+        let m = power_on("li r0, 1\nsta r0, $address")?
+        poke(mut m, 0xff86, 2)?
+        m.run(5)
+        assert crash(m) == .Some(.ConverterBusy) && m.cycles == 1 && registers(m, 0xff84)[..3].to_vec() == [0, 16, 2]
+    }
+    let cases: [(u16, u16, Fault); 4] = [
+        (0xff80, 65, .DutyTooHigh), (0xff84, 4, .BadChannel), (0xff85, 3, .BadInterval), (0xff86, 17, .BadBurst),
+    ]
+    for (address, value, fault) in cases {
+        let m = power_on("li r0, $value\nsta r0, $address")?
+        m.run(2)
+        assert crash(m) == .Some(fault) && m.cycles == 1 && m.analog.adc.burst == .Stopped
+    }
+    for address in [0xff81u16, 0xff82, 0xff83, 0xff87, 0xff88, 0xff89, 0xff8a, 0xff8b] {
+        let m = power_on("sta r0, $address")?
+        m.run(1)
+        assert crash(m) == .Some(.Write(address)) && m.cycles == 0
+    }
+}
+
+test "the duty may change during a conversion that keeps the old pin level" {
+    let m = power_on("bra 0")?
+    poke(mut m, 0xff80, 1)?
+    poke(mut m, 0xff84, 2)?
+    poke(mut m, 0xff85, 4)?
+    poke(mut m, 0xff86, 2)?
+    m.run(1)
+    poke(mut m, 0xff80, 32)?
+    m.run(7)
+    assert !m.analog.is_high && m.analog.active == 1 && m.analog.duty == 32 && m.analog.adc.queue == [TOP_LEVEL, 0]
+}
+
+test "a signal runs through its points and back to the first" {
+    let m = power_on("bra 0")?
+    m.run(19)
+    m.play(Stimulus.parse("4:4,9,0")?)
+    for want in [4u16, 5, 7, 8, 9, 7, 5, 2, 0, 1, 2, 3, 4] {
+        m.run(1)
+        assert m.analog.external == want
+    }
+    m.play(Stimulus.parse("65535:1023")?)
+    m.run(30)
+    assert m.analog.external == TOP_LEVEL
+}
+
+test "a signal needs an interval and 1 to 32 levels" {
+    let full = std.text.join(Vec.filled(32, "1"), ",")
+    assert Stimulus.parse("1:$full")?.points.len() == 32
+    for text in [
+        "", "8", "0:512", "1:", "1:1024", "5:,2", "1:1,,3", "2:8,", "65536:1", "1:-1", "4:0x10", "1:1.0", "1:$full,2",
+    ] {
+        assert (try Stimulus.parse(text)).is_err()
+    }
+}

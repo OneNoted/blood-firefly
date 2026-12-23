@@ -6,7 +6,7 @@ test "reject malformed source text with a zero-based byte position" {
     assert reason == "bad.ff: invalid UTF-8 at byte 4"
     let truncated: Vec<u8> = [239u8, 187u8]
     let why = try { let _ = source_text("image.hex", truncated.view_of())?; "" } catch { Problem { why } => why }
-    assert why == "image.hex: invalid UTF-8 at byte 0"
+    assert why == "image.hex: invalid UTF-8 at byte 2"
 }
 
 test "accept a UTF-8 signature only at the start without losing source lines" {

@@ -1,0 +1,41 @@
+namespace isa
+
+pub type Reg = u8 where self < 8
+
+pub const STACK: Reg = Reg(6)
+pub const LINK: Reg = Reg(7)
+
+impl std.Show for Reg {
+    fn show(r: Reg, mut out: str) {
+        out.push("r")
+        out.push_u64(r.to_u64())
+    }
+}
+
+pub fn Reg.parse(text: str) -> Option<Reg> {
+    if text.len() != 2 || text.byte(0) != 'r' || text.byte(1) < '0' { return .None }
+    Reg.check(text.byte(1) - '0')
+}
+
+pub fn hex(word: u16) -> str {
+    let digits = std.text.Builder.new()
+    digits.push_hex(word.to_u64(), 4, .Lower)
+    digits.finish()
+}
+
+pub fn parse_hex(text: str) -> Option<u16> {
+    if text.is_empty() || text.len() > 4 { return .None }
+    let word: u16 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !std.text.is_ascii_hexdigit(c) { return .None }
+        let digit = if c <= '9' { c - '0' } else { std.text.ascii_lower(c) - 'a' + 10 }
+        word = word << 4 | digit.to_u16()
+    }
+    .Some(word)
+}
+
+pub fn sign_extend(field: u16, width: u16) -> i16 requires width > 0 && width <= 16 {
+    let spare = 16 - width
+    (field << spare).to_i16() >> spare.to_i16()
+}

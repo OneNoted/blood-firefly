@@ -1,0 +1,72 @@
+namespace isa
+
+@derive(Copy, Eq, std.Name, std.FromName, std.Variants, std.arena.Ordinal)
+pub enum Op { Mov, Add, Sub, Cmp, And, Or, Xor, Shl, Shr, Sar, Mul, Adc, Sbc, Not, Rol, Ror }
+
+@derive(Copy, Eq)
+pub struct Flags {
+    pub zero: bool = false
+    pub negative: bool = false
+    pub carry: bool = false
+    pub overflow: bool = false
+}
+
+@derive(Copy, Eq)
+pub struct Outcome {
+    pub value: u16
+    pub flags: Flags
+}
+
+pub fn bit(flag: bool) -> u16 { if flag { 1 } else { 0 } }
+
+pub fn Flags.bits(f: Flags) -> u16 {
+    bit(f.zero) | bit(f.negative) << 1 | bit(f.carry) << 2 | bit(f.overflow) << 3
+}
+
+pub fn Flags.from_bits(bits: u16) -> Flags {
+    Flags { zero: bits & 1 != 0, negative: bits & 2 != 0, carry: bits & 4 != 0, overflow: bits & 8 != 0 }
+}
+
+priv fn settle(value: u16, carry: bool, overflow: bool) -> Outcome {
+    Outcome { value, flags: Flags { zero: value == 0, negative: value >= 0x8000, carry, overflow } }
+}
+
+priv fn add(a: u16, b: u16, carry: bool) -> Outcome {
+    let sum = a.to_u32() + b.to_u32() + bit(carry).to_u32()
+    let value = sum.to_u16()
+    settle(value, sum > 0xffff, (a ^ value) & (b ^ value) >= 0x8000)
+}
+
+pub fn Op.apply(op: Op, a: u16, b: u16, flags: Flags) -> Outcome {
+    match op {
+        .Mov => Outcome { value: b, flags },
+        .Add => add(a, b, false),
+        .Adc => add(a, b, flags.carry),
+        .Sub | .Cmp => add(a, ~b, true),
+        .Sbc => add(a, ~b, flags.carry),
+        .And => settle(a & b, false, false),
+        .Or => settle(a | b, false, false),
+        .Xor => settle(a ^ b, false, false),
+        .Not => settle(~b, false, false),
+        .Mul => {
+            let product = a.to_u32() * b.to_u32()
+            settle(product.to_u16(), product > 0xffff, false)
+        },
+        .Shl | .Shr | .Sar | .Rol | .Ror => {
+            let count = b & 15
+            if count == 0 { Outcome { value: a, flags } } else { shift(op, a, count) }
+        },
+    }
+}
+
+priv fn shift(op: Op, a: u16, count: u16) -> Outcome {
+    let last_right = a >> (count - 1) & 1 != 0
+    let last_left = a >> (16 - count) & 1 != 0
+    match op {
+        .Shl => settle(a << count, last_left, false),
+        .Rol => settle(a.rotate_left(count), last_left, false),
+        .Sar => settle((a.to_i16() >> count.to_i16()).to_u16(), last_right, false),
+        .Ror => settle(a.rotate_right(count), last_right, false),
+        _ => settle(a >> count, last_right, false),
+    }
+}

@@ -1,0 +1,52 @@
+namespace board
+
+@derive(Copy, Eq, std.Variants, std.arena.Ordinal)
+pub enum TimerPort { Period, Count, Pending, Vector, Ticks, Missed, Entries, Epoch }
+
+@derive(Copy, bind.Pack)
+pub struct Timer {
+    pub period: u16 = 0
+    pub count: u16 = 0
+    pub is_pending: bool = false
+    pub vector: u16 = 0
+    pub missed: u16 = 0
+    pub entries: u16 = 0
+}
+
+pub fn Timer.read(t: Timer, port: TimerPort, now: u64) -> u16 {
+    match port {
+        .Period => t.period,
+        .Count => t.count,
+        .Pending => isa.bit(t.is_pending),
+        .Vector => t.vector,
+        .Ticks => now.to_u16(),
+        .Missed => t.missed,
+        .Entries => t.entries,
+        .Epoch => (now >> 16).to_u16(),
+    }
+}
+
+pub fn Timer.write(mut t: Timer, port: TimerPort, value: u16) fails { Fault } {
+    match port {
+        .Period => {
+            t.period = value
+            t.count = value
+            t.is_pending = false
+        },
+        .Pending => if value & 1 != 0 { t.is_pending = false },
+        .Vector => {
+            if value >= isa.RAM_WORDS { fail .VectorOutsideRam }
+            t.vector = value
+        },
+        _ => fail .Write(Port.Timer(port).address()),
+    }
+}
+
+pub fn Timer.tick(mut t: Timer) {
+    if t.period == 0 { return }
+    t.count -= 1
+    if t.count > 0 { return }
+    if t.is_pending { t.missed = t.missed.wrapping_add(1) }
+    t.is_pending = true
+    t.count = t.period
+}

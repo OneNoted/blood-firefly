@@ -1,0 +1,76 @@
+namespace board
+
+test "a shifted byte stays dark until it is latched" {
+    let m = power_on("""
+        li r0, 0x81
+        li r1, 1
+        sta r0, 0xff21
+        sta r1, 0xff22
+        sta r1, 0xff20
+        sta r2, 0xff21
+        nop
+        sta r2, 0xff20
+        sta r1, 0xff23
+        halt
+        """)?
+    m.run(6)
+    assert m.leds.shift == 0 && m.leds.latch == 0x81
+    let preview = m.leds.live(m.cycles)
+    assert preview.energy[0] == 2 && preview.energy[7] == 2 && m.leds.live(m.cycles - 2).energy[0] == 0
+    m.run(5)
+    let frame = m.leds.last
+    assert m.leds.frames == 1 && frame.span == 8 && frame.dwell[0] == 3 && frame.unsafe_edges == 0
+    assert frame.energy[0] == 3 && frame.energy[7] == 3 && frame.energy[8] == 0
+    assert frame.picture().starts_with("@      @\n") && m.leds.live(m.cycles).energy[0] == 0
+}
+
+test "unsafe row and data changes are counted and patterns add up by their time" {
+    let m = power_on("""
+        li r0, 1
+        li r1, 2
+        sta r0, 0xff21
+        sta r0, 0xff22
+        sta r0, 0xff20
+        sta r1, 0xff20
+        sta r1, 0xff21
+        sta r0, 0xff22
+        nop
+        sta r2, 0xff20
+        halt
+        """)?
+    m.run(12)
+    let frame = m.leds.live(m.cycles)
+    assert frame.unsafe_edges == 2 && word(m, 0xff24)? == 2 && frame.dwell[1] == 4
+    assert frame.energy[7] == 1 && frame.energy[15] == 2 && frame.energy[14] == 2
+}
+
+test "refused rows and captures do not close the exposure" {
+    for value in [3u16, 256, 65535] {
+        let m = power_on("li r0, $value\nsta r0, 0xff20\nhalt")?
+        m.run(3)
+        assert crash(m) == .Some(.BadRow) && m.leds.row == 0 && m.cycles == 1
+    }
+    let m = power_on("li r0, 1\nsta r0, 0xff20\nsta r0, 0xff23")?
+    m.run(4)
+    assert crash(m) == .Some(.CaptureWhileLit) && m.leds.frames == 0 && m.leds.live(m.cycles).dwell[0] == 1
+}
+
+test "waiting and interrupts count as time that a row is on" {
+    let m = power_on("""
+        li r0, 1
+        sta r0, 0xff21
+        sta r0, 0xff22
+        sta r0, 0xff20
+        ei
+        wait
+        halt
+        sta r1, 0xff20
+        sta r0, 0xff23
+        halt
+        """)?
+    poke(mut m, 0xff13, 11)?
+    poke(mut m, 0xff10, 9)?
+    m.run(16)
+    assert m.status == .Halted && m.timer.entries == 1 && m.leds.frames == 1
+    assert m.leds.last.energy[7] == 7 && m.leds.last.span == 11
+}

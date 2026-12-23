@@ -1,0 +1,140 @@
+namespace board
+
+pub const MAX_WAVE: u64 = 4096
+priv const LETTERS: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+priv const SIGNALS: [(str, u64); 52] = [
+    ("rows", 8), ("shift", 8), ("latch", 8), ("frames", 16), ("pending", 1), ("handler", 1), ("waiting", 1),
+    ("rx_consumed", 13), ("tx_count", 13), ("tx_data", 8),
+    ("pc", 16), ("flags", 4), ("user", 1), ("enabled", 1), ("countdown", 16),
+    ("sector", 4), ("command", 2), ("remaining", 3), ("reads", 16), ("writes", 16),
+    ("event", 3), ("origin", 2), ("event_pc", 16), ("context", 12), ("instruction", 16), ("detail", 8),
+    ("bus_kind", 2), ("bus_address", 16), ("bus_value", 16), ("bus_logical", 16), ("retired", 1), ("cycles", 32),
+    ("pwm_duty", 7), ("pwm_active", 7), ("pwm_pin", 1), ("pwm_filter", 10), ("external", 10),
+    ("adc_input", 2), ("adc_interval", 16), ("adc_remaining", 16), ("adc_held", 10), ("adc_count", 5),
+    ("adc_total", 16), ("adc_lost", 16),
+    ("plot_pins", 5), ("plot_x", 5), ("plot_y", 5), ("plot_limits", 4), ("plot_faults", 6),
+    ("plot_moves", 16), ("plot_missed", 16), ("plot_marks", 11),
+]
+
+@derive(Copy, Eq)
+pub enum Detail { Devices, Everything }
+
+pub struct Waveform {
+    count: u64
+    start: u64
+    prior: [u64; 52]
+    rows: Vec<str>
+}
+
+pub fn Event.is_retired(e: Event) -> bool { e is .Retired | .Trapped(.Call(_)) }
+
+pub fn Cycle.has_word(c: Cycle) -> bool { c.event.is_retired() || c.event is .Trapped(.Fault(_)) }
+
+priv fn Event.number(e: Event) -> u64 {
+    match e {
+        .Retired => 1,
+        .Idle => 2,
+        .Interrupted => 3,
+        .Trapped(.Call(_)) => 4,
+        .Trapped(.Timer) => 5,
+        .Trapped(.Fault(_)) => 6,
+    }
+}
+
+priv fn flag(is_set: bool) -> u64 { isa.bit(is_set).to_u64() }
+
+priv fn low(count: u64) -> u64 { count & 0xffff }
+
+priv fn devices(m: Machine) -> [u64; 10] {
+    let sent = m.serial.sent
+    let last = if sent.is_empty() { 0 } else { sent[sent.len() - 1].to_u64() }
+    [
+        m.leds.row.to_u64(), m.leds.shift.to_u64(), m.leds.latch.to_u64(), low(m.leds.frames), flag(m.timer.is_pending)
+        flag(m.interrupts is .Handling { .. }), flag(m.interrupts == .Waiting), m.serial.cursor, sent.len(), last,
+    ]
+}
+
+priv fn activity(cycle: Option<Cycle>) -> [u64; 11] {
+    let .Some(c) = cycle else { return [0; 11] }
+    let (origin, context): (u64, u16) = match c.mode {
+        .Supervisor => (0, 0),
+        .User { context, .. } => (1, context),
+        .Handler => (2, 0),
+    }
+    let word = if c.has_word() { c.word } else { 0 }
+    let detail = if c.event is .Trapped(trap) { trap.detail() } else { 0 }
+    let bus: [u16; 4] = match c.transfer {
+        .Some(t) => [if t.direction == .Read { 1 } else { 2 }, t.physical, t.value, t.logical],
+        .None => [0; 4],
+    }
+    [
+        c.event.number(), origin, c.pc.to_u64(), context.to_u64(), word.to_u64(), detail.to_u64()
+        bus[0].to_u64(), bus[1].to_u64(), bus[2].to_u64(), bus[3].to_u64(), flag(c.event.is_retired()),
+    ]
+}
+
+priv fn sample(m: Machine, cycle: Option<Cycle>) -> [u64; 52] {
+    let d = m.drive
+    let a = m.analog
+    let p = m.plotter
+    let processor = [
+        m.cpu.pc.to_u64(), m.cpu.flags.bits().to_u64(), flag(m.user.is_some()), flag(m.interrupts is .Enabled | .Waiting)
+        m.timer.count.to_u64(), d.selected.to_u64(), d.command_number().to_u64(), d.remaining().to_u64(), low(d.reads), low(d.writes),
+    ]
+    let peripherals = [
+        m.cycles & 0xffff_ffff, a.duty.to_u64(), a.active.to_u64(), flag(a.is_high), a.filtered().to_u64(), a.external.to_u64()
+        a.adc.channel.index(), a.adc.interval.to_u64(), a.adc.burst.word().to_u64(), a.adc.held.to_u64(), a.adc.queue.len()
+        low(a.adc.total), low(a.adc.lost), p.pins.to_u64(), p.x.at.to_u64(), p.y.at.to_u64(), p.limits().to_u64()
+        p.faults.to_u64(), low(p.moves), low(p.missed), p.marks.to_u64(),
+    ]
+    let values: [u64; 52] = [0; 52]
+    let at: u64 = 0
+    for value in devices(m) { values[at] = value; at += 1 }
+    for value in processor { values[at] = value; at += 1 }
+    for value in activity(cycle) { values[at] = value; at += 1 }
+    for value in peripherals { values[at] = value; at += 1 }
+    values
+}
+
+priv fn change(signal: u64, value: u64) -> str {
+    let width = SIGNALS[signal].1
+    let id = LETTERS[signal..signal + 1]
+    if width == 1 { return "$value$id" }
+    let text = "b"
+    for i in 0..width { text.push(if value >> width - 1 - i & 1 != 0 { "1" } else { "0" }) }
+    "$text $id"
+}
+
+pub fn Waveform.start(m: Machine, detail: Detail) -> Waveform {
+    let count: u64 = if detail == .Devices { 10 } else { SIGNALS.len() }
+    let prior = sample(m, .None)
+    let rows: Vec<str> = ["$$timescale 1 ns $$end", "$$scope module firefly $$end"]
+    for i in 0..count { rows.push("$$var wire ${SIGNALS[i].1} ${LETTERS[i..i + 1]} ${SIGNALS[i].0} $$end") }
+    for row in ["$$upscope $$end", "$$enddefinitions $$end", "#0", "$$dumpvars"] { rows.push(row.clone()) }
+    for i in 0..count { rows.push(change(i, prior[i])) }
+    rows.push("$$end")
+    Waveform { count, start: m.cycles, prior, rows }
+}
+
+pub fn Waveform.record(mut w: Waveform, m: Machine, cycle: Cycle) {
+    let current = sample(m, .Some(cycle))
+    let changes = [change(i, current[i]) for i in 0..w.count if current[i] != w.prior[i]]
+    w.prior = current
+    if changes.is_empty() { return }
+    w.rows.push("#${m.cycles - w.start}")
+    w.rows.append_move(move changes)
+}
+
+pub fn Waveform.finish(move w: Waveform, m: Machine) -> str {
+    w.rows.push("#${m.cycles - w.start + 1}")
+    std.text.join(w.rows, "\n")
+}
+
+pub fn Machine.wave(mut m: Machine, cycles: u64) -> str {
+    let wave = Waveform.start(m, .Devices)
+    for _ in 0..cycles {
+        let cycle = m.step() ?? break
+        wave.record(m, cycle)
+    }
+    wave.finish(m)
+}

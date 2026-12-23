@@ -1,0 +1,22 @@
+namespace board
+
+@derive(Eq, bind.Pack)
+pub struct Memory { priv words: Vec<u16> }
+
+pub fn Memory.blank(size: u64) -> Memory { Memory { words: Vec.filled(size, 0) } }
+
+pub fn Memory.size(m: Memory) -> u16 { m.words.len().to_u16() }
+
+pub fn Memory.at(m: Memory, address: u16) -> u16 { m.words[address.to_u64()] }
+
+pub fn Memory.set(mut m: Memory, address: u16, value: u16) { m.words[address.to_u64()] = value }
+
+pub fn Memory.bump(mut m: Memory, address: u16, amount: u16) { m.set(address, m.at(address).wrapping_add(amount)) }
+
+pub fn Memory.block(m: Memory, address: u16, count: u16) -> [u16] {
+    m.words.view_of()[address.to_u64()..address.to_u64() + count.to_u64()]
+}
+
+pub fn Memory.put(mut m: Memory, address: u16, words: [u16]) {
+    for i in 0..words.len() { m.words[address.to_u64() + i] = words[i] }
+}

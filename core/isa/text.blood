@@ -1,0 +1,52 @@
+namespace isa
+
+pub const RAM_WORDS: u16 = 4096
+
+pub struct Decoded {
+    pub text: str
+    pub size: u16
+}
+
+pub fn Op.immediate_name(op: Op) -> str { if op == .Add { "addw" } else { "${op.name()}i" } }
+
+pub fn Op.from_immediate_name(name: str) -> Option<Op> {
+    for op in Op.values() {
+        if op != .Mov && op != .Not && op.immediate_name() == name { return .Some(op) }
+    }
+    .None
+}
+
+pub fn describe(pc: u16, word: u16, next: Option<u16>) -> Decoded {
+    let data = Decoded { text: ".word 0x${hex(word)}", size: 1 }
+    let .Some(i) = Instruction.decode(word, next ?? 0) else { return data }
+    if i.size() == 2 && next.is_none() { return data }
+    let text = match i {
+        .Halt => "halt",
+        .Nop => "nop",
+        .EnableInterrupts => "ei",
+        .DisableInterrupts => "di",
+        .InterruptReturn => "iret",
+        .Wait => "wait",
+        .Service(number) => "svc $number",
+        .Enter(r) => "enter $r",
+        .Compute { op, dst, src } => "${op.name()} $dst, $src",
+        .ComputeWith { op, dst, value } => "${op.immediate_name()} $dst, 0x${hex(value)}",
+        .Set { dst, value } => "li $dst, 0x${hex(value)}",
+        .Add { dst, amount } => "addi $dst, $amount",
+        .Load { dst, base, offset } => "ld $dst, $base, $offset",
+        .Store { src, base, offset } => "st $src, $base, $offset",
+        .LoadFrom { dst, address } => "lda $dst, 0x${hex(address)}",
+        .StoreTo { src, address } => "sta $src, 0x${hex(address)}",
+        .Branch { when, offset } => {
+            let target = pc.wrapping_add(1).wrapping_add(offset.to_u16())
+            if target >= RAM_WORDS { return data }
+            "${when.name()} 0x${hex(target)}"
+        },
+        .Jump(address) => "jmp 0x${hex(address)}",
+        .Call(address) => "call 0x${hex(address)}",
+        .JumpTo(r) => if r == LINK { "ret" } else { "jr $r" },
+        .Push(r) => "push $r",
+        .Pop(r) => "pop $r",
+    }
+    Decoded { text, size: i.size() }
+}

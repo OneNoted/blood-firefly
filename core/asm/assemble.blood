@@ -1,0 +1,155 @@
+namespace asm
+
+pub const MAX_SOURCE: u64 = 0x10000
+priv const MAX_LINE: u64 = 1024
+
+pub struct Line {
+    pub text: str
+    pub number: Option<u32>
+}
+
+priv enum Item {
+    Text(Vec<u8>)
+    Words(Vec<str>)
+    Fill { count: u16, value: str }
+    Run { operation: Operation, operands: Vec<str> }
+}
+
+priv struct Placed {
+    line: Option<u32>
+    address: u16
+    item: Item
+}
+
+pub struct Layout {
+    pub cursor: u16 = 0
+    pub symbols: Map<str, i64> = Map.new()
+    placed: Vec<Placed> = []
+}
+
+pub fn assemble(source: str) -> Image fails { Error } {
+    if source.len() > MAX_SOURCE { fail bad("source exceeds 64 KiB") }
+    let number: u32 = 0
+    let lines: Vec<Line> = []
+    for text in source.split("\n") {
+        number += 1
+        lines.push(Line { text: text.clone(), number: .Some(number) })
+    }
+    assemble_lines(lines)?
+}
+
+pub fn assemble_lines(lines: Vec<Line>) -> Image fails { Error } {
+    let layout = Layout {}
+    for line in lines { layout.place(line.text, line.number) catch { e => fail e.on(line.number) } }
+    if layout.placed.is_empty() { fail bad("empty image") }
+    layout.emit()?
+}
+
+pub fn Layout.add(mut l: Layout, line: str) fails { Error } { l.place(line, .None)? }
+
+priv fn Layout.define(mut l: Layout, name: str, value: i64) fails { Error } {
+    if !is_name(name) { fail bad("invalid symbol $name") }
+    if l.symbols.contains(name) { fail bad("duplicate symbol $name") }
+    l.symbols.insert(name.clone(), value)
+}
+
+priv fn Layout.place(mut l: Layout, raw: str, line: Option<u32>) fails { Error } {
+    if raw.len() > MAX_LINE { fail bad("line exceeds 1024 bytes") }
+    let text = raw[..find_unquoted(raw, ';') ?? raw.len()].trim()
+    if find_unquoted(text, ':') is .Some(colon) {
+        if l.cursor >= isa.RAM_WORDS { fail bad("label outside RAM") }
+        l.define(text[..colon].trim(), l.cursor.to_i64())?
+        text = text[colon + 1..].trim()
+    }
+    if text.is_empty() { return }
+    let end = text.skip_bytes(0, { c => c != ' ' && c != '\t' })
+    let name = text[..end].clone()
+    let body = text[end..].trim()
+    let item: Item = match name {
+        ".ascii" => .Text(unquote(body)?),
+        ".asciz" => {
+            let bytes = unquote(body)?
+            bytes.push(0)
+            .Text(bytes)
+        },
+        ".equ" => {
+            let operands = split_operands(body, name, 2)?
+            return l.define(operands[0], evaluate(operands[1], l.symbols)?)?
+        },
+        ".org" => {
+            let operands = split_operands(body, name, 1)?
+            let origin = evaluate_target(operands[0], l.symbols)?
+            if origin < l.cursor { fail bad("origin moves backwards") }
+            l.cursor = origin
+            return
+        },
+        ".fill" => {
+            let operands = split_operands(body, name, 2)?
+            let count = evaluate(operands[0], l.symbols)?
+            if count < 1 { fail bad("expected positive fill count") }
+            .Fill { count: count.to_u16(), value: operands[1].clone() }
+        },
+        ".word" => {
+            let operands = split_list(body)?
+            if operands.is_empty() { fail bad("expected data") }
+            .Words(operands)
+        },
+        _ => {
+            let operation = Operation.named(name) ?? fail bad("unknown operation $name")
+            .Run { operands: split_operands(body, name, operation.operand_count())?, operation }
+        },
+    }
+    let size = item.size()
+    if size == 0 { return }
+    if size > (isa.RAM_WORDS - l.cursor).to_u64() { fail bad("image exceeds RAM") }
+    l.placed.push(Placed { line, address: l.cursor, item })
+    l.cursor += size.to_u16()
+}
+
+priv fn split_list(body: str) -> Vec<str> fails { Error } {
+    if body.is_empty() { return [] }
+    let operands = [operand.trim() for operand in body.split(",")]
+    if (operands.any { operand => operand.is_empty() }) { fail bad("empty operand") }
+    operands
+}
+
+priv fn split_operands(body: str, name: str, count: u64) -> Vec<str> fails { Error } {
+    let operands = split_list(body)?
+    if operands.len() != count { fail bad("$name expects $count operands") }
+    operands
+}
+
+priv fn Item.size(item: Item) -> u64 {
+    match item {
+        .Text(bytes) => bytes.len(),
+        .Words(values) => values.len(),
+        .Fill { count, .. } => count.to_u64(),
+        .Run { operation, .. } => operation.size().to_u64(),
+    }
+}
+
+priv fn Layout.emit(move l: Layout) -> Image fails { Error } {
+    let cells: Vec<Cell> = Vec.with_capacity(l.cursor.to_u64())
+    for row in l.placed {
+        while cells.len() < row.address.to_u64() { cells.push(Cell {}) }
+        row.emit(l.symbols, mut cells) catch { e => fail e.on(row.line) }
+    }
+    Image { cells, symbols: move l.symbols }
+}
+
+priv fn Placed.emit(row: Placed, symbols: Map<str, i64>, mut cells: Vec<Cell>) fails { Error } {
+    let line = row.line
+    match row.item {
+        .Text(bytes) => for byte in bytes { cells.push(Cell { word: byte.to_u16(), role: .Data, line }) },
+        .Words(values) => for value in values { cells.push(Cell { word: evaluate_word(value, symbols)?, role: .Data, line }) },
+        .Fill { count, value } => {
+            let word = evaluate_word(value, symbols)?
+            for _ in 0..count { cells.push(Cell { word, role: .Data, line }) }
+        },
+        .Run { operation, operands } => {
+            let i = operation.bind(operands, row.address, symbols)?
+            cells.push(Cell { word: i.encode(), role: .Code, line })
+            if i.extension() is .Some(word) { cells.push(Cell { word, role: .Extension, line }) }
+        },
+    }
+}

@@ -1,0 +1,114 @@
+namespace asm
+
+priv fn refusal(source: str) -> str {
+    let _ = assemble(source) catch { e => return "$e" }
+    ""
+}
+
+priv fn expect_round_trip(words: [u16]) fails { Error } { assert assemble(disassemble(words))?.words() == words.to_vec() }
+
+test "relocate code and data with exact line numbers and little loops" {
+    let image = assemble("""
+        .equ N, 2
+        li r1, table+1
+        li r2, N
+        loop: ld r3, r1, -1
+        add r0, r3
+        addi r1, 1
+        addi r2, -1
+        bne loop
+        halt
+        .org 12
+        table: .word 0x1234, 0b1100
+        """)?
+    assert image.words() == [0x2200, 13, 0x2400, 2, 0x467f, 0x10c1, 0x3201, 0x35ff, 0x82fb, 0, 0, 0, 0x1234, 12]
+    assert image.line(1) == .Some(2) && image.line(10).is_none() && image.line(13) == .Some(11)
+    assert image.cells[10].role == .Gap && image.cells[1].role == .Extension && image.cells[13].role == .Data
+    assert image.instruction_on(8) == .Some(8) && image.instruction_on(11).is_none()
+}
+
+test "branches reach from -128 to 127 words past the following one" {
+    let image = assemble("start: bra far\n.org 127\nbne start\nfar: halt")?
+    assert image.cells[0].word == 0x807f && image.cells[127].word == 0x8280
+    assert refusal("bra far\n.org 129\nfar: halt") == "line 1: branch out of range"
+    assert refusal("start: nop\n.org 128\nbra start") == "line 3: branch out of range"
+}
+
+test "signed fields are checked before they are cut to size" {
+    let image = assemble("addi r1, -256\naddi r7, 255\nld r3, r2, -32\nst r0, r0, 31\n.word -32768, 65535")?
+    assert image.words() == [0x3300, 0x3eff, 0x46a0, 0x501f, 0x8000, 0xffff]
+    for source in [
+        "addi r0, 256", "addi r2, -257", "st r0, r1, -33", "ld r0, r1, 32", "jmp 4096", "call -1", "li r0, 65536"
+        ".word -32769", "pop r6", "jr r8", "mov r1, r00", "svc 256", "svc -1", "enter r9",
+    ] {
+        assert refusal(source).starts_with("line 1:")
+    }
+}
+
+test "problems name their line" {
+    assert refusal("nop\njmp missing") == "line 2: unknown symbol missing"
+    assert refusal(".equ x, 12\nx: halt") == "line 2: duplicate symbol x"
+    assert refusal("halt\n.org 0") == "line 2: origin moves backwards"
+    assert refusal(".org 4095\nli r2, 1") == "line 2: image exceeds RAM"
+    assert refusal(".ascii \"\"") == "empty image"
+    for source in [
+        "", "only:", "9x: halt", ".word 1,", "li r1 22", "halt r0", "mov r0,, r1", "push", ".fill 0, 4", ".fill 4097, 0"
+        "li r0, 0x", "li r0, 0b02", ".word 3+7+9", "waiter", "movi r0, 1", "noti r0, 1",
+    ] {
+        assert refusal(source) != ""
+    }
+}
+
+test "fill accepts a forward value and symbols keep their sign" {
+    let image = assemble(".equ DELTA, -1\njmp start\n.fill 3, start\nstart:\tli r4, DELTA\naddi r4, DELTA\nhalt")?
+    assert image.words() == [0x9004, 4, 4, 4, 0x2800, 0xffff, 0x39ff, 0]
+}
+
+test "strings take escapes, separators and no more than one per line" {
+    let image = assemble("""
+        jmp end
+        msg: .asciz "a:,; \\"\\\\\\n\\xFF\\0"
+        end: halt
+        """)?
+    assert image.words() == [0x900c, 97, 58, 44, 59, 32, 34, 92, 10, 255, 0, 0, 0]
+    assert image.line(11) == .Some(2) && image.line(12) == .Some(3)
+    assert image.listing().contains(".word 0x00ff  [2]")
+    assert assemble(".ascii \"\"\n.asciz \"\"\n.ascii \"x;y\"\n.ascii \"\\t\\r\"")?.words() == [0, 120, 59, 121, 9, 13]
+    assert assemble(".org 4095\n.ascii \"A\"")?.cells[4095].word == 65
+    assert refusal(".org 4095\n.asciz \"A\"") == "line 2: image exceeds RAM"
+    for body in ["missing", "\"x", "\"hi\" 1", "\"a\", \"b\"", "\"\\q\"", "\"\\x0g\"", "\"\\x0\"", "\"\\xé\"", "\"é\"", "\"\t\"", "\"\\"] {
+        assert refusal("nop\n.ascii $body").starts_with("line 2:")
+    }
+}
+
+test "any words come back from their own disassembly" {
+    verify.property(seed: 7, trials: 300) { mut t =>
+        let words = [if t.draw<bool>() { t.draw<u16>() } else { t.pick(16).to_u16() << 12 } for _ in 0..1 + t.pick(24)]
+        let image = assemble(disassemble(words)) catch { Error { .. } => return false }
+        image.words() == words
+    }
+}
+
+test "words that are no instruction stay data" {
+    let words: Vec<u16> = [0x80fe, 0x8f11, 0xcc01, 0x6001, 0xf000, 0x6200]
+    assert disassemble(words) == ".word 0x80fe\n.word 0x8f11\n.word 0xcc01\n.word 0x6001\n.word 0xf000\n.word 0x6200"
+    expect_round_trip(words)?
+}
+
+test "a listing keeps data that looks like code and skips unused addresses" {
+    assert assemble("li r0, 7\n.org 4\n.word 0x2000, 0\nhalt")?.listing() == """
+        0000  2000 0007  li r0, 0x0007  [1]
+        0004  2000       .word 0x2000  [3]
+        0005  0000       .word 0x0000  [3]
+        0006  0000       halt  [4]
+        """
+}
+
+test "images are words between any white space" {
+    assert parse_words(" \t2000 0FfF\n\r\n  3fff\t0\n")? == [0x2000, 0x0fff, 0x3fff, 0]
+    for text in ["", "  \r\n", "0 0x01", "fffff", "0 !", "0,1", "2000 -2"] { assert (try parse_words(text)).is_err() }
+    let full = format_image(Vec.filled(4096, 7u16))
+    assert parse_words(full)?.len() == 4096
+    let refused = parse_words("$full 7") catch { e => { assert e.message == "image exceeds RAM"; [] } }
+    assert refused.is_empty()
+}

@@ -1,0 +1,26 @@
+namespace board
+
+test "only changes are written and the last cycle is closed" {
+    let m = power_on("li r0, 1\nsta r0, 0xff20\nnop\nsta r1, 0xff20\nhalt")?
+    let text = m.wave(8)
+    assert text.starts_with("$$timescale 1 ns $$end") && text.contains("$$var wire 8 a rows $$end")
+    assert text.ends_with("$$end\n#2\nb00000001 a\n#4\nb00000000 a\n#6")
+    assert m.status == .Halted && m.cycles == 5
+}
+
+test "equal bytes in a row are told apart by the count" {
+    let m = power_on("lda r0, 0xff01\nsta r0, 0xff01\nsta r0, 0xff01\nhalt")?
+    m.feed("A")?
+    let text = m.wave(3)
+    assert m.status == .Running && m.serial.text() == "AA"
+    assert text.contains("#1\nb0000000000001 h") && text.contains("#2\nb0000000000001 i\nb01000001 j")
+    assert text.ends_with("#3\nb0000000000010 i\n#4")
+}
+
+test "an interrupt ends the wait on the cycle that enters the handler" {
+    let m = power_on("ei\nwait\nhalt")?
+    poke(mut m, 0xff13, 2)?
+    poke(mut m, 0xff10, 3)?
+    assert m.wave(10).contains("#2\n1g\n#3\n1e\n#4\n1f\n0g")
+    assert m.cycles == 5
+}

@@ -1,0 +1,113 @@
+namespace board
+
+impl bind.Pack for Core {
+    fn pack(cpu: Self, mut out: buf<u8>) {
+        bind.Pack.pack(cpu.pc, mut out)
+        bind.Pack.pack(cpu.flags.bits(), mut out)
+        for word in cpu.r { bind.Pack.pack(word, mut out) }
+    }
+    fn unpack(bytes: [u8], mut r: bind.Reader) -> Self fails { std.Malformed } {
+        let pc: u16 = bind.Pack.unpack(bytes, mut r)?
+        let flags: u16 = bind.Pack.unpack(bytes, mut r)?
+        let cpu = Core { pc, flags: isa.Flags.from_bits(flags) }
+        for word in mut cpu.r { word = bind.Pack.unpack(bytes, mut r)? }
+        cpu
+    }
+}
+
+@derive(Copy)
+pub struct Core {
+    pub pc: u16 = 0
+    pub r: [u16; 8] = [0, 0, 0, 0, 0, 0, isa.RAM_WORDS, 0]
+    pub flags: isa.Flags = isa.Flags {}
+}
+
+@derive(Copy, Eq, bind.Pack)
+pub enum Status { Running, Halted, NeedsInput, Crashed(Fault) }
+
+@derive(Copy, Eq, bind.Pack)
+pub enum Interrupts { Masked, Enabled, Waiting, Handling { pc: u16, flags: u16 } }
+
+@derive(bind.Pack)
+pub struct Machine {
+    pub cpu: Core = Core {}
+    pub ram: Memory = Memory.blank(4096)
+    pub user: Option<User> = .None
+    pub interrupts: Interrupts = .Masked
+    pub status: Status = .Running
+    pub retired: u64 = 0
+    pub cycles: u64 = 0
+    pub serial: Serial = Serial {}
+    pub timer: Timer = Timer {}
+    pub leds: Leds = Leds {}
+    pub drive: Drive = Drive {}
+    pub analog: Analog = Analog {}
+    pub plotter: Plotter = Plotter {}
+}
+
+@derive(Copy, Eq)
+pub enum Mode { Supervisor, Handler, User { context: u16, base: u16 } }
+
+@derive(Copy, Eq)
+pub enum Event { Retired, Idle, Interrupted, Trapped(Trap) }
+
+@derive(Copy)
+pub struct Cycle {
+    pub mode: Mode
+    pub pc: u16
+    pub word: u16
+    pub event: Event
+    pub transfer: Option<Transfer>
+}
+
+priv enum Refusal { Crash(Fault), User(UserFault), Starved }
+
+priv struct Done {
+    event: Event = .Retired
+    transfer: Option<Transfer> = .None
+}
+
+pub struct BadImage {}
+
+impl std.Show for BadImage { fn show(_: BadImage, mut out: str) { out.push("expected 1 to 4096 words") } }
+
+pub fn Machine.boot(words: [u16]) -> Machine fails { BadImage } {
+    if words.is_empty() || words.len() > isa.RAM_WORDS.to_u64() { fail BadImage {} }
+    let m = Machine {}
+    m.ram.put(0, words)
+    m
+}
+
+pub fn Machine.mode(m: Machine) -> Mode {
+    if m.user is .Some(user) { return .User { context: user.context, base: user.base } }
+    if m.interrupts is .Handling { .. } { .Handler } else { .Supervisor }
+}
+
+pub fn Machine.run(mut m: Machine, cycles: u64) {
+    for _ in 0..cycles {
+        if m.step().is_none() { return }
+    }
+}
+
+pub fn Machine.step(mut m: Machine) -> Option<Cycle> {
+    if m.status != .Running { return .None }
+    let mode = m.mode()
+    let pc = m.cpu.pc
+    let word = m.fetch(pc) ?? 0
+    let done = m.advance() catch {
+        Refusal.Starved => {
+            m.status = .NeedsInput
+            return .None
+        },
+        Refusal.Crash(fault) => {
+            m.status = .Crashed(fault)
+            return .None
+        },
+        Refusal.User(_) => return .None,
+    }
+    m.analog.tick(m.cycles)
+    m.cycles += 1
+    m.timer.tick()
+    m.drive.tick()
+    .Some(Cycle { mode, pc, word, event: done.event, transfer: done.transfer })
+}

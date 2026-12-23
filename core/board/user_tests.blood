@@ -1,0 +1,75 @@
+namespace board
+
+test "a relocated task traps and the supervisor gets its registers back" {
+    let m = sandbox("li r3, 42\npush r3\npop r0\naddi r0, -1\nsta r0, 20\nsvc 255")?
+    m.run(4)
+    assert m.user.is_some() && m.cpu.pc == 0 && m.cpu.r[3] == 0
+    m.run(6)
+    assert m.user.is_none() && m.cpu.pc == 6 && m.cpu.r[3] == 0xbeef && m.cpu.flags.bits() == 5
+    assert m.ram.at(USER_START + 20) == 41 && m.ram.at(USER_START + 31) == 42 && m.ram.at(20) == 0
+    assert m.ram.block(CONTEXT, 16).to_vec() == [41, 0, 0, 42, 0, 0, 32, 0, 8, 4, USER_START, 32, 1, 255, 6, 1]
+}
+
+test "user faults never retire or alter device queues" {
+    let cases: [(str, UserFault); 11] = [
+        ("halt", .Privileged), ("ei", .Privileged), ("di", .Privileged), ("wait", .Privileged), ("iret", .Privileged)
+        ("enter r2", .Privileged), (".word 0xffff", .Illegal), ("lda r0, 0xff01", .Read), ("sta r0, 0xff01", .Write)
+        ("pop r0", .Read), ("sta r0, 32", .Write),
+    ]
+    for (source, fault) in cases {
+        let m = sandbox(source)?
+        m.feed("x")?
+        m.run(10)
+        assert m.status == .Halted && m.ram.at(CONTEXT + 12) == 3 && m.ram.at(CONTEXT + 13) == fault.number()
+        assert m.ram.at(CONTEXT + 8) == 0 && m.ram.at(CONTEXT + 6) == 32
+        assert m.cycles == 6 && m.retired == 5 && word(m, 0xff02)? == 1 && word(m, 0xff03)? == 0
+    }
+}
+
+test "a window ends before an extension word and before a jump" {
+    let m = sandbox("jmp 31\n.org 31\n.word 0x2000")?
+    m.ram.set(USER_START + 32, 0x1234)
+    m.run(10)
+    assert m.ram.at(CONTEXT + 13) == UserFault.Fetch.number() && m.ram.at(CONTEXT + 8) == 31
+    assert m.ram.at(CONTEXT) == 0 && m.ram.at(CONTEXT + 14) == 1
+    let bad = sandbox("jmp 32")?
+    bad.run(10)
+    assert bad.ram.at(CONTEXT + 8) == 32 && bad.ram.at(CONTEXT + 13) == UserFault.Fetch.number()
+}
+
+test "a pending timer preempts a task that never yields" {
+    let m = sandbox("addi r1, 1\nbra 0")?
+    poke(mut m, 0xff10, 7)?
+    m.run(8)
+    assert m.ram.at(CONTEXT + 12) == 2 && m.ram.at(CONTEXT + 8) == 1 && m.ram.at(CONTEXT + 1) == 2
+    assert m.ram.at(CONTEXT + 14) == 3 && m.timer.entries == 1 && m.cpu.pc == 6
+    m.cpu.pc = 5
+    poke(mut m, 0xff10, 3)?
+    m.run(4)
+    assert m.ram.at(CONTEXT + 1) == 3 && m.ram.at(CONTEXT + 14) == 5 && m.ram.at(CONTEXT + 15) == 2 && m.cpu.pc == 6
+}
+
+test "bad contexts and windows are refused before the switch" {
+    for address in [1u16, 2048, 65535] {
+        let m = sandbox("nop")?
+        m.run(3)
+        m.cpu.r[2] = address
+        m.run(1)
+        assert crash(m) == .Some(.BadContext) && m.cpu.pc == 5 && m.user.is_none()
+    }
+    for base in [0u16, 2047, 4065, 65535] {
+        let m = sandbox("nop")?
+        m.ram.set(CONTEXT + 10, base)
+        m.run(10)
+        assert crash(m) == .Some(.BadWindow) && m.cycles == 3
+    }
+    for state in [Interrupts.Enabled, .Handling { pc: 0, flags: 0 }] {
+        let m = sandbox("nop")?
+        m.interrupts = state
+        m.run(4)
+        assert crash(m) == .Some(.EnterWhileUnmasked) && m.cpu.r[3] == 0xbeef
+    }
+    let outside = power_on("svc 0")?
+    outside.run(1)
+    assert crash(outside) == .Some(.ServiceOutsideUser)
+}

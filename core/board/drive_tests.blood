@@ -1,0 +1,53 @@
+namespace board
+
+test "a sector is written whole on the fourth cycle or not at all" {
+    let m = power_on("li r0, 2\nsta r0, 0xff31\nnop\nnop\nnop\nhalt")?
+    poke(mut m, 0xff30, 15)?
+    for i in 0u16..64 { poke(mut m, 0xff40 + i, 0xf000 + i)? }
+    m.run(4)
+    assert word(m, 0xff32)? == 1 && m.drive.remaining() == 1 && m.drive.media.at(1023) == 0
+    let torn = m.drive.restart()
+    assert torn.media.at(1023) == 0 && torn.remaining() == 0 && torn.stage.at(0) == 0
+    m.run(1)
+    assert word(m, 0xff32)? == 0 && word(m, 0xff36)? == 1
+    for i in 0u16..64 { assert m.drive.media.at(960 + i) == 0xf000 + i }
+    let whole = m.drive.restart()
+    assert whole.media.at(1023) == 0xf03f && whole.writes == 0
+}
+
+test "a read shows no partial data and protected media stays as it is" {
+    let m = power_on("nop\nnop\nnop\nnop\nli r0, 2\nsta r0, 0xff31")?
+    m.drive.is_protected = true
+    m.drive.media.set(192, 123)
+    poke(mut m, 0xff30, 3)?
+    poke(mut m, 0xff40, 456)?
+    poke(mut m, 0xff31, 1)?
+    m.run(3)
+    assert word(m, 0xff32)? == 3 && word(m, 0xff40)? == 456
+    m.run(4)
+    assert crash(m) == .Some(.DiskProtected) && m.cycles == 5
+    assert word(m, 0xff32)? == 2 && word(m, 0xff40)? == 123 && m.drive.reads == 1 && m.drive.writes == 0
+}
+
+test "a busy drive refuses every write" {
+    for address in [0xff30u16, 0xff31, 0xff40, 0xff7f] {
+        let m = power_on("li r0, 2\nsta r0, 0xff31\nsta r0, $address")?
+        m.run(5)
+        assert crash(m) == .Some(.DiskBusy) && m.drive.selected == 0
+        assert m.drive.moving.get()?.command == .Write && m.drive.remaining() == 3
+        assert m.drive.stage == Memory.blank(64)
+    }
+}
+
+test "sectors and commands have limits and tasks cannot reach the controller" {
+    let m = power_on("li r0, 16\nsta r0, 0xff30")?
+    assert word(m, 0xff33)? == 16 && word(m, 0xff34)? == 64
+    m.run(9)
+    assert crash(m) == .Some(.BadSector)
+    let bad = power_on("sta r0, 0xff31")?
+    bad.run(1)
+    assert crash(bad) == .Some(.BadDiskCommand)
+    let user = sandbox("sta r0, 0xff40")?
+    user.run(10)
+    assert user.ram.at(CONTEXT + 13) == UserFault.Write.number() && user.drive.stage.at(0) == 0
+}

@@ -1,0 +1,22 @@
+namespace board
+
+priv const CONTEXT: u16 = 64
+
+priv fn power_on(source: str) -> Machine fails { asm.Error, BadImage } { Machine.boot(asm.assemble(source)?.words())? }
+
+priv fn sandbox(source: str) -> Machine fails { asm.Error, BadImage } {
+    let m = power_on("li r2, 0x40\nli r3, 0xbeef\ncmp r0, r0\nenter r2\nhalt")?
+    m.ram.set(CONTEXT + 6, 32)
+    m.ram.set(CONTEXT + 10, USER_START)
+    m.ram.set(CONTEXT + 11, 32)
+    m.ram.put(USER_START, asm.assemble(source)?.words())
+    m
+}
+
+priv fn poke(mut m: Machine, address: u16, value: u16) fails { Fault } { m.store_port(address, value)? }
+
+priv fn word(m: Machine, address: u16) -> u16 fails { NotFound } { m.peek(address) ?? fail NotFound {} }
+
+priv fn registers(m: Machine, first: u16) -> Vec<u16> { [m.peek(first + i) ?? 0 for i in 0u16..12] }
+
+priv fn crash(m: Machine) -> Option<Fault> { if m.status is .Crashed(fault) { .Some(fault) } else { .None } }

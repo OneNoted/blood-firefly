@@ -1,0 +1,36 @@
+namespace board
+
+pub const TOP_LEVEL: u16 = 1023
+priv const MAX_POINTS: u64 = 32
+
+@derive(bind.Pack)
+pub struct Stimulus {
+    pub interval: u16
+    pub points: Vec<u16>
+    start: u64 = 0
+}
+
+pub struct BadSignal { pub why: str }
+
+impl std.Show for BadSignal { fn show(e: BadSignal, mut out: str) { out.push(e.why) } }
+
+pub fn Stimulus.parse(text: str) -> Stimulus fails { BadSignal } {
+    let parts = text.split_once(":") ?? fail BadSignal { why: "expected a signal such as 128:0,1023" }
+    let interval = std.num.parse_u16(parts.before) ?? 0
+    if interval == 0 { fail BadSignal { why: "expected a signal interval of 1 to 65535 cycles" } }
+    let points = [std.num.parse_u16(level) ?? NOTHING for level in parts.after.split(",")]
+    if (points.any { level => level > TOP_LEVEL }) { fail BadSignal { why: "expected signal levels from 0 to $TOP_LEVEL" } }
+    if points.len() > MAX_POINTS { fail BadSignal { why: "expected at most $MAX_POINTS signal levels" } }
+    Stimulus { interval, points }
+}
+
+pub fn Stimulus.level(s: Stimulus, cycle: u64) -> u16 {
+    let count = s.points.len()
+    let elapsed = cycle - s.start
+    let span = s.interval.to_u64()
+    let index = elapsed / span % count
+    let offset = elapsed % span
+    let from = s.points[index].to_u64()
+    let to = s.points[(index + 1) % count].to_u64()
+    ((from * (span - offset) + to * offset + span / 2) / span).to_u16()
+}

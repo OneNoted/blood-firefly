@@ -1,0 +1,69 @@
+namespace board
+
+test "masked expiries merge into one request that wakes on the next step" {
+    let m = power_on("nop\nnop\nnop\nnop\nei\nhalt\niret")?
+    poke(mut m, 0xff13, 6)?
+    poke(mut m, 0xff10, 2)?
+    m.run(5)
+    assert m.timer.is_pending && m.timer.missed == 1 && m.timer.count == 1 && m.cpu.pc == 5
+    m.run(1)
+    assert m.interrupts == .Handling { pc: 5, flags: 0 } && m.cpu.pc == 6 && m.cycles == 6 && m.timer.missed == 2
+    m.run(1)
+    assert m.interrupts == .Enabled && m.cpu.pc == 5
+    m.run(1)
+    assert m.cpu.pc == 6 && m.timer.entries == 2
+    poke(mut m, 0xff10, 0)?
+    m.run(5)
+    assert m.status == .Halted && !m.timer.is_pending && m.cycles == 10
+}
+
+test "wait spends cycles without retiring and iret restores the flags" {
+    let m = power_on("""
+        cmp r1, r1
+        ei
+        wait
+        beq ok
+        .word 0xffff
+        ok: halt
+        handler: addi r0, 1
+        sta r0, 0xff12
+        iret
+        """)?
+    poke(mut m, 0xff13, 6)?
+    poke(mut m, 0xff10, 9)?
+    m.run(8)
+    assert m.interrupts == .Waiting && m.cpu.pc == 3 && m.timer.count == 1
+    m.run(2)
+    assert m.interrupts == .Handling { pc: 3, flags: 5 } && m.cpu.pc == 6
+    m.run(12)
+    assert m.status == .Halted && m.cpu.r[0] == 1 && m.cpu.flags.bits() == 5
+    assert m.cycles == 15 && word(m, 0xff14)? == 15
+}
+
+test "impossible control operations and bad vectors stop the machine" {
+    for (source, fault) in [("iret", Fault.ReturnOutsideInterrupt), ("wait", .WaitWhileMasked)] {
+        let m = power_on(source)?
+        m.run(1)
+        assert crash(m) == .Some(fault) && m.cycles == 0
+    }
+    let m = power_on("li r0, 0x1000\nsta r0, 0xff13")?
+    m.run(4)
+    assert crash(m) == .Some(.VectorOutsideRam) && m.timer.vector == 0 && m.cpu.pc == 2 && m.cycles == 1
+    let nested = power_on("ei\nhalt\nei")?
+    poke(mut nested, 0xff13, 2)?
+    poke(mut nested, 0xff10, 1)?
+    nested.run(5)
+    assert crash(nested) == .Some(.NestedInterrupt) && nested.cycles == 2
+}
+
+test "the store that starts the timer counts, and only bit 0 acknowledges" {
+    let m = power_on("li r0, 4\nsta r0, 0xff10\nei\ndi\nnop\nhalt")?
+    m.run(2)
+    assert m.timer.count == 3
+    m.run(4)
+    assert m.status == .Halted && m.timer.is_pending && m.timer.entries == 0
+    poke(mut m, 0xff12, 0)?
+    assert m.timer.is_pending
+    poke(mut m, 0xff12, 1)?
+    assert !m.timer.is_pending
+}

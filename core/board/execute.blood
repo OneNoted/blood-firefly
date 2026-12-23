@@ -1,0 +1,127 @@
+namespace board
+
+pub fn Machine.advance(mut m: Machine) -> Done fails { Refusal } {
+    if m.user is .Some(user) {
+        if m.timer.is_pending {
+            m.leave_user(user, .Timer)
+            return Done { event: .Trapped(.Timer) }
+        }
+        return m.execute() catch {
+            Refusal.User(fault) => {
+                m.leave_user(user, .Fault(fault))
+                return Done { event: .Trapped(.Fault(fault)) }
+            },
+            other => fail other,
+        }
+    }
+    if m.timer.is_pending && m.interrupts is .Enabled | .Waiting {
+        m.interrupts = .Handling { pc: m.cpu.pc, flags: m.cpu.flags.bits() }
+        m.cpu.pc = m.timer.vector
+        m.timer.entries = m.timer.entries.wrapping_add(1)
+        return Done { event: .Interrupted }
+    }
+    if m.interrupts == .Waiting { return Done { event: .Idle } }
+    m.execute()?
+}
+
+priv fn Machine.decode(m: Machine) -> isa.Instruction fails { Refusal } {
+    let word = m.fetch(m.cpu.pc)?
+    let .Some(i) = isa.Instruction.decode(word, 0) else {
+        if m.user.is_some() { fail .User(.Illegal) }
+        fail .Crash(.Illegal(word))
+    }
+    if i.size() == 1 { return i }
+    isa.Instruction.decode(word, m.fetch(m.cpu.pc + 1)?) ?? fail .Crash(.Illegal(word))
+}
+
+priv fn Machine.execute(mut m: Machine) -> Done fails { Refusal } {
+    let i = m.decode()?
+    let next = m.cpu.pc + i.size()
+    let done = Done {}
+    match i {
+        .Halt | .EnableInterrupts | .DisableInterrupts | .InterruptReturn | .Wait | .Enter(_) => {
+            if m.user.is_some() { fail .User(.Privileged) }
+            next = m.control(i, next) catch { fault => fail .Crash(fault) }
+        },
+        .Nop => {},
+        .Service(number) => {
+            let .Some(user) = m.user else { fail .Crash(.ServiceOutsideUser) }
+            m.cpu.pc = next
+            m.leave_user(user, .Call(number))
+            m.retired += 1
+            return Done { event: .Trapped(.Call(number)) }
+        },
+        .Compute { op, dst, src } => m.cpu.compute(op, dst, m.cpu.at(src)),
+        .ComputeWith { op, dst, value } => m.cpu.compute(op, dst, value),
+        .Set { dst, value } => m.cpu.set(dst, value),
+        .Add { dst, amount } => m.cpu.compute(.Add, dst, amount.to_u16()),
+        .Load { dst, base, offset } => done.transfer = .Some(m.load_into(dst, m.cpu.at(base).wrapping_add(offset.to_u16()))?),
+        .LoadFrom { dst, address } => done.transfer = .Some(m.load_into(dst, address)?),
+        .Store { src, base, offset } => {
+            done.transfer = .Some(m.store(m.cpu.at(base).wrapping_add(offset.to_u16()), m.cpu.at(src))?)
+        },
+        .StoreTo { src, address } => done.transfer = .Some(m.store(address, m.cpu.at(src))?),
+        .Branch { when, offset } => if when.holds(m.cpu.flags) { next = next.wrapping_add(offset.to_u16()) },
+        .Jump(address) => next = address,
+        .Call(address) => {
+            m.cpu.set(isa.LINK, next)
+            next = address
+        },
+        .JumpTo(r) => next = m.cpu.at(r),
+        .Push(r) => {
+            let top = m.cpu.at(isa.STACK).wrapping_sub(1)
+            done.transfer = .Some(m.store(top, m.cpu.at(r))?)
+            m.cpu.set(isa.STACK, top)
+        },
+        .Pop(r) => {
+            let top = m.cpu.at(isa.STACK)
+            done.transfer = .Some(m.load_into(r, top)?)
+            m.cpu.set(isa.STACK, top.wrapping_add(1))
+        },
+    }
+    m.cpu.pc = next
+    m.retired += 1
+    done
+}
+
+priv fn Machine.load_into(mut m: Machine, dst: isa.Reg, address: u16) -> Transfer fails { Refusal } {
+    let transfer = m.load(address)?
+    m.cpu.set(dst, transfer.value)
+    transfer
+}
+
+priv fn Machine.control(mut m: Machine, i: isa.Instruction, next: u16) -> u16 fails { Fault } {
+    match i {
+        .EnableInterrupts => {
+            if m.interrupts is .Handling { .. } { fail .NestedInterrupt }
+            m.interrupts = .Enabled
+        },
+        .DisableInterrupts => if m.interrupts == .Enabled { m.interrupts = .Masked },
+        .InterruptReturn => {
+            let .Handling { pc, flags } = m.interrupts else { fail .ReturnOutsideInterrupt }
+            m.cpu.flags = isa.Flags.from_bits(flags)
+            m.interrupts = .Enabled
+            return pc
+        },
+        .Wait => {
+            if m.interrupts != .Enabled { fail .WaitWhileMasked }
+            m.interrupts = .Waiting
+        },
+        .Enter(r) => {
+            m.enter_user(m.cpu.at(r), next)?
+            return m.cpu.pc
+        },
+        _ => m.status = .Halted,
+    }
+    next
+}
+
+pub fn Core.at(cpu: Core, r: isa.Reg) -> u16 { cpu.r[r.to_u64()] }
+
+priv fn Core.set(mut cpu: Core, r: isa.Reg, value: u16) { cpu.r[r.to_u64()] = value }
+
+priv fn Core.compute(mut cpu: Core, op: isa.Op, dst: isa.Reg, operand: u16) {
+    let outcome = op.apply(cpu.at(dst), operand, cpu.flags)
+    if op != .Cmp { cpu.set(dst, outcome.value) }
+    cpu.flags = outcome.flags
+}

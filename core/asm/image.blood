@@ -1,0 +1,89 @@
+namespace asm
+
+@derive(Copy, Eq)
+pub enum Role { Gap, Code, Extension, Data }
+
+@derive(Copy)
+pub struct Cell {
+    pub word: u16 = 0
+    pub role: Role = .Gap
+    pub line: Option<u32> = .None
+}
+
+pub struct Image {
+    pub cells: Vec<Cell> = []
+    pub symbols: Map<str, i64> = Map.new()
+}
+
+pub fn Image.words(image: Image) -> Vec<u16> { [cell.word for cell in image.cells] }
+
+pub fn Image.size(image: Image) -> u16 { image.cells.len().to_u16() }
+
+pub fn Image.is_code(image: Image, pc: u16) -> bool { pc < image.size() && image.cells[pc.to_u64()].role == .Code }
+
+pub fn Image.line(image: Image, pc: u16) -> Option<u32> {
+    if pc < image.size() { image.cells[pc.to_u64()].line } else { .None }
+}
+
+pub fn Image.instruction_on(image: Image, line: u32) -> Option<u16> {
+    for i in 0..image.cells.len() {
+        let cell = image.cells[i]
+        if cell.role == .Code && cell.line == .Some(line) { return .Some(i.to_u16()) }
+    }
+    .None
+}
+
+pub fn decode_at(words: [u16], pc: u64) -> isa.Decoded {
+    isa.describe(pc.to_u16(), words[pc], if pc + 1 < words.len() { .Some(words[pc + 1]) } else { .None })
+}
+
+pub fn disassemble(words: [u16]) -> str {
+    let rows: Vec<str> = []
+    let pc: u64 = 0
+    while pc < words.len() {
+        let decoded = decode_at(words, pc)
+        pc += decoded.size.to_u64()
+        rows.push(decoded.text)
+    }
+    std.text.join(rows, "\n")
+}
+
+pub fn Image.listing(image: Image) -> str {
+    let words = image.words()
+    let rows: Vec<str> = []
+    for pc in 0..words.len() {
+        let cell = image.cells[pc]
+        if cell.role is .Gap | .Extension { continue }
+        let decoded = if cell.role == .Code { decode_at(words, pc) } else {
+            isa.Decoded { text: ".word 0x${isa.hex(cell.word)}", size: 1 }
+        }
+        let extension = if decoded.size == 2 { isa.hex(words[pc + 1]) } else { "    " }
+        let origin = match cell.line { .Some(line) => "$line", .None => "runtime" }
+        rows.push("${isa.hex(pc.to_u16())}  ${isa.hex(cell.word)} $extension  ${decoded.text}  [$origin]")
+    }
+    std.text.join(rows, "\n")
+}
+
+pub fn parse_words(text: str) -> Vec<u16> fails { Error } {
+    if text.len() > MAX_SOURCE { fail bad("image exceeds 64 KiB") }
+    let words: Vec<u16> = []
+    for field in text.split_whitespace() {
+        if words.len() == isa.RAM_WORDS.to_u64() { fail bad("image exceeds RAM") }
+        words.push(isa.parse_hex(field) ?? fail bad("invalid hex word: $field"))
+    }
+    if words.is_empty() { fail bad("empty image") }
+    words
+}
+
+pub fn format_words(words: [u16]) -> str { std.text.join([isa.hex(word) for word in words], " ") }
+
+pub fn format_image(words: [u16]) -> str {
+    let rows: Vec<str> = []
+    let at: u64 = 0
+    while at < words.len() {
+        let end = std.num.min(at + 16, words.len())
+        rows.push(format_words(words[at..end]))
+        at = end
+    }
+    std.text.join(rows, "\n")
+}

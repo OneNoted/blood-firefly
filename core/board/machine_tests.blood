@@ -1,0 +1,105 @@
+namespace board
+
+test "a countdown runs in separate slices and stays halted" {
+    let m = Machine.boot([0x2000, 3, 0x31ff, 0x82fe, 0])?
+    m.run(3)
+    assert m.status == .Running && m.cpu.pc == 2 && m.cpu.r[0] == 2
+    m.run(20)
+    assert m.status == .Halted && m.cpu.pc == 5 && m.cycles == 8 && m.cpu.r[0] == 0
+    assert m.step().is_none() && m.cycles == 8
+    assert m.report() == "halt cycles=8 pc=0005 flags=0005 r0=0000 r1=0000 r2=0000 r3=0000 r4=0000 r5=0000 r6=1000 r7=0000"
+}
+
+test "an image has 1 to 4096 words" {
+    assert (try Machine.boot([])).is_err()
+    assert (try Machine.boot(Vec.filled(4097, 0u16))).is_err()
+    assert Machine.boot(Vec.filled(4096, 7u16))?.ram.at(4095) == 7
+}
+
+test "calls keep their return address on a descending stack" {
+    let m = Machine.boot([0xa004, 0x7000, 0x00ff, 0, 0xce00, 0xa008, 0xce01, 0xbe00, 0x3007, 0xbe00])?
+    m.run(12)
+    assert m.status == .Halted && m.cpu.at(isa.STACK) == 4096 && m.cpu.at(isa.LINK) == 1
+    assert m.ram.at(255) == 7 && m.ram.at(4095) == 1
+}
+
+test "an offset below the base wraps the address" {
+    let m = Machine.boot([0x2200, 16, 0x2000, 0xface, 0x507f, 0x4440, 0x467f, 0x3e01, 0x49ff, 0])?
+    m.run(9)
+    assert m.status == .Halted && m.ram.at(15) == 0xface
+    assert m.cpu.r[2] == 0 && m.cpu.r[3] == 0xface && m.cpu.r[4] == 0x2200
+}
+
+test "a refused store or pop changes nothing" {
+    let m = Machine.boot([0x3003, 0x7000, 0x1000])?
+    m.run(3)
+    assert crash(m) == .Some(.Write(0x1000)) && m.cycles == 1 && m.cpu.pc == 1 && m.cpu.r[0] == 3
+    let empty = Machine.boot([0xc001])?
+    empty.run(1)
+    assert crash(empty) == .Some(.Read(0x1000)) && empty.cpu.at(isa.STACK) == 4096 && empty.cycles == 0
+}
+
+test "illegal words and a missing extension stop the machine before they retire" {
+    for word in [0x00ffu16, 0x1010, 0x2001, 0x60ff, 0x8f00, 0xb002, 0xcc01, 0xc002, 0xd001, 0xe040, 0xffff] {
+        let m = Machine.boot([word])?
+        m.run(1)
+        assert crash(m) == .Some(.Illegal(word)) && m.cycles == 0
+    }
+    let m = Machine.boot([0x9fff])?
+    m.ram.set(4095, 0x2000)
+    m.run(5)
+    assert crash(m) == .Some(.Fetch(0x1000)) && m.cpu.pc == 4095 && m.cycles == 1
+}
+
+test "a cycle tells what ran and what it touched" {
+    let m = power_on("li r0, 0x1234\nsta r0, 2\nhalt")?
+    let first = m.step().get()?
+    assert first.event == .Retired && first.pc == 0 && first.word == 0x2000 && first.transfer.is_none()
+    let write = m.step().get()?
+    assert write.pc == 2 && write.word == 0x7000 && m.ram.at(2) == 0x1234
+    assert write.transfer == .Some(Transfer { direction: .Write, logical: 2, physical: 2, value: 0x1234 })
+    assert m.step().get()?.event == .Retired && m.status == .Halted
+    assert m.step().is_none() && m.cycles == 3
+}
+
+test "cycles tell waiting, interrupts, handlers and traps apart" {
+    let m = power_on("ei\nwait\nhalt\nnop\nhalt")?
+    poke(mut m, 0xff10, 3)?
+    poke(mut m, 0xff13, 3)?
+    m.run(2)
+    assert m.step().get()?.event == .Idle
+    assert m.step().get()?.event == .Interrupted
+    let handled = m.step().get()?
+    assert handled.mode == .Handler && handled.pc == 3 && handled.event == .Retired
+    let user = sandbox("svc 16")?
+    user.run(4)
+    let call = user.step().get()?
+    assert call.mode == .User { context: CONTEXT, base: USER_START } && call.event == .Trapped(.Call(16))
+    let bad = sandbox("jmp 32")?
+    bad.run(5)
+    let fault = bad.step().get()?
+    assert fault.event == .Trapped(.Fault(.Fetch)) && fault.pc == 32 && !fault.event.is_retired()
+    let slow = sandbox("nop")?
+    slow.run(4)
+    slow.timer.is_pending = true
+    assert slow.step().get()?.event == .Trapped(.Timer)
+}
+
+test "a machine survives being packed at any cycle" {
+    let whole = sandbox("li r0, 5\nloop: addi r0, -1\nsta r0, 20\nbne loop\nsvc 3")?
+    poke(mut whole, 0xff86, NOTHING)?
+    whole.play(Stimulus.parse("7:3,900,40")?)
+    for _ in 0..30 {
+        let bytes: Vec<u8> = []
+        whole.pack(mut bytes.items)
+        let r = bind.reader(bytes)?
+        let copy: Machine = bind.Pack.unpack(bytes, mut r)?
+        bind.finished(bytes, r)?
+        copy.run(9)
+        let straight = whole.clone()
+        straight.run(9)
+        assert copy.report() == straight.report() && copy.analog.status() == straight.analog.status()
+        assert copy.ram == straight.ram
+        whole.run(1)
+    }
+}

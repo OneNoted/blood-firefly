@@ -1,0 +1,50 @@
+namespace asm
+
+priv const LOWEST: i64 = -0x8000
+priv const HIGHEST: i64 = 0xffff
+
+pub fn is_name(text: str) -> bool {
+    if text.is_empty() || text.len() > 64 || std.text.is_ascii_digit(text.byte(0)) { return false }
+    text.skip_bytes(0, { c => c == '_' || std.text.is_ascii_alnum(c) }) == text.len()
+}
+
+pub fn parse_number(text: str) -> u16 fails { Error } {
+    if text.starts_with("0x") { return isa.parse_hex(text[2..]) ?? fail bad("expected 1 to 4 hex digits: $text") }
+    let is_binary = text.starts_with("0b")
+    let digits = if is_binary { text[2..].clone() } else { text.clone() }
+    if digits.is_empty() { fail bad("missing digits") }
+    if digits.skip_bytes(0, { c => std.text.is_ascii_digit(c) }) < digits.len() { fail bad("invalid value $text") }
+    let value = std.num.parse_i64_radix(digits, if is_binary { 2 } else { 10 }) catch {
+        std.Malformed { .. } => fail bad("invalid value $text"),
+        std.Overflow => fail bad("literal exceeds 16 bits"),
+    }
+    if value > HIGHEST { fail bad("literal exceeds 16 bits") }
+    value.to_u16()
+}
+
+priv fn term(text: str, symbols: Map<str, i64>) -> i64 fails { Error } {
+    if is_name(text) { return symbols.get(text) ?? fail bad("unknown symbol $text") }
+    parse_number(text)?.to_i64()
+}
+
+pub fn evaluate(text: str, symbols: Map<str, i64>) -> i64 fails { Error } {
+    let is_negative = text.starts_with("-")
+    let start: u64 = if is_negative { 1 } else { 0 }
+    let end = text.skip_bytes(start, { c => c != '+' && c != '-' })
+    let value = term(text[start..end].trim(), symbols)?
+    if is_negative { value = -value }
+    if end < text.len() {
+        let other = term(text[end + 1..].trim(), symbols)?
+        value += if text.byte(end) == '+' { other } else { -other }
+    }
+    if value < LOWEST || value > HIGHEST { fail bad("value out of range: $text") }
+    value
+}
+
+pub fn evaluate_word(text: str, symbols: Map<str, i64>) -> u16 fails { Error } { evaluate(text, symbols)?.to_u16() }
+
+pub fn evaluate_target(text: str, symbols: Map<str, i64>) -> u16 fails { Error } {
+    let value = evaluate(text, symbols)?
+    if value < 0 || value >= isa.RAM_WORDS.to_i64() { fail bad("address outside RAM: $text") }
+    value.to_u16()
+}
