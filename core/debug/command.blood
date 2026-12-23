@@ -1,0 +1,318 @@
+namespace debug
+
+pub const BUDGET: u64 = 100_000
+priv const DEFAULT_CYCLES: u64 = 10_000
+priv const MAX_LISTED: u64 = 64
+priv const MAX_WORDS: u16 = 32
+
+pub const HELP: str = """
+    where   step   go [cycles]   trace N   profile N   mark   restore   clear
+    record   record off   history   past N   back [cycles]   rewind CYCLE
+    previous PID   last file NAME ADDRESS
+    last read|write|access|pc ADDRESS   last irq|all|timer|call [N]|fault [N]
+    break ADDRESS   watch [read|write|access] ADDRESS   catch all|timer|call [N]|fault [N]
+    modules   break-file NAME ADDRESS
+    regs [PID]   mem ADDRESS COUNT   tasks   drive   block N   panel   uart
+    plotter   paper   analog   signal PERIOD:LEVEL[,LEVEL...]
+    attach   feed TEXT   line TEXT   eof
+    source PID[:LINE]   locals PID [DEPTH]   stack PID   break PID:@LINE
+    buffers PID   buffer PID:NAME[INDEX] [COUNT]
+    into PID [cycles]   next PID [cycles]   finish PID [cycles]
+    help   quit
+    """
+
+pub enum Spot {
+    Expression(str)
+    Line(u32)
+    Element { buffer: str, index: u16 }
+}
+
+pub enum Address {
+    Machine(str)
+    Task { pid: u16, spot: Spot }
+}
+
+@derive(Copy, Eq)
+pub enum WatchMode { Change, Read, Write, Access }
+
+@derive(Copy, Eq)
+pub enum TrapFilter { Any, Timer, Call(Option<u8>), Fault(Option<u8>) }
+
+pub enum Query {
+    Interrupt
+    Trap(TrapFilter)
+    Executed(Address)
+    Transfer { mode: WatchMode, address: Address }
+    File { name: str, spot: Spot }
+}
+
+@derive(Copy, Eq, std.Name)
+pub enum Reach { Into, Next, Finish }
+
+pub enum Command {
+    Help
+    Where
+    Step
+    Go(u64)
+    Trace(u64)
+    Travel { reach: Reach, pid: u16, cycles: u64 }
+    Mark
+    Restore
+    Clear
+    Break(Address)
+    BreakFile { name: str, spot: Spot }
+    Watch { mode: WatchMode, address: Address }
+    Catch(TrapFilter)
+    Record
+    StopRecording
+    History
+    Past(u64)
+    Back(u64)
+    Rewind(u64)
+    Last(Query)
+    Previous(u16)
+    Profile(u64)
+    Waveform(u64)
+    Registers(Option<u16>)
+    Memory { address: Address, count: u16 }
+    Tasks
+    Modules
+    Drive
+    Block(u16)
+    Panel
+    Serial
+    Plotter
+    Paper
+    Bitmap
+    Analog
+    Signal(board.Stimulus)
+    Attach
+    Disconnect
+    Feed(str)
+    Source { pid: u16, line: Option<u32> }
+    Locals { pid: u16, depth: u64 }
+    Stack(u16)
+    Buffers(u16)
+    Buffer { pid: u16, name: str, index: u16, count: Option<u16> }
+}
+
+impl std.Show for TrapFilter {
+    fn show(f: TrapFilter, mut out: str) {
+        out.push(match f {
+            .Any => "all",
+            .Timer => "timer",
+            .Call(.None) => "call",
+            .Call(.Some(number)) => "call $number",
+            .Fault(.None) => "fault",
+            .Fault(.Some(number)) => "fault $number",
+        })
+    }
+}
+
+pub fn Command.is_export(c: Command) -> bool { c is .Waveform(_) | .Bitmap }
+
+priv fn parse_count(text: str) -> u64 fails { Error } {
+    let count = std.num.parse_u64(text) ?? fail bad("expected a decimal cycle count")
+    if count == 0 || count > BUDGET { fail bad("expected 1 to $BUDGET cycles") }
+    count
+}
+
+priv fn parse_pid(text: str) -> u16 fails { Error } {
+    let pid = std.num.parse_u16(text) ?? fail bad("expected a PID")
+    if pid == 0 || pid > os.MAX_TASKS { fail bad("unknown task $pid") }
+    pid
+}
+
+priv fn parse_line(text: str) -> u32 fails { Error } {
+    let line = std.num.parse_u32(text) ?? fail bad("expected a source line number")
+    if line == 0 { fail bad("source lines count from 1") }
+    line
+}
+
+priv fn halves(text: str, mark: str) -> (str, Option<str>) {
+    let pair = text.split_once(mark) ?? return (text.clone(), .None)
+    (pair.before.clone(), .Some(pair.after.clone()))
+}
+
+pub fn Spot.parse(text: str) -> Spot fails { Error } {
+    if text.starts_with("@") { return .Line(parse_line(text[1..].clone())?) }
+    if !text.contains("[") { return .Expression(text.clone()) }
+    let (buffer, index) = element(text)?
+    .Element { buffer, index }
+}
+
+priv fn element(text: str) -> (str, u16) fails { Error } {
+    let (name, rest) = halves(text, "[")
+    let .Some(rest) = rest else { return (name, 0) }
+    let digits = std.text.strip_suffix(rest, "]") ?? fail bad("expected a closing bracket")
+    (name, std.num.parse_u16(digits) ?? fail bad("expected an unsigned buffer index"))
+}
+
+pub fn Address.parse(text: str) -> Address fails { Error } {
+    let (head, rest) = halves(text, ":")
+    match rest { .Some(rest) => .Task { pid: parse_pid(head)?, spot: Spot.parse(rest)? }, .None => .Machine(head) }
+}
+
+priv fn TrapFilter.parse(text: str) -> TrapFilter fails { Error } {
+    let (kind, detail) = halves(text, " ")
+    let number: Option<u8> = match detail {
+        .Some(digits) => .Some(std.num.parse_u8(digits) ?? fail bad("expected a trap number")),
+        .None => .None,
+    }
+    match kind {
+        "call" => .Call(number),
+        "fault" => {
+            if number is .Some(code) && (code == 0 || code > 5) { fail bad("expected fault 1 to 5") }
+            .Fault(number)
+        },
+        "all" if number.is_none() => .Any,
+        "timer" if number.is_none() => .Timer,
+        "all" | "timer" => fail bad("only call and fault accept a number"),
+        _ => fail bad("expected call, timer, fault or all"),
+    }
+}
+
+priv fn watched(text: str) -> (WatchMode, Address) fails { Error } {
+    let (word, rest) = halves(text, " ")
+    let mode: Option<WatchMode> = match word {
+        "read" => .Some(.Read),
+        "write" => .Some(.Write),
+        "access" => .Some(.Access),
+        _ => .None,
+    }
+    if mode is .Some(mode) && rest is .Some(address) { return (mode, Address.parse(address)?) }
+    (.Change, Address.parse(text)?)
+}
+
+priv fn file_spot(text: str) -> (str, Spot) fails { Error } {
+    let (name, rest) = halves(text, " ")
+    (name, Spot.parse(rest ?? fail bad("expected NAME ADDRESS"))?)
+}
+
+priv fn Query.parse(text: str) -> Query fails { Error } {
+    if text == "irq" { return .Interrupt }
+    let (kind, rest) = halves(text, " ")
+    if rest is .Some(rest) {
+        if kind == "file" {
+            let (name, spot) = file_spot(rest)?
+            return .File { name, spot }
+        }
+        if kind == "pc" { return .Executed(Address.parse(rest)?) }
+        let (mode, address) = watched(text)?
+        if mode != .Change { return .Transfer { mode, address } }
+    }
+    .Trap(TrapFilter.parse(text)?)
+}
+
+priv fn travel(reach: Reach, text: str) -> Command fails { Error } {
+    let (pid, cycles) = halves(text, " ")
+    .Travel { reach, pid: parse_pid(pid)?, cycles: match cycles { .Some(n) => parse_count(n)?, .None => DEFAULT_CYCLES } }
+}
+
+pub fn Command.parse(text: str) -> Command fails { Error } {
+    let simple: Option<Command> = match text {
+        "help" => .Some(.Help),
+        "where" => .Some(.Where),
+        "step" => .Some(.Step),
+        "go" => .Some(.Go(DEFAULT_CYCLES)),
+        "mark" => .Some(.Mark),
+        "restore" => .Some(.Restore),
+        "clear" => .Some(.Clear),
+        "record" => .Some(.Record),
+        "record off" => .Some(.StopRecording),
+        "history" => .Some(.History),
+        "back" => .Some(.Back(1)),
+        "regs" => .Some(.Registers(.None)),
+        "tasks" => .Some(.Tasks),
+        "modules" => .Some(.Modules),
+        "drive" => .Some(.Drive),
+        "panel" => .Some(.Panel),
+        "uart" => .Some(.Serial),
+        "plotter" => .Some(.Plotter),
+        "paper" => .Some(.Paper),
+        "pbm" => .Some(.Bitmap),
+        "analog" => .Some(.Analog),
+        "attach" => .Some(.Attach),
+        "eof" => .Some(.Disconnect),
+        _ => .None,
+    }
+    if simple is .Some(command) { return command }
+    let (name, rest) = halves(text, " ")
+    let rest = rest ?? fail bad("unknown debug command: $text")
+    match name {
+        "go" => .Go(parse_count(rest)?),
+        "trace" => {
+            let count = parse_count(rest)?
+            if count > MAX_LISTED { fail bad("trace exceeds $MAX_LISTED cycles") }
+            .Trace(count)
+        },
+        "into" => travel(.Into, rest)?,
+        "next" => travel(.Next, rest)?,
+        "finish" => travel(.Finish, rest)?,
+        "break" => .Break(Address.parse(rest)?),
+        "break-file" => {
+            let (name, spot) = file_spot(rest)?
+            .BreakFile { name, spot }
+        },
+        "watch" => {
+            let (mode, address) = watched(rest)?
+            .Watch { mode, address }
+        },
+        "catch" => .Catch(TrapFilter.parse(rest)?),
+        "past" => {
+            let count = parse_count(rest)?
+            if count > MAX_LISTED { fail bad("past exceeds $MAX_LISTED cycles") }
+            .Past(count)
+        },
+        "back" => .Back(parse_count(rest)?),
+        "rewind" => .Rewind(std.num.parse_u64(rest) ?? fail bad("expected a decimal cycle")),
+        "last" => .Last(Query.parse(rest)?),
+        "previous" => .Previous(parse_pid(rest)?),
+        "profile" => .Profile(parse_count(rest)?),
+        "vcd" => {
+            let count = parse_count(rest)?
+            if count > board.MAX_WAVE { fail bad("expected 1 to ${board.MAX_WAVE} waveform cycles") }
+            .Waveform(count)
+        },
+        "regs" => .Registers(.Some(parse_pid(rest)?)),
+        "mem" => {
+            let (address, count) = halves(rest, " ")
+            let count = parse_words(count ?? fail bad("expected mem ADDRESS COUNT"))?
+            .Memory { address: Address.parse(address)?, count }
+        },
+        "block" => {
+            let sector = std.num.parse_u16(rest) ?? fail bad("expected a sector number")
+            if sector >= board.SECTORS { fail bad("sector outside disk") }
+            .Block(sector)
+        },
+        "signal" => .Signal(board.Stimulus.parse(rest) catch { e => fail bad(e.why) }),
+        "feed" => .Feed(rest),
+        "line" => .Feed("$rest\n"),
+        "source" => {
+            let (pid, line) = halves(rest, ":")
+            .Source { pid: parse_pid(pid)?, line: match line { .Some(line) => .Some(parse_line(line)?), .None => .None } }
+        },
+        "locals" => {
+            let (pid, depth) = halves(rest, " ")
+            .Locals { pid: parse_pid(pid)?, depth: std.num.parse_u64(depth ?? "0") ?? fail bad("expected a frame number") }
+        },
+        "stack" => .Stack(parse_pid(rest)?),
+        "buffers" => .Buffers(parse_pid(rest)?),
+        "buffer" => {
+            let (pid, view) = halves(rest, ":")
+            let (place, count) = halves(view ?? fail bad("expected buffer PID:NAME [COUNT]"), " ")
+            let (name, index) = element(place)?
+            .Buffer {
+                pid: parse_pid(pid)?, name, index
+                count: match count { .Some(count) => .Some(parse_words(count)?), .None => .None }
+            }
+        },
+        _ => fail bad("unknown debug command: $text"),
+    }
+}
+
+priv fn parse_words(text: str) -> u16 fails { Error } {
+    let count = std.num.parse_u16(text) ?? fail bad("expected a word count")
+    if count == 0 || count > MAX_WORDS { fail bad("expected 1 to $MAX_WORDS words") }
+    count
+}

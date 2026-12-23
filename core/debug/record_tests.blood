@@ -1,0 +1,171 @@
+namespace debug
+
+test "going back undoes memory, output and halt, and stops still work forward" {
+    let s = bare("li r0, 65\nsta r0, 200\nsta r0, 0xff01\nhalt")?
+    assert s.say("history")? == "recording off" && s.refusal("back") != ""
+    let _ = s.script(["record", "watch write 200", "go"])?
+    assert s.machine.cycles == 2 && s.say("go")?.starts_with("halt")
+    assert s.say("back")?.starts_with("back cycle=3") && s.machine.status == .Running && s.say("uart")? == "A"
+    assert s.say("back 2")?.starts_with("back cycle=1") && s.say("uart")? == "" && s.machine.ram.at(200) == 0
+    assert s.say("go")?.starts_with("write 00c8") && s.say("rewind 0")?.starts_with("rewind cycle=0")
+    assert s.machine.cpu.r[0] == 0 && s.spent == 9
+}
+
+test "old history falls out and spent cycles stay spent" {
+    let s = bare("li r0, 2500\nloop: addi r0, -1\nbne loop\nhalt")?
+    let state = s.script(["record", "go 4200", "history"])?
+    assert state == "recording first=512 now=4200 segments=8 spent=4200" && s.say("record")? == state
+    for command in ["rewind 0", "rewind 511", "rewind 4200", "rewind 4300", "back 4201", "back 0", "back ?"] {
+        assert s.refusal(command) != "" && s.say("history")? == state
+    }
+    let _ = s.say("rewind 1111")?
+    assert s.machine.cpu.r[0] == 1945 && s.say("history")? == "recording first=512 now=1111 segments=2 spent=4287"
+    s.spent = BUDGET - 1
+    assert s.refusal("back") != "" && s.machine.cycles == 1111
+    let _ = s.say("rewind 1024")?
+    assert s.spent == BUDGET - 1 && s.say("record off")? == "recording off" && s.refusal("back") != ""
+}
+
+test "a rewind can take another branch with other input" {
+    let s = bare("li r1, 7\nlda r0, 0xff01\nsta r0, 0xff01\nlda r0, 0xff01\nsta r0, 0xff01\nhalt")?
+    assert s.script(["record", "attach", "go", "feed A", "go", "feed B", "go", "uart"])? == "AB"
+    assert s.script(["rewind 3", "uart"])? == "A" && s.script(["go", "uart"])? == "AB"
+    assert s.script(["rewind 2", "feed C", "go", "uart"])? == "AC"
+    let _ = s.say("rewind 0")?
+    assert s.machine.serial.is_attached && s.machine.serial.received.is_empty()
+}
+
+test "restoring a mark starts a new history and keeps the breakpoint" {
+    let s = bare("li r0, 3\nloop: addi r0, -1\nbne loop\nhalt")?
+    let _ = s.script(["record", "break loop", "go", "mark", "go", "go", "back 2", "restore"])?
+    assert s.machine.cycles == 1 && s.refusal("rewind 0") != ""
+    assert s.say("go")?.starts_with("break cycle=3") && s.say("back")?.starts_with("back cycle=2")
+}
+
+test "a replay repeats a changed signal at the same cycle" {
+    let s = bare("li r0, 1000\nloop: addi r0, -1\nbne loop\nhalt")?
+    let after = s.script(["record", "signal 8:100", "profile 550", "signal 8:300", "vcd 12", "analog"])?
+    assert s.script(["back 12", "go 12", "analog"])? == after
+    assert s.script(["back 13", "go 13", "analog"])? != after && s.machine.cycles == 562
+}
+
+test "a program that is launched again after a rewind is a new process" {
+    let s = inc_session()?
+    let first = s.script(["record", "break-file inc @3", "go"])?
+    assert first.contains("pid=2 file=inc line=3")
+    let tenant = s.windows.of(2)
+    let _ = s.say("rewind ${tenant.born}")?
+    assert s.windows.of(2) == tenant && s.say("modules")?.contains("inc pid=2")
+    let _ = s.say("rewind ${tenant.born - 1}")?
+    assert s.windows.of(2).file.is_none() && s.say("modules")?.contains("inc waiting")
+    assert s.say("go")? == first && s.windows.of(2).number != tenant.number && s.windows.of(2).born == tenant.born
+}
+
+test "a search stops before the transfer it finds" {
+    let s = bare("lda r0, 0xff01\nsta r0, 200\nsta r0, 200\nlda r1, 200\nhalt")?
+    let state = s.script(["feed A", "record", "profile 10", "history"])?
+    let log = s.say("past 4")?
+    assert log.starts_with("cycle=1 pc=0002 ") && log.contains("read 00c8 = 0041") && s.say("history")? == state
+    assert s.say("last access 200")?.starts_with("last read 00c8 = 0041") && s.machine.cycles == 3 && s.machine.cpu.r[1] == 0
+    assert s.say("last write 200")?.contains("cycle=2") && s.machine.ram.at(200) == 65
+    assert s.say("last write 200")?.contains("cycle=1") && s.machine.ram.at(200) == 0
+    let _ = s.say("last read 0xff01")?
+    assert s.machine.serial.cursor == 0 && s.machine.cycles == 0 && s.refusal("last read 0xff01") != ""
+}
+
+test "events of a future that was left are forgotten" {
+    let s = bare("nop\nlda r0, 0xff01\ncmpi r0, 65\nbne done\nsta r0, 200\ndone: halt")?
+    let state = s.script(["record", "step", "feed A", "go", "rewind 0", "feed B", "go", "history"])?
+    assert s.machine.ram.at(200) == 0 && s.refusal("last write 200") != "" && s.say("history")? == state
+    assert s.say("last pc 1")?.contains("cycle=1") && s.say("past 8")?.starts_with("cycle=0 pc=0000 ")
+}
+
+test "faults, calls and timers can be found without changing what is caught" {
+    let s = system([assembled("nop\nli r0, 42\nsvc 4\nhalt")?], 1)?
+    let _ = s.script(["record", "go", "catch call 4"])?
+    assert s.say("last fault 2")?.contains("pc=0004 pid=1") && s.say("last call")?.starts_with("last call 4 cycle=")
+    assert s.machine.cpu.r[0] == 42 && s.say("last timer")?.contains("pid=1 interrupt")
+    assert s.say("go")?.starts_with("call 4 pid=1")
+}
+
+test "a search stays inside one process" {
+    let s = two_files()?
+    let _ = s.script(["record", "break-file bb start", "go 20000"])?
+    assert s.machine.cpu.r[0] == 22 && s.refusal("last write 2:arg") != ""
+    assert s.script(["step", "last write 2:arg"])?.contains("pid=2 file=bb") && s.machine.cpu.r[0] == 22
+    assert s.refusal("last pc 2:start") != ""
+}
+
+test "a refused search costs nothing" {
+    let s = bare("nop\nhalt")?
+    let _ = s.script(["record", "go"])?
+    for command in [
+        "past 0", "past 65", "last call 256", "last fault 0", "last read nope", "last write", "last pc 4096", "last timer 2"
+        "last irq", "last unknown",
+    ] {
+        assert s.refusal(command) != "" && s.machine.cycles == 2 && s.spent == 2
+    }
+}
+
+test "the past tells interrupts, idle cycles and handlers apart" {
+    let s = bare("ei\nwait\nhalt\nhandler: halt")?
+    s.machine.timer.vector = 3
+    s.machine.timer.period = 4
+    s.machine.timer.count = 4
+    let log = s.script(["record", "vcd 10", "past 8"])?
+    for line in ["cycle=3 pc=0002 idle", "cycle=4 pc=0002 irq", "cycle=5 pc=0003 handler exec"] { assert log.contains(line) }
+    assert s.refusal("last pc 2") != "" && s.say("last irq")?.ends_with("pc=0002 interrupt")
+    assert s.say("step")?.contains("cycle=5 pc=0003")
+}
+
+test "a listing of the past runs across checkpoints" {
+    let s = bare("li r0, 1000\nloop: addi r0, -1\nbne loop\nhalt")?
+    let log = s.script(["record", "go 534", "rewind 509", "go 10", "back 4", "past 6"])?
+    assert log.starts_with("cycle=509 pc=0002") && log.contains("cycle=512 pc=0003") && !log.contains("cycle=515")
+    assert s.say("last pc loop")?.contains("cycle=513")
+}
+
+test "earlier source visits lead back through calls to the caller" {
+    let s = system([compiled(TWICE)?], 2)?
+    let here = s.script(["record", "feed !", "break 1:@4", "go", "clear", "where"])?
+    assert here.contains("line=4") && s.say("previous 1")?.contains("line=3") && s.say("previous 1")?.contains("line=9")
+    assert s.say("locals 1")?.contains("doubled:u16=66") && s.say("stack 1")?.contains("#1 main line=3")
+    for line in [8u64, 3, 2] { assert s.say("previous 1")?.contains("line=$line") }
+    let state = s.say("history")?
+    assert s.refusal("previous 1") != "" && s.say("history")? == state
+    assert s.script(["break 1:@4", "go", "where"])? == here
+}
+
+test "each turn of a loop on one line is a visit of its own" {
+    let module = compiled("fn main() -> u16 {\n var n = 0;\n while n < 3 { n = n + 1; }\n return n;\n}")?
+    let s = system([module.clone(), module], 3)?
+    let _ = s.script(["record", "break 2:@4", "go", "clear"])?
+    for n in [3u64, 2, 1, 0] {
+        assert s.say("previous 2")?.contains("pid=2 line=3") && s.say("locals 2")?.contains("n:u16=$n")
+    }
+    assert s.say("previous 2")?.contains("pid=2 line=2")
+}
+
+test "a finished program can be looked up by its file" {
+    let s = inc_session()?
+    let _ = s.script(["record", "go"])?
+    assert s.say("modules")?.contains("inc waiting") && s.refusal("previous 2") != ""
+    assert s.say("last file inc @4")?.contains("pid=2 file=inc line=4") && s.say("locals 2")?.contains("count:u16=42")
+    assert s.say("previous 2")?.contains("file=inc line=3") && s.say("previous 2")?.contains("file=inc line=2")
+    let _ = s.say("go")?
+    assert result(s, 1) == 42
+}
+
+test "files with equal words are told apart by their names" {
+    let s = two_files()?
+    let _ = s.script(["record", "break-file bb start", "go 20000", "step"])?
+    assert s.say("last file bb start")?.contains("file=bb") && s.machine.cpu.r[0] == 22
+    for command in ["last file bb start", "last file aa @3", "last file missing 0"] { assert s.refusal(command) != "" }
+}
+
+test "a changed instruction has no source line any more" {
+    let s = system([compiled("fn main() -> u16 { return 7; }")?], 8)?
+    s.machine.ram.set(os.window(1) + 1, 8)
+    let state = s.script(["record", "go", "history"])?
+    assert s.refusal("previous 1").contains("changed") && s.say("history")? == state && result(s, 1) == 8
+}

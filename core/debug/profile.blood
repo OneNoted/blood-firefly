@@ -1,0 +1,151 @@
+namespace debug
+
+priv const HOTTEST: u64 = 5
+
+@derive(Copy, Eq)
+pub enum Labels { Unknown, One(Option<u64>), Mixed }
+
+pub struct TaskProfile {
+    pub labels: Labels = .Unknown
+    pub retired: u64 = 0
+    pub calls: u64 = 0
+    pub preemptions: u64 = 0
+    pub faults: u64 = 0
+}
+
+pub struct Profile {
+    pub cycles: u64 = 0
+    pub idle: u64 = 0
+    pub interrupts: u64 = 0
+    pub supervisor: u64 = 0
+    pub handler: u64 = 0
+    pub ram_reads: u64 = 0
+    pub ram_writes: u64 = 0
+    pub port_reads: u64 = 0
+    pub port_writes: u64 = 0
+    pub tasks: Vec<TaskProfile>
+    pub services: Vec<u64> = Vec.filled(256, 0)
+    pub hits: Vec<u64> = Vec.filled(4096, 0)
+}
+
+pub fn Profile.new() -> Profile { Profile { tasks: [TaskProfile {} for _ in 0..os.MAX_TASKS] } }
+
+priv fn TaskProfile.is_idle(t: TaskProfile) -> bool { t.retired + t.preemptions + t.faults == 0 }
+
+pub fn Profile.count(mut p: Profile, cycle: board.Cycle, windows: Windows) {
+    p.cycles += 1
+    let is_retired = cycle.event.is_retired()
+    let base: u16 = if cycle.mode is .User { base, .. } { base } else { 0 }
+    if cycle.mode is .User { .. } && pid_of(cycle) is .Some(pid) { p.tasks[(pid - 1).to_u64()].count(cycle.event, windows.of(pid).file) }
+    else {
+        match cycle.event {
+            .Idle => p.idle += 1,
+            .Interrupted => p.interrupts += 1,
+            _ => if cycle.mode == .Handler { p.handler += 1 } else { p.supervisor += 1 },
+        }
+    }
+    if cycle.event is .Trapped(.Call(number)) { p.services[number.to_u64()] += 1 }
+    if is_retired { p.hits[(base + cycle.pc).to_u64()] += 1 }
+    let .Some(transfer) = cycle.transfer else { return }
+    match (transfer.physical < isa.RAM_WORDS, transfer.direction) {
+        (true, .Read) => p.ram_reads += 1,
+        (true, .Write) => p.ram_writes += 1,
+        (false, .Read) => p.port_reads += 1,
+        (false, .Write) => p.port_writes += 1,
+    }
+}
+
+priv fn TaskProfile.count(mut t: TaskProfile, event: board.Event, file: Option<u64>) {
+    if t.labels == .Unknown { t.labels = .One(file) } else if t.labels != .One(file) { t.labels = .Mixed }
+    match event {
+        .Trapped(.Call(_)) => {
+            t.retired += 1
+            t.calls += 1
+        },
+        .Trapped(.Timer) => t.preemptions += 1,
+        .Trapped(.Fault(_)) => t.faults += 1,
+        _ => t.retired += 1,
+    }
+}
+
+pub fn Profile.total(p: Profile, part: TaskProfile -> u64) -> u64 {
+    let sum: u64 = 0
+    for task in p.tasks { sum += part(task) }
+    sum
+}
+
+priv fn Profile.hottest(p: Profile) -> Vec<u64> {
+    let addresses = [address for address in 0..p.hits.len() if p.hits[address] > 0]
+    addresses.sort_by { a, b => if p.hits[a] == p.hits[b] { a.cmp(b) } else { p.hits[b].cmp(p.hits[a]) } }
+    addresses.truncate(HOTTEST)
+    addresses
+}
+
+priv fn Session.label(s: Session, labels: Labels) -> str {
+    match labels { .One(.Some(file)) => " file=${s.files[file].name}", .Mixed => " file=mixed", _ => "" }
+}
+
+priv fn Session.describe_address(s: Session, p: Profile, address: u16) -> str {
+    if address < board.USER_START || !s.has_tasks() { return line_of(s.main.image, address) }
+    let pid = (address - board.USER_START) / os.PAGE + 1
+    let pc = address % os.PAGE
+    let labels = p.tasks[(pid - 1).to_u64()].labels
+    let text = " pid=$pid pc=${isa.hex(pc)}"
+    if pid <= s.programs.len() { return "$text${line_of(s.programs[(pid - 1).to_u64()].image, pc)}" }
+    match labels {
+        .One(.Some(file)) => "$text${s.label(labels)}${line_of(s.files[file].module.image, pc)}",
+        .Mixed => "$text${s.label(labels)}",
+        _ => "$text dynamic",
+    }
+}
+
+priv fn line_of(image: asm.Image, pc: u16) -> str { match image.line(pc) { .Some(line) => " line=$line", .None => "" } }
+
+pub fn Session.profile(mut s: Session, cycles: u64) -> str fails { Error } {
+    if cycles > BUDGET - s.spent { fail bad("profile exceeds remaining debug budget") }
+    let p = Profile.new()
+    for _ in 0..cycles {
+        let cycle = s.tick() ?? break
+        p.count(cycle, s.windows)
+    }
+    s.spent += p.cycles
+    if p.cycles > 0 { s.skips_break = false }
+    s.describe_profile(p)
+}
+
+priv fn Session.describe_profile(s: Session, p: Profile) -> str {
+    let user = p.total({ t => t.retired })
+    let covered: u64 = 0
+    for hits in p.hits { if hits > 0 { covered += 1 } }
+    let traps = "preempt=${p.total({ t => t.preemptions })} faults=${p.total({ t => t.faults })}"
+    let rows: Vec<str> = [
+        "cycles=${p.cycles} retired=${p.supervisor + p.handler + user} idle=${p.idle} irq=${p.interrupts} $traps",
+        "supervisor=${p.supervisor} handler=${p.handler} user=$user covered=$covered",
+        "ram_read=${p.ram_reads} ram_write=${p.ram_writes} io_read=${p.port_reads} io_write=${p.port_writes}",
+    ]
+    for i in 0..p.tasks.len() {
+        let t = p.tasks[i]
+        if t.is_idle() || !s.has_tasks() { continue }
+        rows.push("pid=${i + 1} retired=${t.retired} calls=${t.calls} preempt=${t.preemptions} faults=${t.faults}${s.label(t.labels)}")
+    }
+    let services = ["$i=${p.services[i]}" for i in 0..p.services.len() if p.services[i] > 0]
+    if !services.is_empty() { rows.push("svc ${std.text.join(services, " ")}") }
+    for address in p.hottest() {
+        let at = address.to_u16()
+        rows.push("hot ${isa.hex(at)} hits=${p.hits[address]}${s.describe_address(p, at)}")
+    }
+    rows.push(s.stop("limit"))
+    std.text.join(rows, "\n")
+}
+
+pub fn Session.waveform(mut s: Session, cycles: u64) -> str fails { Error } {
+    if cycles > BUDGET - s.spent { fail bad("capture exceeds remaining debug budget") }
+    let wave = board.Waveform.start(s.machine, .Everything)
+    for _ in 0..cycles {
+        let cycle = s.tick() ?? break
+        wave.record(s.machine, cycle)
+        s.spent += 1
+        s.skips_break = false
+    }
+    wave.finish(s.machine)
+}

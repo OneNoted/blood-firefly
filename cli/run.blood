@@ -1,0 +1,111 @@
+namespace firefly
+
+priv const OUT_OF_CYCLES: u8 = 3
+priv const DEADLOCK: u8 = 4
+
+pub fn machine_status(m: board.Machine) -> u8 {
+    match m.status { .Halted => 0, .Crashed(_) => FAULT, .Running | .NeedsInput => OUT_OF_CYCLES }
+}
+
+priv fn system_status(m: board.Machine) -> u8 {
+    match os.outcome(m) { .Completed => 0, .Failed => FAULT, .Unfinished => OUT_OF_CYCLES, .Deadlocked => DEADLOCK }
+}
+
+pub fn feed(mut m: board.Machine, text: str) fails { Failure } {
+    m.feed(text) catch { _ => fail refused("input exceeds ${board.SERIAL_CAPACITY} bytes") }
+}
+
+priv fn output(m: board.Machine) -> str {
+    let text = m.serial.text()
+    if !text.is_empty() && !text.ends_with("\n") { text.push("\n") }
+    if m.leds.frames > 0 { text.push("${m.panel()}\n") }
+    if m.plotter.marks > 0 { text.push("${m.plotter.sheet()}\n") }
+    text
+}
+
+pub fn run_bare(move m: board.Machine, cycles: Cycles, input: Option<str>) -> u8 needs { std.sys.Stdio } fails { Failure } {
+    feed(mut m, input ?? "")?
+    m.run(cycles.count)
+    say("${output(m)}${m.report()}")?
+    machine_status(m)
+}
+
+pub fn boot_bare(words: [u16]) -> board.Machine fails { Failure } {
+    board.Machine.boot(words) catch { e => fail refused("$e") }
+}
+
+pub fn record(path: str, cycles: Cycles, input: Option<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    if cycles.count > board.MAX_WAVE { fail refused("a waveform has at most ${board.MAX_WAVE} cycles") }
+    let m = boot_bare(read_bare(path)?.words())?
+    feed(mut m, input ?? "")?
+    say(m.wave(cycles.count))?
+    std.sys.Stdio.eprintln(m.report())
+    machine_status(m)
+}
+
+pub fn boot_system(files: Vec<str>, quantum: u16) -> board.Machine needs { std.sys.Fs } fails { Failure } {
+    let images = [read_image(file)? for file in files]
+    os.boot(images, quantum) catch { e => fail refused("$e") }
+}
+
+pub fn run_system(files: Vec<str>, cycles: Cycles, quantum: u16, input: Option<str>, bench: Bench) -> u8
+    needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let m = boot_system(files, quantum)?
+    let media = bench.media()?
+    bench.attach(media, mut m)
+    feed(mut m, input ?? "")?
+    m.run(cycles.count)
+    if os.outcome(m) == .Deadlocked { std.sys.Stdio.eprintln("deadlock: no runnable task") }
+    say("${output(m)}${os.task_table(m)}\n${m.report()}")?
+    finish(m, media)?
+}
+
+priv fn finish(m: board.Machine, media: Option<Media>) -> u8 needs { std.sys.Fs } fails { Failure } {
+    let status = system_status(m)
+    if status == 0 && media is .Some(media) { media.save(m.drive)? }
+    status
+}
+
+pub fn run_shell(commands: Vec<str>, bench: Bench) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let m = os.boot_shell() catch { e => fail refused("$e") }
+    let media = bench.media()?
+    bench.attach(media, mut m)
+    if commands.is_empty() { converse(mut m)? } else {
+        feed(mut m, std.text.join(commands, "\n"))?
+        m.run(debug.BUDGET)
+        std.sys.Stdio.write_out(output(m)) catch { e => fail io_failure(e) }
+    }
+    if system_status(m) != 0 {
+        std.sys.Stdio.eprintln(os.task_table(m))
+        std.sys.Stdio.eprintln(m.report())
+    }
+    finish(m, media)?
+}
+
+priv fn converse(mut m: board.Machine) needs { std.sys.Stdio } fails { Failure } {
+    let is_terminal = std.sys.Stdio.is_tty(0)
+    m.attach_input()
+    while m.cycles < debug.BUDGET {
+        let frames = m.leds.frames
+        let marks = m.plotter.marks
+        m.run(debug.BUDGET - m.cycles)
+        let text = board.printable(m.serial.drain(), true)
+        if m.leds.frames != frames { text.push("${m.panel()}\n") }
+        if m.plotter.marks != marks { text.push("${m.plotter.sheet()}\n") }
+        let is_asking = m.status == .NeedsInput
+        if is_asking && is_terminal { text.push(prompt(m)) }
+        try {
+            std.sys.Stdio.write_out(text)?
+            if !is_asking { return }
+            let input = std.bytes.Bytes.new()
+            if std.sys.Stdio.read_in(mut input)? == 0 { m.end_input() } else {
+                m.feed(input) catch { _ => fail refused("input exceeds ${board.SERIAL_CAPACITY} bytes") }
+            }
+        } catch {
+            std.sys.IoError { kind, path } => fail io_failure(std.sys.IoError { kind, path: path.clone() }),
+            Failure { message, status } => fail Failure { message: message.clone(), status },
+        }
+    }
+}
+
+priv fn prompt(m: board.Machine) -> str { match os.reader(m) { .Some(pid) if pid > 1 => "pid $pid> ", _ => "firefly> " } }

@@ -19,6 +19,8 @@ pub fn Image.words(image: Image) -> Vec<u16> { [cell.word for cell in image.cell
 
 pub fn Image.size(image: Image) -> u16 { image.cells.len().to_u16() }
 
+pub fn Image.word(image: Image, pc: u16) -> u16 { if pc < image.size() { image.cells[pc.to_u64()].word } else { 0 } }
+
 pub fn Image.is_code(image: Image, pc: u16) -> bool { pc < image.size() && image.cells[pc.to_u64()].role == .Code }
 
 pub fn Image.line(image: Image, pc: u16) -> Option<u32> {
@@ -87,3 +89,5 @@ pub fn format_image(words: [u16]) -> str {
     }
     std.text.join(rows, "\n")
 }
+
+pub fn Image.of(words: [u16]) -> Image { Image { cells: [Cell { word, role: .Data } for word in words] } }

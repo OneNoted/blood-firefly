@@ -1,0 +1,7 @@
+namespace debug
+
+pub struct Error { pub message: str }
+
+impl std.Show for Error { fn show(e: Error, mut out: str) { out.push(e.message) } }
+
+pub fn bad(move message: str) -> Error { Error { message } }

@@ -1,0 +1,117 @@
+namespace debug
+
+pub enum Trouble { Assembly(str), Wick(str), System(str), Image }
+
+pub fn assembled(source: str) -> Module fails { Trouble } {
+    Module { image: asm.assemble(source) catch { e => fail .Assembly("$e") } }
+}
+
+pub fn compiled(source: str) -> Module fails { Trouble } {
+    Module.of(wick.compile(source) catch { e => fail .Wick("$e") })
+}
+
+pub fn bare(source: str) -> Session fails { Trouble } {
+    let module = assembled(source)?
+    Session.bare(module) catch { _ => fail .Image }
+}
+
+pub fn system(move programs: Vec<Module>, quantum: u16) -> Session fails { Trouble } {
+    Session.boot(programs, quantum) catch { e => fail .System("$e") }
+}
+
+pub fn Session.say(mut s: Session, text: str) -> str fails { Error } { s.run(Command.parse(text)?)? }
+
+pub fn Session.script(mut s: Session, commands: [str]) -> str fails { Error } {
+    let answer = ""
+    for command in commands { answer = s.say(command)? }
+    answer
+}
+
+pub fn Session.refusal(mut s: Session, text: str) -> str {
+    let _ = s.say(text) catch { e => return e.message.clone() }
+    ""
+}
+
+pub fn Session.place_file(mut s: Session, name: str, module: Module) fails { Error } {
+    let drive = os.install(s.machine.drive, name, module.image.words()) catch { e => fail bad("$e") }
+    s.machine.drive = drive.restart()
+}
+
+pub fn with_file(parent: str, name: str, module: Module) -> Session fails { Trouble, Error } {
+    let s = system([assembled(parent)?], 16)?
+    s.place_file(name, module)?
+    s.register(name, module.clone())?
+    s
+}
+
+priv const LAUNCH_INC: str = "li r0, key\nli r1, 41\nsvc 22\nsvc 19\nsvc 0\nkey: .asciz \"inc\""
+priv const INC: str = """
+    fn main(arg: u16) -> u16 {
+        let count = arg + 1;
+        yield();
+        return count;
+    }
+    """
+priv const TWICE: str = """
+    fn main() -> u16 {
+        let n = get();
+        let value = twice(n);
+        put(value);
+        return value;
+    }
+    fn twice(x: u16) -> u16 {
+        let doubled = x * 2;
+        return doubled;
+    }
+    """
+priv const MIX: str = """
+    fn main() -> u16 {
+        let start = 10;
+        return mix(start, get(), get());
+    }
+    fn mix(a: u16, b: u16, c: u16) -> u16 {
+        let t = a + b;
+        var k: i16 = -2;
+        if t > 0 {
+            let yes = t != 1;
+            k = k + i16(u16(yes));
+        }
+        let count = t / c;
+        return count + u16(k);
+    }
+    """
+priv const TWO_FILES: str = """
+        li r0, a
+        li r1, 21
+        svc 22
+        svc 19
+        li r0, b
+        li r1, 22
+        svc 22
+        svc 19
+        li r0, a
+        li r1, 23
+        svc 22
+        svc 19
+        svc 0
+    a: .asciz "aa"
+    b: .asciz "bb"
+    """
+
+pub fn inc_session() -> Session fails { Trouble, Error } { with_file(LAUNCH_INC, "inc", compiled(INC)?)? }
+
+pub fn mix_session() -> Session fails { Trouble } {
+    let s = system([compiled(MIX)?], 7)?
+    s.machine.feed("4\x02") catch { _ => fail .Image }
+    s
+}
+
+pub fn two_files() -> Session fails { Trouble, Error } {
+    let app = assembled("start: sta r0, arg\nsvc 0\narg: .word 0")?
+    let s = with_file(TWO_FILES, "aa", app)?
+    s.place_file("bb", app)?
+    s.register("bb", app.clone())?
+    s
+}
+
+pub fn result(s: Session, pid: u16) -> u16 { os.Task.of(s.machine, pid).result }

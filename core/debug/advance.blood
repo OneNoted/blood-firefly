@@ -1,0 +1,89 @@
+namespace debug
+
+pub enum Goal { Step, Go, Trace, Travel(Journey) }
+
+pub fn Session.stop(s: Session, reason: str) -> str {
+    let text = match s.machine.status {
+        .Running => reason.clone(),
+        .Halted => "halt",
+        .NeedsInput => "input",
+        .Crashed(fault) => "$fault",
+    }
+    "$text ${s.position()}"
+}
+
+pub fn Session.advance(mut s: Session, cycles: u64, goal: Goal) -> str fails { Error } {
+    let rows: Vec<str> = []
+    let has_moved = false
+    let reason = if goal is .Step { "step" } else { "limit" }
+    for _ in 0..cycles {
+        if s.machine.status != .Running { break }
+        if s.spent >= BUDGET { fail bad("debug session exhausted $BUDGET cycles") }
+        if !(goal is .Step) && !s.skips_break && s.breakpoint is .Some(place) && s.is_at(place) {
+            s.skips_break = true
+            reason = "break"
+            break
+        }
+        if goal is .Travel(journey) {
+            if s.arrival(journey, has_moved)? is .Some(event) {
+                reason = event
+                break
+            }
+            has_moved = has_moved || (s.running() == .Some(journey.pid) && phase(s.machine) == .Fetch)
+        }
+        s.skips_break = false
+        if goal is .Trace { rows.push(s.position()) }
+        if s.advance_one()? is .Some(event) {
+            reason = event
+            break
+        }
+    }
+    rows.push(s.stop(reason))
+    std.text.join(rows, "\n")
+}
+
+priv fn Session.advance_one(mut s: Session) -> Option<str> fails { Error } {
+    let watch: Option<Watch> = match s.watch { .Some(watch) if s.is_alive(watch.place.owner) => .Some(watch.clone()), _ => .None }
+    let before = match watch { .Some(watch) => s.peek(watch.place.physical)?, .None => 0 }
+    let cycle = s.tick()
+    s.spent += 1
+    let .Some(cycle) = cycle else { return .None }
+    if cycle.event is .Trapped(trap) && s.catches is .Some(filter) && filter.takes(trap) {
+        let pid = os.owner(cycle.context()) ?? 0
+        return .Some("${describe_trap(trap)} pid=$pid pc=${isa.hex(s.machine.ram.at(cycle.context() + 8))}")
+    }
+    let .Some(watch) = watch else { return .None }
+    let at = watch.place.physical
+    if watch.mode == .Change {
+        let after = s.peek(at)?
+        return if before == after { .None } else { .Some("watch ${isa.hex(at)} ${isa.hex(before)} -> ${isa.hex(after)}") }
+    }
+    match cycle.transfer {
+        .Some(transfer) if transfer.physical == at && watch.mode.takes(transfer) => .Some(describe_transfer(cycle.pc, transfer)),
+        _ => .None,
+    }
+}
+
+pub fn TrapFilter.takes(f: TrapFilter, trap: board.Trap) -> bool {
+    match f {
+        .Any => true,
+        .Timer => trap == .Timer,
+        .Call(number) => trap is .Call(found) && (number.is_none() || number == .Some(found)),
+        .Fault(number) => trap is .Fault(fault) && (number.is_none() || number == .Some(fault.number().to_u8())),
+    }
+}
+
+pub fn WatchMode.takes(mode: WatchMode, t: board.Transfer) -> bool {
+    match mode { .Read => t.direction == .Read, .Write => t.direction == .Write, .Access => true, .Change => false }
+}
+
+pub fn describe_trap(trap: board.Trap) -> str {
+    match trap { .Call(number) => "call $number", .Timer => "timer", .Fault(fault) => "fault ${fault.number()}" }
+}
+
+pub fn describe_transfer(pc: u16, t: board.Transfer) -> str {
+    let kind = if t.direction == .Read { "read" } else { "write" }
+    let text = "$kind ${isa.hex(t.physical)} = ${isa.hex(t.value)} from=${isa.hex(pc)}"
+    if t.logical != t.physical { text.push(" logical=${isa.hex(t.logical)}") }
+    text
+}

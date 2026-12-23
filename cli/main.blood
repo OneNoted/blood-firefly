@@ -1,0 +1,59 @@
+namespace firefly
+
+priv const VERSION: str = "0.17.0"
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { start(std.os.args()) }
+
+priv fn start(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let command = cli.parse_versioned<Command>("firefly", "firefly $VERSION", args) catch { usage => return cli.report(usage) }
+    command.run() catch {
+        Failure { message, status } => {
+            std.sys.Stdio.eprintln("firefly: ${board.printable(message, false)}")
+            status
+        },
+    }
+}
+
+pub fn Command.run(command: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    match command {
+        .Run { file, cycles, input } => return run_bare(boot_bare(read_bare(file)?.words())?, cycles, input)?,
+        .Hex { words, cycles } => return run_bare(boot_bare(values(words))?, cycles, .None)?,
+        .Os { files, cycles, quantum, input, bench } => return run_system(files, cycles, quantum, input, bench)?,
+        .Shell { commands, bench } => return run_shell(commands, bench)?,
+        .Wave { file, cycles, input } => return record(file, cycles, input)?,
+        .Debug { file, commands, interactive } => {
+            let s = debug_bare(file)?
+            return run_commands(mut s, commands, interactive)?
+        },
+        .DebugOs { operands, quantum, input, bench, session } => {
+            let files = [operand.path.to_str_lossy() for operand in operands if !operand.after_double_dash]
+            let commands = [operand.path.to_str_lossy() for operand in operands if operand.after_double_dash]
+            let s = debug_system(files, quantum)?
+            session.prepare(bench, mut s)?
+            feed(mut s.machine, input ?? "")?
+            return run_commands(mut s, commands, session.interactive)?
+        },
+        .DebugShell { commands, bench, session } => {
+            let s = debug_shell()?
+            session.prepare(bench, mut s)?
+            return run_commands(mut s, commands, session.interactive)?
+        },
+        .Disk { command } => command.run()?,
+        .Asm { file } => say(asm.format_words(read_image(file)?.words()))?,
+        .List { file } => say(read_image(file)?.listing())?,
+        .Dis { words } => say(asm.disassemble(values(words)))?,
+        .Compile { file } => say(read_wick(file)?.assembly.trim_end())?,
+        .Check { file } => say(read_wick(file)?.describe())?,
+        .Pack { files, quantum } => {
+            say(asm.format_image(boot_system(files, quantum)?.ram.block(0, isa.RAM_WORDS)))?
+        },
+        .Guest { program } => say(match program {
+            .Kernel => os.kernel_source(),
+            .Shell => os.shell_source(),
+            .Tools => os.tools_source(),
+        }.trim_end())?,
+    }
+    0
+}
+
+priv fn values(words: Vec<Word>) -> Vec<u16> { [word.value for word in words] }

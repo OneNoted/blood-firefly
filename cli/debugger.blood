@@ -1,0 +1,75 @@
+namespace firefly
+
+priv const MAX_COMMAND: u64 = 1024
+
+pub fn debug_bare(path: str) -> debug.Session needs { std.sys.Fs } fails { Failure } {
+    let image = read_bare(path)?
+    debug.Session.bare(debug.Module { image }) catch { e => fail about(path, "$e") }
+}
+
+pub fn debug_system(files: Vec<str>, quantum: u16) -> debug.Session needs { std.sys.Fs } fails { Failure } {
+    let programs = [read_module(file)? for file in files]
+    debug.Session.boot(programs, quantum) catch { e => fail refused("$e") }
+}
+
+pub fn debug_shell() -> debug.Session fails { Failure } {
+    let programs = [debug.Module { image: image.clone() } for image in os.shell_programs()]
+    debug.Session.boot(programs, os.DEFAULT_QUANTUM) catch { e => fail refused("$e") }
+}
+
+pub fn Session.prepare(options: Session, bench: Bench, mut s: debug.Session) needs { std.sys.Fs } fails { Failure } {
+    bench.attach(bench.media()?, mut s.machine)
+    for (name, path) in options.symbols {
+        let module = read_module(path)?
+        s.register(name, module) catch { e => fail about(path, "$e") }
+    }
+}
+
+pub fn run_commands(mut s: debug.Session, commands: Vec<str>, is_interactive: bool) -> u8
+    needs { std.sys.Stdio } fails { Failure } {
+    let parsed = [debug.Command.parse(command) catch { e => fail refused("$e") } for command in commands]
+    let last = parsed.len()
+    let is_export = last > 0 && parsed[last - 1].is_export()
+    for i in 0..last {
+        if i + 1 < last && parsed[i].is_export() { fail refused("vcd and pbm must be the last command") }
+        let answer = s.run(parsed[i]) catch { e => fail refused("$e") }
+        if is_export && i + 1 < last { std.sys.Stdio.eprintln(answer) } else { say(answer)? }
+    }
+    if is_export { std.sys.Stdio.eprintln(s.machine.report()) }
+    let had_errors = (is_interactive || commands.is_empty()) && converse_with(mut s)?
+    if had_errors { REFUSED } else if s.machine.status is .Crashed(_) { FAULT } else { 0 }
+}
+
+priv fn converse_with(mut s: debug.Session) -> bool needs { std.sys.Stdio } fails { Failure } {
+    let is_terminal = std.sys.Stdio.is_tty(0)
+    let lines = std.io.StdinLineReader.new(std.io.Options { max_line_bytes: MAX_COMMAND })
+    let had_errors = false
+    if is_terminal { say(s.position())? }
+    while true {
+        if is_terminal { std.sys.Stdio.write_out("debug> ") catch { e => fail io_failure(e) } }
+        let answer = try {
+            let line = lines.next_line()?
+            let .Some(line) = line else { break }
+            if line.trim() == "quit" { break }
+            if line.trim().is_empty() { continue }
+            let command = debug.Command.parse(line)?
+            if command.is_export() { fail debug.bad("vcd and pbm work only as the last command of a script") }
+            s.run(command)?
+        } catch {
+            std.sys.IoError { kind, path } => fail io_failure(std.sys.IoError { kind, path: path.clone() }),
+            debug.Error { message } => {
+                had_errors = true
+                std.sys.Stdio.eprintln("firefly: $message")
+                continue
+            },
+            std.Malformed { at } => {
+                had_errors = true
+                std.sys.Stdio.eprintln("firefly: invalid UTF-8 at byte $at")
+                continue
+            },
+            std.io.TooLong { max } => fail refused("a debugger command has at most $max bytes"),
+        }
+        say(answer)?
+    }
+    had_errors && !is_terminal
+}

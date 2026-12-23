@@ -1,0 +1,246 @@
+namespace debug
+
+priv const DIVISION: str = "__w_div"
+
+priv struct Activation {
+    frame: wick.Frame
+    cpu: board.Core
+    top: u16
+}
+
+pub struct Journey {
+    pub pid: u16
+    reach: Reach
+    frames: Vec<u16> = []
+    pc: u16 = 0
+    line: Option<u32> = .None
+}
+
+pub fn Session.source_module(s: Session, pid: u16) -> view Module from { s } fails { Error } {
+    let .Some(module) = s.module(.Some(pid)) else { fail bad("no Wick symbols for PID $pid") }
+    if module.map.frames.is_empty() { fail bad("no Wick symbols for PID $pid") }
+    module
+}
+
+pub fn Session.source(s: Session, pid: u16, line: Option<u32>) -> str fails { Error } {
+    let module = s.source_module(s.require_task(pid)?)?
+    let line = line ?? module.image.line(s.task_core(pid).pc) ?? fail bad("no source at this PC")
+    let count = module.map.lines.len().to_u32()
+    if line > count { fail bad("line outside Wick source") }
+    let rows: Vec<str> = []
+    for i in std.num.max(line, 3) - 2..=std.num.min(line + 2, count) {
+        let mark = if i == line { ">" } else { " " }
+        rows.push("$mark $i ${board.printable(module.map.lines[(i - 1).to_u64()], false)}")
+    }
+    std.text.join(rows, "\n")
+}
+
+priv fn Module.frame(m: Module, pc: u16) -> view wick.Frame from { m } fails { Error } {
+    let found = m.map.frames.find_index { frame => pc >= frame.start && pc < frame.limit }
+    m.map.frames[found ?? fail bad("no Wick frame at ${isa.hex(pc)}")]
+}
+
+priv fn Module.instruction(m: Module, ram: board.Memory, base: u16, pc: u16) -> isa.Instruction fails { Error } {
+    if !m.image.is_code(pc) { fail bad("invalid instruction address in frame") }
+    let word = m.image.word(pc)
+    let extension = m.image.word(pc + 1)
+    let i = isa.Instruction.decode(word, extension) ?? fail bad("invalid instruction address in frame")
+    let is_same = ram.at(base + pc) == word && (i.size() == 1 || ram.at(base + pc + 1) == extension)
+    if !is_same { fail bad("instruction changed at ${isa.hex(pc)}") }
+    i
+}
+
+priv fn restore_query(ram: board.Memory, base: u16, mut cpu: board.Core, next: isa.Instruction) fails { Error } {
+    let .Pop(r) = next else { return }
+    let sp = cpu.at(isa.STACK)
+    let saved: u16 = if r == 4 { 2 } else if r == 3 { 1 } else { return }
+    if sp > os.PAGE - saved { fail bad("invalid query save area") }
+    for i in 0..saved { cpu.r[(r.to_u16() - i).to_u64()] = ram.at(base + sp + i) }
+}
+
+priv fn Session.activations(s: Session, pid: u16) -> Vec<Activation> fails { Error } {
+    let module = s.source_module(pid)?
+    if os.Task.of(s.machine, pid).state is .Boot | .Exited | .Fault { fail bad("no live Wick frame for PID $pid") }
+    let ram = s.machine.ram
+    let base = os.window(pid)
+    let cpu = s.task_core(pid)
+    let calls: Vec<Activation> = []
+    for _ in module.map.frames {
+        let i = module.instruction(ram, base, cpu.pc)?
+        let frame = module.frame(cpu.pc)?
+        let used = module.map.depths[cpu.pc.to_u64()]
+        let sp = cpu.at(isa.STACK)
+        let top = sp.wrapping_add(used)
+        if top > os.PAGE || sp < module.map.floor || (frame.start == 0 && top != os.PAGE) {
+            fail bad("invalid stack pointer in ${frame.name}")
+        }
+        if frame.name != DIVISION && cpu.pc >= frame.body && cpu.pc < frame.epilogue { restore_query(ram, base, mut cpu, i)? }
+        calls.push(Activation { frame: frame.to_owned(), cpu, top })
+        if frame.start == 0 { return calls }
+        let link = isa.bit(frame.is_linked && used > 0)
+        let back = if link == 1 { ram.at(base + top - 1) } else { cpu.at(isa.LINK) }
+        if back == 0 || back > module.image.size() { fail bad("invalid return address") }
+        if module.instruction(ram, base, back - 1)? != .Call(frame.start) { fail bad("invalid return site for ${frame.name}") }
+        for i in 0..frame.saved {
+            if i + link < used { cpu.r[(i + wick.HOMES).to_u64()] = ram.at(base + top - 1 - link - i) }
+        }
+        cpu.r[isa.STACK.to_u64()] = top
+        cpu.pc = back - 1
+    }
+    fail bad("cyclic Wick call stack")
+}
+
+pub fn Session.stack(s: Session, pid: u16) -> str fails { Error } {
+    let calls = s.activations(s.require_task(pid)?)?
+    let image = s.source_module(pid)?.image
+    let rows: Vec<str> = []
+    for i in 0..calls.len() {
+        let cpu = calls[i].cpu
+        let line = image.line(cpu.pc) ?? 0
+        rows.push("#$i ${calls[i].frame.name} line=$line pc=${isa.hex(cpu.pc)} sp=${isa.hex(cpu.at(isa.STACK))}")
+    }
+    std.text.join(rows, "\n")
+}
+
+priv fn show_value(ty: wick.Type, word: u16) -> str {
+    match ty { .Bool => "${word != 0}", .I16 => "${word.to_i16()}", _ => "$word" }
+}
+
+pub fn Session.locals(s: Session, pid: u16, depth: u64) -> str fails { Error } {
+    let calls = s.activations(s.require_task(pid)?)?
+    if depth >= calls.len() { fail bad("no frame $depth for PID $pid") }
+    let map = s.source_module(pid)?.map
+    let Activation { frame, cpu, top } = calls[depth].clone()
+    let rows: Vec<str> = ["#$depth ${frame.name}"]
+    for i in 0..frame.variables.len() {
+        let v = frame.variables[i]
+        let is_argument = cpu.pc < frame.body && i < frame.parameters
+        if !is_argument && (cpu.pc < v.begin || cpu.pc >= v.limit) { continue }
+        let (home, word): (str, u16) = if is_argument { ("r$i", cpu.r[i]) } else {
+            match (v.constant, wick.home(v.slot)) {
+                (.Some(word), _) => ("constant", word),
+                (.None, .Register(r)) => ("$r", cpu.at(r)),
+                (.None, .Spilled(offset)) => {
+                    let at = top - map.depths[frame.body.to_u64()] + offset
+                    if at >= top || at < map.floor { fail bad("invalid stack slot") }
+                    (isa.hex(at), s.machine.ram.at(os.window(pid) + at))
+                },
+            }
+        }
+        rows.push("${v.name}:${v.ty}=${show_value(v.ty, word)} ($home)")
+    }
+    std.text.join(rows, "\n")
+}
+
+pub fn Session.buffers(s: Session, pid: u16) -> str fails { Error } {
+    let module = s.source_module(s.require_task(pid)?)?
+    if module.map.buffers.is_empty() { return "no buffers" }
+    let rows = [
+        "${b.name}[${b.size}] ${if b.base < module.image.size() { "image" } else { "bss" }} address=${isa.hex(b.base)} line=${b.line}"
+        for b in module.map.buffers
+    ]
+    std.text.join(rows, "\n")
+}
+
+pub fn Session.view(s: Session, pid: u16, name: str, index: u16, count: u16) -> (u16, u16) fails { Error } {
+    let map = s.source_module(pid)?.map
+    let id = map.buffers.find_index({ b => b.name == name }) ?? fail bad("unknown Wick buffer $name")
+    let buffer = map.buffers[id]
+    if index >= buffer.size || count > buffer.size - index { fail bad("outside $name[${buffer.size}]") }
+    (buffer.base + index, buffer.size - index)
+}
+
+pub fn Session.buffer(s: Session, pid: u16, name: str, index: u16, count: Option<u16>) -> str fails { Error } {
+    let (start, left) = s.view(s.require_task(pid)?, name, index, count ?? 1)?
+    let rows: Vec<str> = []
+    for i in 0..count ?? std.num.min(left, 16) {
+        let word = s.machine.ram.at(os.window(pid) + start + i)
+        rows.push("$name[${index + i}] ${isa.hex(word)} $word |${board.glyph(word)}|")
+    }
+    std.text.join(rows, "\n")
+}
+
+pub fn Session.journey(s: Session, reach: Reach, pid: u16) -> Journey fails { Error } {
+    let module = s.source_module(s.require_task(pid)?)?
+    let task = os.Task.of(s.machine, pid)
+    let is_new = task.state == .Boot || (!task.is_running && task.dispatches == 0 && task.instructions == 0 && task.pc == 0)
+    if is_new {
+        if reach == .Finish { fail bad("task has not started") }
+        return Journey { pid, reach }
+    }
+    let calls = s.activations(pid)?
+    let pc = calls[0].cpu.pc
+    Journey { pid, reach, frames: [call.frame.start for call in calls], pc, line: module.image.line(pc) }
+}
+
+pub fn Session.arrival(s: Session, j: Journey, has_moved: bool) -> Option<str> fails { Error } {
+    let pid = j.pid
+    let pc = s.machine.cpu.pc
+    if s.hooks is .Some(hooks) && s.machine.user.is_none() && pc == hooks.scheduler {
+        let task = os.Task.of(s.machine, pid)
+        let has_failed = s.machine.ram.at(os.record(pid) + 12) == board.Trap.Fault(.Illegal).cause()
+        let end: Option<os.TaskState> = match task.state {
+            .Exited | .Fault => .Some(task.state),
+            .Reaped => .Some(if has_failed { .Fault } else { .Exited }),
+            _ => .None,
+        }
+        if end is .Some(state) { return .Some("${state.name()} pid=$pid result=${isa.hex(task.result)}") }
+    }
+    if s.running() != .Some(pid) || phase(s.machine) != .Fetch { return .None }
+    let module = s.source_module(pid)?
+    if module.image.line(pc).is_none() { return .None }
+    let frame = module.frame(pc)?
+    if pc < frame.body || pc >= frame.epilogue { return .None }
+    let is_there = if j.frames.is_empty() { true }
+        else if frame.start != j.frames[0] { j.reach == .Into || j.frames.contains(frame.start) }
+        else { j.reach != .Finish && (module.image.line(pc) != j.line || (has_moved && pc <= j.pc)) }
+    if is_there { .Some(j.reach.name()) } else { .None }
+}
+
+priv fn Module.visit(module: Module, pc: u16) -> Option<Visit> {
+    let line = module.image.line(pc)?
+    for frame in module.map.frames {
+        if pc >= frame.body && pc < frame.epilogue { return .Some(Visit { line, frame: frame.start, pc }) }
+    }
+    .None
+}
+
+priv fn Module.verify(module: Module, cycle: board.Cycle) fails { Error } {
+    let at = isa.hex(cycle.pc)
+    if !module.image.is_code(cycle.pc) { fail bad("no instruction at $at") }
+    let i = isa.Instruction.decode(cycle.word, cycle.extension)
+    let is_wide = i is .Some(i) && i.size() == 2
+    if !module.holds(cycle.pc, cycle.word, if is_wide { .Some(cycle.extension) } else { .None }) {
+        fail bad("recorded instruction changed at $at")
+    }
+}
+
+pub fn Session.verify(s: Session, file: u64, cycle: board.Cycle) fails { Error } {
+    s.files[file].module.verify(cycle)?
+}
+
+pub fn Session.previous_visit(s: Session, pid: u16) -> u64 fails { Error } {
+    let _ = s.require_task(pid)?
+    s.require_recording()?
+    let module = s.source_module(pid)?
+    let here: Option<Visit> = if s.running() == .Some(pid) && phase(s.machine) == .Fetch { module.visit(s.machine.cpu.pc) } else { .None }
+    let found: Option<u64> = .None
+    for back in 0..s.segments.len() {
+        let segment = s.segments[s.segments.len() - 1 - back]
+        if segment.windows.of(pid).number != s.windows.of(pid).number { break }
+        for i in 0..segment.cycles.len() {
+            let index = segment.cycles.len() - 1 - i
+            let cycle = segment.cycles[index]
+            if !cycle.event.is_retired() || pid_of(cycle) != .Some(pid) { continue }
+            let visit = module.visit(cycle.pc) ?? continue
+            if !(here is .Some(now) && visit.line == now.line && visit.frame == now.frame && visit.pc < now.pc) {
+                if found is .Some(target) { return target }
+                found = .Some(0)
+            }
+            module.verify(cycle)?
+            if found.is_some() { found = .Some(segment.start.cycles + index) }
+            here = .Some(visit)
+        }
+    }
+    found ?? fail bad("no earlier recorded source visit for PID $pid")
+}

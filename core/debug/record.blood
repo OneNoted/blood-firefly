@@ -1,0 +1,145 @@
+namespace debug
+
+priv const SPAN: u64 = 512
+priv const MAX_SEGMENTS: u64 = 8
+
+pub struct Segment {
+    start: board.Machine
+    windows: Windows
+    cycles: Vec<board.Cycle> = []
+}
+
+pub struct Visit {
+    line: u32
+    frame: u16
+    pc: u16
+}
+
+pub fn Session.anchor(mut s: Session) {
+    let count = s.segments.len()
+    let segment = Segment { start: s.machine.clone(), windows: s.windows }
+    if count > 0 && s.segments[count - 1].start.cycles == s.machine.cycles {
+        s.segments[count - 1] = segment
+        return
+    }
+    if count == MAX_SEGMENTS { s.segments.drop_front(1) }
+    s.segments.push(segment)
+}
+
+pub fn Session.input_changed(mut s: Session) { if !s.segments.is_empty() { s.anchor() } }
+
+pub fn Session.keep(mut s: Session, cycle: board.Cycle, is_launch: bool) {
+    let count = s.segments.len()
+    if count == 0 { return }
+    s.segments[count - 1].cycles.push(cycle)
+    if is_launch || s.segments[count - 1].cycles.len() >= SPAN { s.anchor() }
+}
+
+pub fn Session.history(s: Session) -> str {
+    if s.segments.is_empty() { return "recording off" }
+    let first = s.segments[0].start.cycles
+    "recording first=$first now=${s.machine.cycles} segments=${s.segments.len()} spent=${s.spent}"
+}
+
+pub fn Session.require_recording(s: Session) fails { Error } {
+    if s.segments.is_empty() { fail bad("start recording with record") }
+}
+
+pub fn Session.rewind(mut s: Session, target: u64, reason: str) -> str fails { Error } {
+    s.require_recording()?
+    if target >= s.machine.cycles { fail bad("expected an earlier cycle") }
+    let first = s.segments[0].start.cycles
+    if target < first { fail bad("oldest recorded cycle is $first") }
+    let index = s.segments.len() - 1
+    while s.segments[index].start.cycles > target { index -= 1 }
+    let distance = target - s.segments[index].start.cycles
+    if distance > BUDGET - s.spent { fail bad("replay exceeds remaining debug budget") }
+    s.segments.truncate(index + 1)
+    s.segments[index].cycles.truncate(distance)
+    s.machine = s.segments[index].start.clone()
+    s.windows = s.segments[index].windows
+    s.machine.run(distance)
+    s.spent += distance
+    s.skips_break = false
+    "$reason ${s.position()}"
+}
+
+priv fn pid_of(cycle: board.Cycle) -> Option<u16> { if cycle.mode is .User { context, .. } { os.owner(context) } else { .None } }
+
+priv fn describe_event(event: board.Event) -> str {
+    match event { .Retired => "exec", .Idle => "idle", .Interrupted => "irq", .Trapped(trap) => describe_trap(trap) }
+}
+
+pub fn Session.past(s: Session, count: u64) -> str fails { Error } {
+    s.require_recording()?
+    let first = s.machine.cycles.saturating_sub(count)
+    let rows: Vec<str> = []
+    for segment in s.segments {
+        for i in 0..segment.cycles.len() {
+            let number = segment.start.cycles + i
+            if number < first { continue }
+            let cycle = segment.cycles[i]
+            let row = "cycle=$number pc=${isa.hex(cycle.pc)}"
+            if pid_of(cycle) is .Some(pid) { row.push(" pid=$pid") }
+            if cycle.mode == .Handler { row.push(" handler") }
+            row.push(" ${describe_event(cycle.event)}")
+            if cycle.has_word() { row.push(" word=${isa.hex(cycle.word)}") }
+            if cycle.transfer is .Some(transfer) { row.push(" ${describe_transfer(cycle.pc, transfer)}") }
+            rows.push(row)
+        }
+    }
+    if rows.is_empty() { "no recorded cycles" } else { std.text.join(rows, "\n") }
+}
+
+priv enum Target { Interrupt, Trap(TrapFilter), Executed(Place), Transfer(WatchMode, Place) }
+
+priv fn Target.matches(target: Target, cycle: board.Cycle, windows: Windows) -> bool {
+    match target {
+        .Interrupt => cycle.event == .Interrupted,
+        .Trap(filter) => cycle.event is .Trapped(trap) && filter.takes(trap),
+        .Executed(place) => cycle.has_word() && cycle.pc == place.logical && match place.owner {
+            .Machine => pid_of(cycle).is_none(),
+            .Task { pid, number } => pid_of(cycle) == .Some(pid) && windows.of(pid).number == number,
+            .File(file) => pid_of(cycle) is .Some(pid) && windows.of(pid).file == .Some(file),
+        },
+        .Transfer(mode, place) => {
+            let is_same = match place.owner { .Task { pid, number } => windows.of(pid).number == number, _ => true }
+            is_same && cycle.transfer is .Some(transfer) && transfer.physical == place.physical && mode.takes(transfer)
+        },
+    }
+}
+
+pub fn Session.last(mut s: Session, query: Query) -> str fails { Error } {
+    s.require_recording()?
+    let target: Target = match query {
+        .Interrupt => .Interrupt,
+        .Trap(filter) => .Trap(filter),
+        .File { name, spot } => .Executed(s.file_place(name, spot)?),
+        .Transfer { mode, address } => .Transfer(mode, s.resolve(address, 1)?),
+        .Executed(address) => {
+            let place = s.resolve(address, 1)?
+            if place.physical >= isa.RAM_WORDS { fail bad("PC outside RAM") }
+            .Executed(place)
+        },
+    }
+    for back in 0..s.segments.len() {
+        let segment = s.segments[s.segments.len() - 1 - back]
+        for i in 0..segment.cycles.len() {
+            let index = segment.cycles.len() - 1 - i
+            let cycle = segment.cycles[index]
+            if !target.matches(cycle, segment.windows) { continue }
+            let action = match target {
+                .Interrupt | .Trap(_) => describe_event(cycle.event),
+                .Transfer(_, _) => match cycle.transfer { .Some(transfer) => describe_transfer(cycle.pc, transfer), .None => "" },
+                .Executed(Place { owner: .File(file), .. }) => {
+                    s.verify(file, cycle)?
+                    "file ${s.files[file].name}"
+                },
+                .Executed(_) => "pc",
+            }
+            let number = segment.start.cycles + index
+            return s.rewind(number, "last $action")?
+        }
+    }
+    fail bad("no recorded event of this kind")
+}

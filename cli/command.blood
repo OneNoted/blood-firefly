@@ -1,0 +1,247 @@
+namespace firefly
+
+@derive(Copy)
+pub struct Cycles { pub count: u64 }
+
+impl cli.Value for Cycles {
+    fn kind() -> cli.Kind { .One }
+    fn read(move texts: Vec<str>) -> Self fails { cli.ValueError } {
+        let text = texts[texts.len() - 1].clone()
+        let count = std.num.parse_u64(text) ?? 0
+        if count == 0 || count > debug.BUDGET { fail cli.ValueError { text, expected: "a number from 1 to ${debug.BUDGET}" } }
+        Cycles { count }
+    }
+    fn choices() -> Vec<str> { [] }
+}
+
+pub struct Wave { pub signal: board.Stimulus }
+
+impl cli.Value for Wave {
+    fn kind() -> cli.Kind { .One }
+    fn read(move texts: Vec<str>) -> Self fails { cli.ValueError } {
+        let text = texts[texts.len() - 1].clone()
+        let signal = board.Stimulus.parse(text) catch { _ =>
+            fail cli.ValueError { text, expected: "a period and 1 to 32 levels up to 1023, such as 128:0,1023" }
+        }
+        Wave { signal }
+    }
+    fn choices() -> Vec<str> { [] }
+}
+
+pub struct Word { pub value: u16 }
+
+impl cli.Value for Word {
+    fn kind() -> cli.Kind { .One }
+    fn read(move texts: Vec<str>) -> Self fails { cli.ValueError } {
+        let text = texts[texts.len() - 1].clone()
+        let value = isa.parse_hex(text) ?? fail cli.ValueError { text, expected: "1 to 4 hex digits" }
+        Word { value }
+    }
+    fn choices() -> Vec<str> { [] }
+}
+
+@derive(cli.Command)
+pub struct Bench {
+    @cli.Command(value_name: "PERIOD:LEVEL,...", help: "Repeat these levels on the analog input, such as 128:0,1023")
+    signal: Option<Wave>
+    @cli.Command(value_name: "IMAGE", conflicts: "ro", help: "Attach this disk image and save it after a clean end")
+    disk: Option<str>
+    @cli.Command(value_name: "IMAGE", help: "Attach this disk image write protected")
+    ro: Option<str>
+}
+
+@derive(cli.Command)
+pub struct Session {
+    @cli.Command(value_name: "NAME FILE", arity: 2, help: "Follow an installed program with its source (repeatable)")
+    symbols: Vec<(str, str)>
+    @cli.Command(short: "i", help: "Read more commands from standard input after those given")
+    interactive: bool
+}
+
+@derive(Copy, Eq, cli.Value)
+pub enum Guest { Kernel, Shell, Tools }
+
+@derive(cli.Command)
+pub enum DiskCommand {
+    @cli.Command(help: "Make an empty image")
+    New {
+        @cli.Command(positional: true, value_name: "IMAGE")
+        image: str
+    }
+    @cli.Command(help: "Check an image and list its files")
+    Check {
+        @cli.Command(positional: true, value_name: "IMAGE")
+        image: str
+    }
+    @cli.Command(help: "Copy the newest undamaged state to a new image")
+    Recover {
+        @cli.Command(positional: true, value_name: "IMAGE")
+        image: str
+        @cli.Command(positional: true, value_name: "OUTPUT")
+        output: str
+    }
+    @cli.Command(help: "Copy a host file into an image")
+    Import {
+        @cli.Command(positional: true, value_name: "IMAGE")
+        image: str
+        @cli.Command(positional: true, value_name: "NAME")
+        name: str
+        @cli.Command(positional: true, value_name: "SOURCE")
+        source: str
+        @cli.Command(help: "Take two bytes as one little-endian word")
+        words: bool
+        @cli.Command(help: "Replace a file of that name")
+        replace: bool
+    }
+    @cli.Command(help: "Copy a file of an image to a new host file")
+    Export {
+        @cli.Command(positional: true, value_name: "IMAGE")
+        image: str
+        @cli.Command(positional: true, value_name: "NAME")
+        name: str
+        @cli.Command(positional: true, value_name: "OUTPUT")
+        output: str
+        @cli.Command(help: "Write each word as two bytes, little-endian")
+        words: bool
+    }
+    @cli.Command(help: "Print the words of a file")
+    Dump {
+        @cli.Command(positional: true, value_name: "IMAGE")
+        image: str
+        @cli.Command(positional: true, value_name: "NAME")
+        name: str
+    }
+    @cli.Command(help: "Translate a program and put it into an image")
+    Install {
+        @cli.Command(positional: true, value_name: "IMAGE")
+        image: str
+        @cli.Command(positional: true, value_name: "NAME")
+        name: str
+        @cli.Command(positional: true, value_name: "SOURCE")
+        source: str
+    }
+    @cli.Command(help: "Print an installed program as assembly")
+    Dis {
+        @cli.Command(positional: true, value_name: "IMAGE")
+        image: str
+        @cli.Command(positional: true, value_name: "NAME")
+        name: str
+    }
+}
+
+@derive(cli.Command)
+@cli.Command(
+    about: "An imaginary 16-bit computer with an assembler, a small language, an operating system and a debugger"
+    after_help: "Programs are assembly (.ff), Wick (.wick) or memory images (.hex).\nStatus: 0 halted, 1 machine fault, 2 refused input, 3 out of cycles, 4 every task waits."
+)
+pub enum Command {
+    @cli.Command(help: "Run a program on the bare machine")
+    Run {
+        @cli.Command(positional: true, value_name: "FILE")
+        file: str
+        @cli.Command(short: "c", default: "100000", value_name: "N", help: "Stop after this many cycles")
+        cycles: Cycles
+        @cli.Command(value_name: "TEXT", help: "Bytes that wait at the serial port")
+        input: Option<str>
+    }
+    @cli.Command(help: "Run hexadecimal words from address 0")
+    Hex {
+        @cli.Command(positional: true, value_name: "WORD")
+        words: Vec<Word>
+        @cli.Command(short: "c", default: "100000", value_name: "N", help: "Stop after this many cycles")
+        cycles: Cycles
+    }
+    @cli.Command(help: "Run up to four programs under the guest kernel")
+    Os {
+        @cli.Command(positional: true, value_name: "FILE")
+        files: Vec<str>
+        @cli.Command(short: "c", default: "100000", value_name: "N", help: "Stop after this many cycles")
+        cycles: Cycles
+        @cli.Command(short: "q", default: "32", value_name: "N", help: "Instructions of a task before the next one runs")
+        quantum: u16
+        @cli.Command(value_name: "TEXT", help: "Bytes that wait at the serial port")
+        input: Option<str>
+        bench: Bench
+    }
+    @cli.Command(help: "Give commands to the guest shell, or type them")
+    Shell {
+        @cli.Command(positional: true, value_name: "COMMAND")
+        commands: Vec<str>
+        bench: Bench
+    }
+    @cli.Command(help: "Record the pins of a bare program as a VCD waveform")
+    Wave {
+        @cli.Command(positional: true, value_name: "FILE")
+        file: str
+        @cli.Command(short: "c", default: "4096", value_name: "N", help: "Record this many cycles, 4096 at most")
+        cycles: Cycles
+        @cli.Command(value_name: "TEXT", help: "Bytes that wait at the serial port")
+        input: Option<str>
+    }
+    @cli.Command(help: "Debug a bare program, with commands or line by line")
+    Debug {
+        @cli.Command(positional: true, value_name: "FILE")
+        file: str
+        @cli.Command(positional: true, value_name: "COMMAND")
+        commands: Vec<str>
+        @cli.Command(short: "i", help: "Read more commands from standard input after those given")
+        interactive: bool
+    }
+    @cli.Command(help: "Debug programs under the kernel: debug-os FILE... -- COMMAND...")
+    DebugOs {
+        @cli.Command(positional: true, value_name: "FILE")
+        operands: Vec<cli.RawOperand>
+        @cli.Command(short: "q", default: "32", value_name: "N", help: "Instructions of a task before the next one runs")
+        quantum: u16
+        @cli.Command(value_name: "TEXT", help: "Bytes that wait at the serial port")
+        input: Option<str>
+        bench: Bench
+        session: Session
+    }
+    @cli.Command(help: "Debug the guest shell and what it starts")
+    DebugShell {
+        @cli.Command(positional: true, value_name: "COMMAND")
+        commands: Vec<str>
+        bench: Bench
+        session: Session
+    }
+    @cli.Command(help: "Make, check and fill disk images")
+    Disk { command: DiskCommand }
+    @cli.Command(help: "Print the words of a program")
+    Asm {
+        @cli.Command(positional: true, value_name: "FILE")
+        file: str
+    }
+    @cli.Command(help: "Print a program with addresses, words and source lines")
+    List {
+        @cli.Command(positional: true, value_name: "FILE")
+        file: str
+    }
+    @cli.Command(help: "Print hexadecimal words as assembly")
+    Dis {
+        @cli.Command(positional: true, value_name: "WORD")
+        words: Vec<Word>
+    }
+    @cli.Command(help: "Print the assembly that Wick makes of a program")
+    Compile {
+        @cli.Command(positional: true, value_name: "FILE")
+        file: str
+    }
+    @cli.Command(help: "Check a Wick program and show how much of its page it takes")
+    Check {
+        @cli.Command(positional: true, value_name: "FILE")
+        file: str
+    }
+    @cli.Command(help: "Print the memory image that boots programs under the kernel")
+    Pack {
+        @cli.Command(positional: true, value_name: "FILE")
+        files: Vec<str>
+        @cli.Command(short: "q", default: "32", value_name: "N", help: "Instructions of a task before the next one runs")
+        quantum: u16
+    }
+    @cli.Command(help: "Print the assembly of the kernel, the shell or its tools")
+    Guest {
+        @cli.Command(positional: true, value_name: "PROGRAM")
+        program: Guest
+    }
+}

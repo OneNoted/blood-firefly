@@ -1,0 +1,198 @@
+namespace debug
+
+test "a breakpoint stops before its instruction and lets it run once" {
+    let s = bare("li r0, 3\nloop: addi r0, -1\nbne loop\nhalt")?
+    assert s.script(["break loop", "go 50"])?.starts_with("break cycle=1 pc=0002 line=2") && s.machine.cpu.r[0] == 3
+    assert s.script(["mark", "go"])?.starts_with("break cycle=3")
+    assert s.script(["restore", "go"])?.starts_with("break cycle=3") && s.machine.cpu.r[0] == 2
+    assert s.script(["clear", "go"])?.starts_with("halt cycle=8")
+}
+
+test "a watch sees changes, and a mark brings memory, serial and processor back" {
+    let s = bare("lda r1, 0xff01\nsta r1, cell\nsta r1, 0xff01\nhalt\ncell: .word 0")?
+    assert s.script(["feed Hi", "mark", "watch cell", "go"])?.starts_with("watch 0007 0000 -> 0048")
+    assert s.say("mem cell 1")? == "0007  0048"
+    assert s.script(["go", "uart"])? == "H" && s.script(["restore", "uart"])? == ""
+    assert s.machine.ram.at(7) == 0 && s.say("mem 0xff01 2")? == "ff01  0048 0002" && s.machine.cycles == 0
+    assert s.script(["watch 0xff01", "go"])?.starts_with("watch ff01 0048 -> 0069") && s.machine.cycles == 1
+}
+
+test "a trace decodes the words that are in memory now" {
+    let s = bare("li r0, 0xffff\nsta r0, here\nhere: nop\nhalt")?
+    let text = s.say("trace 4")?
+    assert text.contains("pc=0004 line=3 changed .word 0xffff") && text.contains("illegal ffff cycle=2 pc=0004")
+    assert s.machine.cpu.pc == 4 && s.say("regs")?.contains("r0=ffff")
+}
+
+test "interrupts and idle cycles do not trip a breakpoint" {
+    let s = bare("ei\nwait\nhalt\nhandler: halt")?
+    s.machine.timer.vector = 3
+    s.machine.timer.period = 4
+    s.machine.timer.count = 4
+    let trace = s.script(["break 2", "trace 8"])?
+    assert trace.contains("cycle=2 pc=0002 waiting") && trace.contains("cycle=4 pc=0002 interrupt")
+    assert s.machine.status == .Halted && s.machine.cycles == 6
+}
+
+test "commands that make no sense change nothing" {
+    let s = bare("halt")?
+    for command in [
+        "break 4096", "break nope", "go -1", "go 0", "watch 0x2000", "mem 0 33", "mem 4095 2", "trace 65", "restore", "go 2 3"
+        "step now", "bogus", "vcd 0", "vcd 4097", "vcd 1.5", "past 4", "back", "catch call", "tasks", "regs 1", "block 16"
+        "signal ", "signal 8", "",
+    ] {
+        assert s.refusal(command) != ""
+    }
+    assert s.machine.cycles == 0
+}
+
+test "a breakpoint, a watch and a dump name the task they mean" {
+    let module = assembled("li r0, 42\nstore: sta r0, value\nsvc 0\nvalue: .word 0")?
+    let s = system([module.clone(), module], 8)?
+    assert s.script(["break 2:store", "go"])?.contains("pid=2 line=2 sta r0")
+    assert s.say("mem 1:value 1")? == "0805  002a" && s.say("mem 2:value 1")? == "0a05  0000"
+    assert s.say("regs 2")?.contains("pc=0002 flags=0000 r0=002a") && s.say("regs 1")?.contains("pc=0005 flags=0000 r0=002a")
+    assert s.say("tasks")?.contains("pid=2 running")
+    assert s.script(["watch 2:value", "go"])?.starts_with("watch 0a05 0000 -> 002a")
+}
+
+test "traps stop as the kernel takes over" {
+    let s = system([assembled("nop\nli r0, 42\nsvc 4\nhalt")?], 1)?
+    assert s.script(["catch timer", "go"])?.starts_with("timer pid=1 pc=0001")
+    assert s.script(["catch call", "go"])?.starts_with("call 4 pid=1 pc=0004") && s.say("regs 1")?.contains("r0=002a")
+    assert s.script(["catch fault", "go"])?.starts_with("fault 2 pid=1 pc=0004")
+    assert s.script(["clear", "go", "tasks"])?.starts_with("pid=1 fault")
+}
+
+test "a filter takes one service or one fault" {
+    let s = system([assembled("svc 4\nsvc 5\nsvc 0")?], 1)?
+    assert s.say("catch call 5")? == "catch call 5"
+    for command in ["catch call 256", "catch fault 6", "catch fault 0", "catch timer 1", "catch all 4", "catch call -1"] {
+        assert s.refusal(command) != ""
+    }
+    assert s.say("go")?.starts_with("call 5 pid=1 ")
+    let fault = system([assembled("halt")?, assembled("sta r0, 512")?], 4)?
+    assert fault.script(["catch fault 5", "go"])?.starts_with("fault 5 pid=2 ")
+}
+
+test "addresses outside a task are refused" {
+    let s = system([assembled("svc 0")?], 4)?
+    for command in ["watch 1:512", "break 2:0", "regs 0", "regs 2", "mem 1:511 2", "watch 1:-1", "break 1:0xff00", "catch bad"] {
+        assert s.refusal(command) != ""
+    }
+    assert s.machine.cycles == 0 && s.say("mem 1:511 1")? == "09ff  0000"
+}
+
+test "the guest shell can be followed from a task into the kernel" {
+    let s = system([Module { image: image.clone() } for image in os.shell_programs()], 32)?
+    assert s.script(["line sum 2 3", "break 1:sum", "go"])?.contains("pid=1")
+    assert s.script(["break exit", "go"])?.contains("line=") && s.say("uart")? == "5\n"
+}
+
+test "a transfer watch stops on every byte, also on equal ones" {
+    let s = bare("lda r0, 0xff01\nlda r1, 0xff01\nsta r0, 0xff01\nsta r1, 0xff01\nhalt")?
+    assert s.script(["feed AA", "watch read 0xff01", "go"])?.starts_with("read ff01 = 0041 from=0000 cycle=1 ")
+    assert s.machine.serial.waiting() == 1
+    let second = s.script(["mark", "go"])?
+    assert second.starts_with("read ff01 = 0041 from=0002 cycle=2 ") && s.script(["restore", "go"])? == second
+    assert s.script(["watch write 0xff01", "go"])?.starts_with("write ff01 = 0041 from=0004 cycle=3 ")
+    assert s.say("go")?.starts_with("write ff01 = 0041 from=0006 cycle=4 ") && s.say("go")?.starts_with("halt cycle=5 ")
+}
+
+test "a transfer of a task has a logical and a physical address" {
+    let s = system([assembled("li r0, 0xabcd\npush r0\npop r1\nsvc 0")?], 16)?
+    assert s.script(["watch access 1:511", "go"])?.starts_with("write 09ff = abcd from=0002 logical=01ff ")
+    assert s.say("go")?.starts_with("read 09ff = abcd from=0003 logical=01ff ") && s.machine.cpu.r[1] == 0xabcd
+}
+
+test "fetches, refused stores and stalled reads are no transfers" {
+    let s = bare("nop\nli r0, 0\nsta r0, 0xff20\nhalt")?
+    assert s.script(["watch read 0", "go"])?.starts_with("halt ")
+    let user = system([assembled("sta r0, 0xff01")?], 8)?
+    assert user.script(["watch write 0xff01", "go"])?.starts_with("halt ") && result(user, 1) == 5
+    let input = bare("lda r0, 0xff01\nhalt")?
+    assert input.script(["attach", "watch read 0xff01", "go"])?.starts_with("input cycle=0 ")
+    assert input.script(["feed a", "go"])?.starts_with("read ff01 = 0061 from=0000 ")
+}
+
+test "a write of the same value is a transfer but no change" {
+    let s = bare("sta r0, 111\nli r0, 42\nsta r0, 111\nhalt")?
+    assert s.script(["watch write 111", "go"])?.starts_with("write 006f = 0000 from=0000 ")
+    assert s.script(["watch 111", "go"])?.starts_with("watch 006f 0000 -> 002a ")
+}
+
+test "input can be attached, marked and ended" {
+    let s = bare("lda r0, 0xff01\nhalt")?
+    assert s.say("help")?.contains("finish PID") && s.script(["attach", "go"])?.starts_with("input")
+    let _ = s.script(["mark", "feed X", "go"])?
+    assert s.machine.cpu.r[0] == 'X' && s.script(["restore", "eof", "go"])?.starts_with("halt") && s.machine.cpu.r[0] == 0xffff
+}
+
+test "a waveform starts at zero wherever the machine is" {
+    let s = bare("li r0, 1\nsta r0, 100\nhere: sta r0, 0xff31\nnop\nnop\nnop\nhalt")?
+    let text = s.script(["break here", "go", "mark", "vcd 12"])?
+    for part in ["$$var wire 16 k pc $$end", "$$var wire 2 A bus_kind $$end", "b00 A\n", "b10 A\nb1111111100110001 B", "b011 r\n"] {
+        assert text.contains(part)
+    }
+    assert text.starts_with("$$timescale 1 ns $$end") && text.ends_with("#6")
+    assert s.machine.cycles == 7 && s.spent == 7 && s.machine.drive.reads == 1
+    assert s.script(["restore", "vcd 5"])? == text && s.spent == 12
+    s.spent = BUDGET - 10
+    assert s.refusal("vcd 11") != "" && s.machine.cycles == 7
+}
+
+test "a profile accounts for every cycle and ranks the busiest addresses" {
+    let s = bare("li r0, 4\nloop: addi r0, -1\nbne loop\nhalt")?
+    let text = s.say("profile 100")?
+    assert text.starts_with("cycles=10 retired=10 idle=0 irq=0 preempt=0 faults=0\nsupervisor=10 handler=0 user=0 covered=4")
+    assert text.contains("hot 0002 hits=4 line=2\nhot 0003 hits=4 line=3\nhot 0000 hits=1 line=1")
+    assert text.ends_with("halt cycle=10 pc=0005 stopped") && s.spent == 10
+    assert s.say("profile 10")?.starts_with("cycles=0 retired=0 ")
+}
+
+test "a profile tells memory from devices and handlers from waiting" {
+    let s = bare("ei\nwait\nhalt\npush r0\npop r1\nlda r2, 0xff01\nsta r2, 0xff01\nhalt")?
+    s.machine.timer.vector = 3
+    s.machine.timer.period = 6
+    s.machine.timer.count = 6
+    let text = s.script(["feed A", "profile 30"])?
+    assert text.starts_with("cycles=12 retired=7 idle=4 irq=1 preempt=0 faults=0\nsupervisor=2 handler=5 user=0")
+    assert text.contains("ram_read=1 ram_write=1 io_read=1 io_write=1") && s.say("uart")? == "A"
+    let crashed = bare("nop\n.word 0xffff")?
+    assert crashed.say("profile 6")?.starts_with("cycles=1 retired=1") && crashed.say("where")?.contains("stopped")
+    let stalled = bare("lda r0, 0xff01\nhalt")?
+    assert stalled.script(["attach", "profile 6"])?.contains("cycles=0 ")
+}
+
+test "a profile follows children and does not disturb the run" {
+    let child = "nop\nnop\nnop\nsta r0, 512"
+    let parent = "li r0, child\nli r1, end-child\nli r2, 41\nsvc 18\nsvc 19\nsvc 0\nchild:\n$child\nend:"
+    let s = system([assembled(parent)?], 2)?
+    let plain = s.machine.clone()
+    plain.run(8000)
+    let text = s.say("profile 8000")?
+    assert text.contains("faults=1\n") && text.contains("svc 0=1 18=1 19=1")
+    assert text.contains("pid=1 retired=6 calls=3") && text.contains("pid=2 retired=3 calls=0")
+    assert s.machine.report() == plain.report() && os.task_table(s.machine) == os.task_table(plain)
+}
+
+test "a profile can be repeated from a mark" {
+    let s = bare("li r0, 2\nloop: addi r0, -1\nbne loop\nhalt")?
+    let first = s.script(["break loop", "go", "mark", "profile 2"])?
+    assert first.starts_with("cycles=2 retired=2 ") && first.contains("limit cycle=3 pc=0002 line=2")
+    assert s.say("go")?.starts_with("break cycle=3") && s.script(["restore", "profile 2"])? == first && s.spent == 5
+    assert s.refusal("profile 100000") != "" && s.machine.cycles == 3
+}
+
+test "a signal can change in the middle of a conversion and be replayed" {
+    let s = bare("bra 0")?
+    let _ = s.say("signal 3:128,0")?
+    s.machine.analog.adc.channel = .External
+    s.machine.analog.adc.interval = 5
+    s.machine.analog.adc.burst = .Samples(3)
+    let _ = s.script(["step", "mark", "signal 1:9", "go 13"])?
+    assert s.machine.analog.adc.queue == [128, 9, 9]
+    let trace = s.script(["restore", "vcd 13"])?
+    assert trace.contains("pwm_pin") && trace.contains("adc_held") && s.say("analog")?.ends_with("fifo 128 85 43")
+    assert s.script(["restore", "vcd 13"])? == trace
+}

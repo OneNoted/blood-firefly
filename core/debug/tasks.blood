@@ -1,0 +1,118 @@
+namespace debug
+
+@derive(Copy, Eq)
+pub struct Tenant {
+    pub number: u64 = 0
+    pub born: u64 = 0
+    pub file: Option<u64> = .None
+}
+
+@derive(Copy, Eq)
+pub struct Windows { pub tenants: [Tenant; 4] = [Tenant {}; 4] }
+
+pub struct AppFile {
+    pub name: str
+    pub module: Module
+}
+
+@derive(Copy)
+pub struct Hooks {
+    pub scheduler: u16
+    publish: u16
+    key: u16
+    buffer: u16
+}
+
+pub fn Hooks.of(kernel: asm.Image) -> Hooks {
+    let at = [(kernel.symbols.get(name) ?? 0).to_u16() for name in ["schedule", "publish_child", "KEY", "BUFFER"]]
+    Hooks { scheduler: at[0], publish: at[1], key: at[2], buffer: at[3] }
+}
+
+pub fn Windows.of(w: Windows, pid: u16) -> Tenant { w.tenants[(pid - 1).to_u64()] }
+
+pub fn Session.has_tasks(s: Session) -> bool { s.hooks.is_some() }
+
+pub fn Session.require_tasks(s: Session) fails { Error } {
+    if !s.has_tasks() { fail bad("this command needs a session with tasks") }
+}
+
+pub fn Session.register(mut s: Session, name: str, move module: Module) fails { Error } {
+    if !s.has_tasks() || s.spent > 0 { fail bad("load symbols before OS execution") }
+    let installed = os.read_program(s.machine.drive, name) catch { e => fail bad("$e") }
+    let words = module.image.words()
+    if installed.len() != words.len() { fail bad("image length does not match $name") }
+    for i in 0..words.len() {
+        if installed[i] != words[i] { fail bad("word $i does not match $name") }
+    }
+    if (s.files.any { file => file.name == name }) { fail bad("duplicate symbols for $name") }
+    s.files.push(AppFile { name: name.clone(), module })
+}
+
+pub fn Session.tick(mut s: Session) -> Option<board.Cycle> {
+    let cycle = s.machine.step()?
+    let is_launch = s.observe_launch(cycle)
+    s.keep(cycle, is_launch)
+    .Some(cycle)
+}
+
+priv fn Session.observe_launch(mut s: Session, cycle: board.Cycle) -> bool {
+    let .Some(transfer) = cycle.transfer else { return false }
+    let is_ready = transfer.direction == .Write && transfer.value == os.TaskState.Ready.index()
+    let .Some(hooks) = s.hooks else { return false }
+    if !is_ready || cycle.pc != hooks.publish || cycle.mode != .Supervisor { return false }
+    let .Some(pid) = os.owner(transfer.physical - 16) else { return false }
+    let file = s.launched_file(hooks, pid)
+    s.launches += 1
+    s.windows.tenants[(pid - 1).to_u64()] = Tenant { number: s.launches, born: s.machine.cycles, file }
+    true
+}
+
+priv fn Session.launched_file(s: Session, hooks: Hooks, pid: u16) -> Option<u64> {
+    let ram = s.machine.ram
+    let parent = os.owner(s.machine.cpu.r[5])?
+    if ram.at(os.record(parent) + 13) != os.Service.Launch.index() { return .None }
+    let base = os.window(pid)
+    let name = [word.to_u8() for word in ram.block(hooks.key, volume.NAME_WORDS) if word != 0]
+    s.files.find_index { file =>
+        let words = file.module.image.words()
+        let size = file.module.image.size()
+        file.name == (std.text.from_utf8(name) ?? "") && ram.at(hooks.buffer) == base + size && ram.block(base, size).to_vec() == words
+    }
+}
+
+pub fn Session.running(s: Session) -> Option<u16> { if s.has_tasks() { os.running(s.machine) } else { .None } }
+
+pub fn Session.module(s: Session, pid: Option<u16>) -> Option<view Module> from { s } {
+    let .Some(pid) = pid else { return .Some(s.main) }
+    if pid <= s.programs.len() { return .Some(s.programs[(pid - 1).to_u64()]) }
+    .Some(s.files[s.windows.of(pid).file?].module)
+}
+
+pub fn Session.require_task(s: Session, pid: u16) -> u16 fails { Error } {
+    s.require_tasks()?
+    let state = os.Task.of(s.machine, pid).state
+    let is_known = pid <= s.machine.ram.at(os.TASK_COUNT) && state != .Reaped && (state != .Boot || pid <= s.programs.len())
+    if !is_known { fail bad("unknown task $pid") }
+    pid
+}
+
+pub fn Session.task_core(s: Session, pid: u16) -> board.Core {
+    if s.running() == .Some(pid) { s.machine.cpu } else { board.Core.restore(s.machine.ram, os.record(pid)) }
+}
+
+pub fn Session.modules(s: Session) -> str fails { Error } {
+    s.require_tasks()?
+    if s.files.is_empty() { return "no file symbols" }
+    let rows: Vec<str> = []
+    for i in 0..s.files.len() {
+        let file = s.files[i]
+        let before = rows.len()
+        for pid in 1..=os.MAX_TASKS {
+            let tenant = s.windows.of(pid)
+            if tenant.file != .Some(i) || os.Task.of(s.machine, pid).state is .Boot | .Reaped { continue }
+            rows.push("${file.name} pid=$pid loaded=${tenant.born}")
+        }
+        if rows.len() == before { rows.push("${file.name} waiting words=${file.module.image.size()}") }
+    }
+    std.text.join(rows, "\n")
+}

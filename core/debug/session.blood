@@ -1,0 +1,185 @@
+namespace debug
+
+pub struct Module {
+    pub image: asm.Image
+    pub map: wick.SourceMap = wick.SourceMap {}
+}
+
+pub struct Watch {
+    mode: WatchMode
+    place: Place
+}
+
+priv struct Mark {
+    machine: board.Machine
+    windows: Windows
+    skips_break: bool
+}
+
+pub struct Session {
+    pub machine: board.Machine
+    pub spent: u64 = 0
+    pub main: Module
+    pub programs: Vec<Module> = []
+    pub files: Vec<AppFile> = []
+    pub hooks: Option<Hooks> = .None
+    pub launches: u64 = 0
+    pub windows: Windows = Windows {}
+    breakpoint: Option<Place> = .None
+    watch: Option<Watch> = .None
+    catches: Option<TrapFilter> = .None
+    skips_break: bool = false
+    mark: Option<Mark> = .None
+    pub segments: Vec<Segment> = []
+}
+
+pub fn Module.of(program: wick.Program) -> Module { Module { image: program.image.clone(), map: program.map.clone() } }
+
+pub fn Session.bare(move main: Module) -> Session fails { board.BadImage } {
+    Session { machine: board.Machine.boot(main.image.words())?, main }
+}
+
+pub fn Session.boot(move programs: Vec<Module>, quantum: u16) -> Session fails { os.Error } {
+    let kernel = os.kernel()
+    let machine = os.start(kernel, [program.image.clone() for program in programs], quantum)?
+    Session { machine, hooks: .Some(Hooks.of(kernel)), main: Module { image: kernel }, programs }
+}
+
+pub fn Session.run(mut s: Session, command: Command) -> str fails { Error } {
+    match command {
+        .Help => HELP,
+        .Where => s.position(),
+        .Step => s.advance(1, .Step)?,
+        .Go(cycles) => s.advance(cycles, .Go)?,
+        .Trace(cycles) => s.advance(cycles, .Trace)?,
+        .Travel { reach, pid, cycles } => {
+            let journey = s.journey(reach, pid)?
+            s.advance(cycles, .Travel(journey))?
+        },
+        .Mark => {
+            s.mark = .Some(Mark { machine: s.machine.clone(), windows: s.windows, skips_break: s.skips_break })
+            "saved ${s.position()}"
+        },
+        .Restore => s.restore()?,
+        .Clear => {
+            s.breakpoint = .None
+            s.watch = .None
+            s.catches = .None
+            s.skips_break = false
+            "cleared"
+        },
+        .Break(address) => {
+            let place = s.resolve(address, 1)?
+            if place.physical >= isa.RAM_WORDS { fail bad("breakpoint outside RAM") }
+            s.break_at(place)
+            "break ${isa.hex(place.physical)}"
+        },
+        .BreakFile { name, spot } => {
+            let place = s.file_place(name, spot)?
+            s.break_at(place)
+            "break-file $name ${isa.hex(place.logical)}"
+        },
+        .Watch { mode, address } => s.watch_for(mode, s.resolve(address, 1)?)?,
+        .Catch(filter) => {
+            s.require_tasks()?
+            s.catches = .Some(filter)
+            "catch $filter"
+        },
+        .Record => {
+            if s.segments.is_empty() { s.anchor() }
+            s.history()
+        },
+        .StopRecording => {
+            s.segments = []
+            s.history()
+        },
+        .History => s.history(),
+        .Past(count) => s.past(count)?,
+        .Back(count) => {
+            if count > s.machine.cycles { fail bad("cannot go before cycle zero") }
+            s.rewind(s.machine.cycles - count, "back")?
+        },
+        .Rewind(cycle) => s.rewind(cycle, "rewind")?,
+        .Last(query) => s.last(query)?,
+        .Previous(pid) => s.rewind(s.previous_visit(pid)?, "previous")?,
+        .Profile(cycles) => s.profile(cycles)?,
+        .Waveform(cycles) => s.waveform(cycles)?,
+        .Registers(pid) => match pid { .Some(pid) => s.task_core(s.require_task(pid)?).describe(), .None => s.machine.cpu.describe() },
+        .Memory { address, count } => {
+            let start = s.resolve(address, count)?.physical
+            let words = [s.peek(start + i)? for i in 0..count]
+            "${isa.hex(start)}  ${asm.format_words(words)}"
+        },
+        .Tasks => {
+            s.require_tasks()?
+            os.task_table(s.machine)
+        },
+        .Modules => s.modules()?,
+        .Drive => s.machine.drive.status(),
+        .Block(sector) => s.machine.drive.dump_sector(sector),
+        .Panel => s.machine.panel(),
+        .Serial => s.machine.serial.text(),
+        .Plotter => s.machine.plotter.status(),
+        .Paper => s.machine.plotter.sheet(),
+        .Bitmap => s.machine.plotter.bitmap(),
+        .Analog => s.machine.analog.status(),
+        .Signal(signal) => {
+            s.machine.play(signal)
+            s.input_changed()
+            "signal ${signal.points.len()} points every ${signal.interval} cycles"
+        },
+        .Attach => {
+            s.machine.attach_input()
+            s.input_changed()
+            "attached"
+        },
+        .Disconnect => {
+            s.machine.end_input()
+            s.input_changed()
+            "disconnected"
+        },
+        .Feed(text) => {
+            s.machine.feed(text) catch { _ => fail bad("serial receive full") }
+            s.input_changed()
+            "input ${text.len()} bytes"
+        },
+        .Source { pid, line } => s.source(pid, line)?,
+        .Locals { pid, depth } => s.locals(pid, depth)?,
+        .Stack(pid) => s.stack(pid)?,
+        .Buffers(pid) => s.buffers(pid)?,
+        .Buffer { pid, name, index, count } => s.buffer(pid, name, index, count)?,
+    }
+}
+
+priv fn Session.break_at(mut s: Session, place: Place) {
+    s.breakpoint = .Some(place)
+    s.skips_break = false
+}
+
+priv fn Session.restore(mut s: Session) -> str fails { Error } {
+    let .Some(mark) = s.mark else { fail bad("no checkpoint") }
+    s.machine = mark.machine.clone()
+    s.windows = mark.windows
+    s.skips_break = mark.skips_break
+    if !s.segments.is_empty() {
+        s.segments = []
+        s.anchor()
+    }
+    "restored ${s.position()}"
+}
+
+pub fn Session.peek(s: Session, address: u16) -> u16 fails { Error } {
+    s.machine.peek(address) ?? fail bad("read at ${isa.hex(address)}")
+}
+
+priv fn Session.watch_for(mut s: Session, mode: WatchMode, place: Place) -> str fails { Error } {
+    let now = s.peek(place.physical)?
+    s.watch = .Some(Watch { mode, place })
+    let at = isa.hex(place.physical)
+    match mode {
+        .Change => "watch $at = ${isa.hex(now)}",
+        .Read => "watch read $at",
+        .Write => "watch write $at",
+        .Access => "watch access $at",
+    }
+}

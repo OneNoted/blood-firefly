@@ -1,0 +1,69 @@
+namespace firefly
+
+priv fn encoding(words: bool) -> os.Encoding { if words { .Words } else { .Bytes } }
+
+priv fn describe(media: board.Memory) -> str fails { Failure } {
+    (volume.Catalog.read(media) catch { damage => fail refused("$damage") }).describe()
+}
+
+priv fn guest_failure(path: str, error: os.Error) -> Failure {
+    if error is .Damaged(_) { about(path, "$error") } else { refused("$error") }
+}
+
+priv fn update(path: str, before: board.Drive, after: board.Drive) needs { std.sys.Fs } fails { Failure } {
+    Media { path: path.clone(), is_protected: false, drive: before.clone() }.save(after)?
+}
+
+pub fn DiskCommand.run(command: DiskCommand) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    match command {
+        .New { image } => {
+            let media = volume.format()
+            create(image, volume.encode(media))?
+            say(describe(media)?)?
+        },
+        .Check { image } => {
+            let drive = read_drive(image)?
+            let listing = describe(drive.media) catch { e => fail about(image, e.message) }
+            say(listing)?
+        },
+        .Recover { image, output } => {
+            let damaged = read_drive(image)?
+            let media = volume.recover(damaged.media) catch { damage => fail about(image, "$damage") }
+            create(output, volume.encode(media))?
+            say(describe(media)?)?
+        },
+        .Import { image, name, source, words, replace } => {
+            let limit = volume.FILE_WORDS.to_u64() * (if words { 2 } else { 1 })
+            let bytes = read(source, limit)?
+            let payload = os.decode_payload(bytes, encoding(words)) catch { e => fail about(source, "$e") }
+            let before = read_drive(image)?
+            let after = os.import_file(before, name, payload, replace) catch { e => fail guest_failure(image, e) }
+            update(image, before, after)?
+            say("imported $name words=${payload.len()}")?
+        },
+        .Export { image, name, output, words } => {
+            let drive = read_drive(image)?
+            let payload = os.export_file(drive, name) catch { e => fail guest_failure(image, e) }
+            let bytes = os.encode_payload(payload, encoding(words)) catch { e => fail refused("$e") }
+            create(output, bytes)?
+            say("exported $name words=${payload.len()}")?
+        },
+        .Dump { image, name } => {
+            let drive = read_drive(image)?
+            let payload = os.export_file(drive, name) catch { e => fail guest_failure(image, e) }
+            say(os.dump(name, payload))?
+        },
+        .Install { image, name, source } => {
+            let program = read_image(source)?
+            let before = read_drive(image)?
+            let after = os.install(before, name, program.words()) catch { e => fail guest_failure(image, e) }
+            update(image, before, after)?
+            say("installed $name words=${program.size()}")?
+        },
+        .Dis { image, name } => {
+            let drive = read_drive(image)?
+            let words = os.read_program(drive, name) catch { e => fail guest_failure(image, e) }
+            say(asm.disassemble(words))?
+        },
+    }
+}

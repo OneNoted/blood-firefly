@@ -1,0 +1,121 @@
+namespace firefly
+
+pub const FAULT: u8 = 1
+pub const REFUSED: u8 = 2
+priv const MAX_SOURCE: u64 = 0x10000
+
+pub struct Failure {
+    pub message: str
+    pub status: u8 = REFUSED
+}
+
+pub enum Program { Assembly(asm.Image), Wick(wick.Program), Image(Vec<u16>) }
+
+pub struct Media {
+    pub path: str
+    pub is_protected: bool
+    pub drive: board.Drive
+}
+
+pub fn refused(move message: str) -> Failure { Failure { message } }
+
+pub fn about(path: str, message: str) -> Failure { refused("$path: $message") }
+
+pub fn io_failure(error: std.sys.IoError) -> Failure { refused("$error") }
+
+priv fn show_io(path: str, error: std.sys.IoError) -> Failure { about(path, "${error.kind}") }
+
+pub fn say(text: str) needs { std.sys.Stdio } fails { Failure } {
+    std.sys.Stdio.write_out("$text\n") catch { e => fail io_failure(e) }
+}
+
+pub fn read(path: str, limit: u64) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, limit) catch {
+        std.sys.IoError { kind: .Invalid, .. } => fail about(path, "expected a regular file of at most $limit bytes"),
+        e => fail show_io(path, e),
+    }
+    bytes.into_vec()
+}
+
+pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { Failure } {
+    let bytes = read(path, MAX_SOURCE)?
+    let text = std.text.from_utf8(bytes) catch { std.Malformed { at } => fail about(path, "invalid UTF-8 at byte $at") }
+    std.text.strip_prefix(text, "\u{feff}") ?? text
+}
+
+pub fn read_program(path: str) -> Program needs { std.sys.Fs } fails { Failure } {
+    let text = read_text(path)?
+    if path.ends_with(".wick") { return .Wick(wick.compile(text) catch { e => fail about(path, "$e") }) }
+    if path.ends_with(".hex") { return .Image(asm.parse_words(text) catch { e => fail about(path, "$e") }) }
+    .Assembly(asm.assemble(text) catch { e => fail about(path, "$e") })
+}
+
+pub fn read_wick(path: str) -> wick.Program needs { std.sys.Fs } fails { Failure } {
+    if read_program(path)? is .Wick(program) { program } else { fail about(path, "expected a Wick program (.wick)") }
+}
+
+pub fn read_image(path: str) -> asm.Image needs { std.sys.Fs } fails { Failure } {
+    match read_program(path)? {
+        .Assembly(image) => image,
+        .Wick(program) => program.image,
+        .Image(_) => fail about(path, "expected a program with source, not a memory image"),
+    }
+}
+
+pub fn read_bare(path: str) -> asm.Image needs { std.sys.Fs } fails { Failure } {
+    match read_program(path)? {
+        .Assembly(image) => image,
+        .Image(words) => asm.Image.of(words),
+        .Wick(_) => fail about(path, "Wick programs need the kernel, use os or debug-os"),
+    }
+}
+
+pub fn read_module(path: str) -> debug.Module needs { std.sys.Fs } fails { Failure } {
+    match read_program(path)? {
+        .Wick(program) => debug.Module.of(program),
+        .Assembly(image) => debug.Module { image },
+        .Image(words) => debug.Module { image: asm.Image.of(words) },
+    }
+}
+
+pub fn read_drive(path: str) -> board.Drive needs { std.sys.Fs } fails { Failure } {
+    let bytes = read(path, volume.DISK_BYTES)?
+    let media = volume.decode(bytes) catch { damage => fail about(path, "$damage") }
+    board.Drive { media }
+}
+
+pub fn create(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Failure } {
+    try {
+        let file = std.sys.Fs.open(path, .CreateNew)?
+        defer std.sys.Fs.close_quiet(move file)
+        std.sys.Fs.write_all(file, bytes)?
+    } catch { e => fail show_io(path, e) }
+}
+
+pub fn Bench.media(bench: Bench) -> Option<Media> needs { std.sys.Fs } fails { Failure } {
+    let (path, is_protected): (str, bool) = match (bench.disk, bench.ro) {
+        (.Some(path), _) => (path.clone(), false),
+        (.None, .Some(path)) => (path.clone(), true),
+        (.None, .None) => return .None,
+    }
+    let drive = read_drive(path)?
+    let _ = volume.Catalog.read(drive.media) catch { damage => fail about(path, "$damage") }
+    drive.is_protected = is_protected
+    .Some(Media { path, is_protected, drive })
+}
+
+pub fn Bench.attach(bench: Bench, media: Option<Media>, mut m: board.Machine) {
+    if media is .Some(media) { m.drive = media.drive.restart() }
+    if bench.signal is .Some(wave) { m.play(wave.signal) }
+}
+
+pub fn Media.save(media: Media, drive: board.Drive) needs { std.sys.Fs } fails { Failure } {
+    if media.is_protected || drive.writes == 0 || drive.moving.is_some() { return }
+    let path = media.path
+    let _ = volume.Catalog.read(drive.media) catch { damage => fail about(path, "$damage") }
+    let lock = "$path.firefly-lock"
+    create(lock, [])?
+    defer { std.sys.Fs.remove(lock) catch { _ => {} } }
+    if read_drive(path)?.media != media.drive.media { fail about(path, "changed since boot, changes discarded") }
+    try { std.sys.Fs.write(std.sys.Fs.resolve(path)?, volume.encode(drive.media))? } catch { e => fail show_io(path, e) }
+}

@@ -56,6 +56,7 @@ pub struct Cycle {
     pub mode: Mode
     pub pc: u16
     pub word: u16
+    pub extension: u16
     pub event: Event
     pub transfer: Option<Transfer>
 }
@@ -94,6 +95,7 @@ pub fn Machine.step(mut m: Machine) -> Option<Cycle> {
     let mode = m.mode()
     let pc = m.cpu.pc
     let word = m.fetch(pc) ?? 0
+    let extension = m.fetch(pc.wrapping_add(1)) ?? 0
     let done = m.advance() catch {
         Refusal.Starved => {
             m.status = .NeedsInput
@@ -109,5 +111,7 @@ pub fn Machine.step(mut m: Machine) -> Option<Cycle> {
     m.cycles += 1
     m.timer.tick()
     m.drive.tick()
-    .Some(Cycle { mode, pc, word, event: done.event, transfer: done.transfer })
+    .Some(Cycle { mode, pc, word, extension, event: done.event, transfer: done.transfer })
 }
+
+pub fn Cycle.context(c: Cycle) -> u16 { if c.mode is .User { context, .. } { context } else { 0 } }

@@ -1,0 +1,109 @@
+namespace debug
+
+@derive(Copy, Eq)
+pub enum Owner { Machine, Task { pid: u16, number: u64 }, File(u64) }
+
+@derive(Copy, Eq)
+pub struct Place {
+    pub owner: Owner
+    pub logical: u16
+    pub physical: u16
+}
+
+@derive(Copy, Eq)
+pub enum Phase { Stopped, Input, Interrupt, Waiting, Fetch }
+
+pub fn phase(m: board.Machine) -> Phase {
+    if m.status == .NeedsInput { return .Input }
+    if m.status != .Running { return .Stopped }
+    if m.timer.is_pending && (m.user.is_some() || m.interrupts is .Enabled | .Waiting) { return .Interrupt }
+    if m.interrupts == .Waiting { .Waiting } else { .Fetch }
+}
+
+priv fn evaluate(text: str, symbols: Map<str, i64>) -> u16 fails { Error } {
+    asm.evaluate_word(text, symbols) catch { e => fail bad(e.message) }
+}
+
+pub fn Session.resolve(s: Session, address: Address, length: u16) -> Place fails { Error } {
+    match address {
+        .Machine(text) => {
+            let at = evaluate(text, s.main.image.symbols)?
+            if at.to_u32() + length.to_u32() > 0x10000 { fail bad("invalid memory range") }
+            Place { owner: .Machine, logical: at, physical: at }
+        },
+        .Task { pid, spot } => {
+            let _ = s.require_task(pid)?
+            let logical = match spot {
+                .Line(line) => s.source_module(pid)?.image.instruction_on(line) ?? fail bad("no instruction on line $line of PID $pid"),
+                .Element { buffer, index } => s.view(pid, buffer, index, length)?.0,
+                .Expression(text) => match s.module(.Some(pid)) {
+                    .Some(module) => evaluate(text, module.image.symbols)?,
+                    .None => evaluate(text, Map.new())?,
+                },
+            }
+            if logical >= os.PAGE || length > os.PAGE - logical { fail bad("outside task $pid") }
+            Place { owner: .Task { pid, number: s.windows.of(pid).number }, logical, physical: os.window(pid) + logical }
+        },
+    }
+}
+
+pub fn Session.file_place(s: Session, name: str, spot: Spot) -> Place fails { Error } {
+    s.require_tasks()?
+    let id = s.files.find_index({ file => file.name == name }) ?? fail bad("no registered image for $name")
+    let image = s.files[id].module.image
+    let pc = match spot {
+        .Line(line) => image.instruction_on(line) ?? fail bad("no instruction on line $line of $name"),
+        .Expression(text) => evaluate(text, image.symbols)?,
+        .Element { .. } => fail bad("expected an instruction in $name"),
+    }
+    if !image.is_code(pc) { fail bad("expected an instruction in $name") }
+    Place { owner: .File(id), logical: pc, physical: pc }
+}
+
+pub fn Session.is_alive(s: Session, owner: Owner) -> bool {
+    let .Task { pid, number } = owner else { return true }
+    if number == 0 { return true }
+    s.windows.of(pid).number == number && !(os.Task.of(s.machine, pid).state is .Boot | .Reaped)
+}
+
+pub fn Session.is_at(s: Session, place: Place) -> bool {
+    if s.machine.cpu.pc != place.logical || phase(s.machine) != .Fetch { return false }
+    match place.owner {
+        .Machine => s.machine.user.is_none(),
+        .Task { pid, .. } => s.running() == .Some(pid) && s.is_alive(place.owner),
+        .File(file) => match s.running() { .Some(pid) => s.windows.of(pid).file == .Some(file), .None => false },
+    }
+}
+
+pub fn Session.position(s: Session) -> str {
+    let m = s.machine
+    let pc = m.cpu.pc
+    let pid = s.running()
+    let text = "cycle=${m.cycles} pc=${isa.hex(pc)}"
+    if pid is .Some(pid) { text.push(" pid=$pid") }
+    match phase(m) {
+        .Stopped => return "$text stopped",
+        .Input => return "$text input",
+        .Interrupt => return "$text interrupt",
+        .Waiting => return "$text waiting",
+        .Fetch => {},
+    }
+    let (base, size): (u16, u16) = match m.user { .Some(user) => (user.base, user.size), .None => (0, isa.RAM_WORDS) }
+    if pc >= size { return "$text unmapped" }
+    let word = m.ram.at(base + pc)
+    let next: Option<u16> = if pc + 1 < size { .Some(m.ram.at(base + pc + 1)) } else { .None }
+    let decoded = isa.describe(pc, word, next)
+    let .Some(module) = s.module(pid) else { return "$text dynamic ${decoded.text}" }
+    if pid is .Some(pid) && s.windows.of(pid).file is .Some(file) { text.push(" file=${s.files[file].name}") }
+    if pid.is_none() && m.user.is_some() { text.push(" base=${isa.hex(base)}") }
+    let at = if pid.is_some() { pc } else { base + pc }
+    if module.image.line(at) is .Some(line) { text.push(" line=$line") }
+    if !module.holds(at, word, if decoded.size == 2 { next } else { .None }) { text.push(" changed") }
+    "$text ${decoded.text}"
+}
+
+pub fn Module.holds(module: Module, pc: u16, word: u16, extension: Option<u16>) -> bool {
+    let size = module.image.size()
+    if pc >= size || module.image.word(pc) != word { return false }
+    match extension { .Some(next) => pc + 1 < size && module.image.word(pc + 1) == next, .None => true }
+}

@@ -1,6 +1,8 @@
 Package {
     name: "firefly"
     version: "0.17.0"
-    src: "src"
+    src: "cli"
     entry: "firefly.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "firefly.core" }]
 }

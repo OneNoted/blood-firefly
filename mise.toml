@@ -4,7 +4,7 @@ run = "blood check"
 
 [tasks.lint]
 description = "Lint the code of this repository"
-run = "blood lint src"
+run = "blood lint cli core"
 
 [tasks.test]
 description = "Run all tests"
