@@ -55,7 +55,7 @@ fn w_load(mut g: WGen, n: WNode, dst: u64) {
     }
     if n.ty == "text" {
         let key = n.at.clone()
-        key.text = key.text[0..key.text.len-1]
+        key.text = key.text[0..key.text.len-1].clone()
         key.text.push("\\0\"")
         key.value += 1
         let label = w_string(mut g, key)

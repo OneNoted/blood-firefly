@@ -115,7 +115,7 @@ test "source debugger exposes only the iterator and its visible locals" {
             return n;
         }
         """)?
-    let d = debug_os([program.image], 4)?
+    let d = debug_os([program.image.clone()], 4)?
     feed(mut d.board.serial, "\x03")?
     let _ = inspect(mut d, "break 1:@4")?
     let _ = inspect(mut d, "go")?

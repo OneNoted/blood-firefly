@@ -45,7 +45,7 @@ test "wick debug symbols track lexical lifetimes, spills and runtime helpers" {
 
 test "wick stack metadata reconstructs live caller pointers at every user instruction" {
     let code = compile_wick(debug_sample())?
-    let board = boot_os([code.image], 3)?
+    let board = boot_os([code.image.clone()], 3)?
     feed(mut board.serial, "4\x02")?
     let tops: [u64; 8] = [0; 8]
     tops[0] = PAGE

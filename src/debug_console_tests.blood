@@ -2,7 +2,7 @@ namespace firefly
 
 test "debug input preserves payload spaces and UTF8 split across reads" {
     let line = DebugInput {}
-    for c in "feed café  ".bytes() {
+    for c in std.bytes.of_str("feed café  ") {
         let item = debug_byte(mut line, c)
         assert !item.ready
     }

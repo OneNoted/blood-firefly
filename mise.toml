@@ -1,38 +1,15 @@
-[tools]
-rust = "1.96.1"
-
-[tools."cargo:AfkaraLP/transfusion"]
-version = "rev:543fb88ec255ab785ac9098b5693c81f5394a580"
-locked = true
-install_env = { TRANSFUSION_RUNTIME = "0", CARGO_BUILD_JOBS = "2", CARGO_NET_GIT_FETCH_WITH_CLI = "true" }
-
 [tasks.check]
-run = "transfusion check"
+description = "Type check every package"
+run = "blood check"
+
+[tasks.lint]
+description = "Lint the code of this repository"
+run = "blood lint src"
 
 [tasks.test]
-depends = ["check"]
-run = "transfusion test"
+description = "Run all tests"
+run = "blood test"
 
-[tasks.run]
-run = "transfusion run --"
-
-[tasks.oracle]
-run = [
-    "python3 tests/verify.py",
-    "python3 tests/arithmetic.py",
-    "python3 tests/hardware.py",
-    "python3 tests/analog.py",
-    "python3 tests/bands.py",
-    "python3 tests/plotter.py",
-    "python3 tests/supervisor.py",
-    "python3 tests/userland.py",
-    "python3 tests/storage.py",
-    "python3 tests/extents.py",
-    "python3 tests/exchange.py",
-    "python3 tests/applications.py",
-    "python3 tests/wick.py",
-    "python3 tests/pixels.py",
-    "python3 tests/source_debug.py",
-    "python3 tests/installed_debug.py",
-    "python3 tests/reverse.py",
-]
+[tasks.build]
+description = "Build the program into build/firefly"
+run = ["mkdir -p build", "blood build -o build/firefly"]

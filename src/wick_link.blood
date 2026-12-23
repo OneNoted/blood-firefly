@@ -22,11 +22,11 @@ pub struct WickProgram {
 }
 
 fn w_line(mut a: WAssembly, text: str) {
-    a.rows.push(WRow { text, line: a.line })
+    a.rows.push(WRow { text: text.clone(), line: a.line })
 }
 
 fn w_branch(mut a: WAssembly, cond: str, target: str) {
-    a.rows.push(WRow { text: target, cond, line: a.line })
+    a.rows.push(WRow { text: target.clone(), cond: cond.clone(), line: a.line })
 }
 
 fn w_label(mut a: WAssembly) -> str {

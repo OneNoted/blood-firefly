@@ -46,7 +46,7 @@ fn wick_buffer_id(m: WModule, name: str) -> u64 {
 }
 
 fn wick_index_type(mut m: WModule, mut ctx: WCheck, id: u64) fails { Problem } {
-    let n = m.nodes[id]
+    let n = m.nodes[id].clone()
     let index = wick_buffer_id(m, n.at.text)
     if index == m.buffers.len() { fail wick_problem(n.at, "unknown buffer ${n.at.text}") }
     let ty = wick_type(mut m, mut ctx, n.args[0], "u16")?

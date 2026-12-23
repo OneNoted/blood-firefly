@@ -39,25 +39,25 @@ fn exit_status(board: Machine) -> u8 {
     if board.stop == "halt" { 0u8 } else if board.stop == "" { 3u8 } else { 1u8 }
 }
 
-fn print_terminal(port: Serial) needs { std.sys.Stdio } {
+fn print_terminal(port: Serial) needs { std.sys.Stdio } fails { std.sys.IoError } {
     if port.tx.len() == 0 { return }
     let text = terminal(port)
-    std.sys.Stdio.println(std.text.strip_suffix(text, "\n") ?? text)
+    say(std.text.strip_suffix(text, "\n") ?? text)?
 }
 
-fn execute(words: Vec<u64>, limit: u64, input: str, mode: str) -> u8 needs { std.sys.Stdio } fails { Problem } {
+fn execute(words: Vec<u64>, limit: u64, input: str, mode: str) -> u8 needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
     let board = boot(words)?
     feed(mut board.serial, input)?
     if mode == "wave" {
-        std.sys.Stdio.println(wave(mut board, limit)?)
+        say(wave(mut board, limit)?)?
         std.sys.Stdio.eprintln(report(board))
         return exit_status(board)
     }
     run(mut board, limit)
-    print_terminal(board.serial)
-    if mode == "panel" { std.sys.Stdio.println(panel(board)) }
-    if mode == "paper" { std.sys.Stdio.println(paper(board.plotter)) }
-    std.sys.Stdio.println(report(board))
+    print_terminal(board.serial)?
+    if mode == "panel" { say(panel(board))? }
+    if mode == "paper" { say(paper(board.plotter))? }
+    say(report(board))?
     exit_status(board)
 }
 
@@ -70,11 +70,11 @@ fn parse_words(args: Vec<str>, start: u64) -> Vec<u64> fails { Problem } {
 
 fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Problem, std.sys.IoError } {
     if args.len() == 1 && args[0] == "--help" {
-        std.sys.Stdio.println(USAGE)
+        say(USAGE)?
         return 0u8
     }
     if args.len() == 1 && args[0] == "kernel" {
-        std.sys.Stdio.println(kernel_source())
+        say(kernel_source())?
         return 0u8
     }
     if args.len() > 0 && args[0] == "shell" { return run_shell(args)? }
@@ -96,8 +96,8 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Pr
         return run_debug(mut d, args, 2)?
     }
     if args[0] == "app" && args.len() == 2 {
-        if args[1] == "shell" { std.sys.Stdio.println(shell_source()) }
-        else if args[1] == "tools" { std.sys.Stdio.println(tools_source()) }
+        if args[1] == "shell" { say(shell_source())? }
+        else if args[1] == "tools" { say(tools_source())? }
         else { fail Problem { why: "expected shell or tools" } }
         return 0u8
     }
@@ -109,7 +109,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Pr
         return execute(parse_words(args, 2)?, limit, "", "hex")?
     }
     if args[0] == "dis" {
-        std.sys.Stdio.println(disassemble(parse_words(args, 1)?)?)
+        say(disassemble(parse_words(args, 1)?)?)?
         return 0u8
     }
     if (args[0] == "run" || args[0] == "panel" || args[0] == "paper" || args[0] == "wave" || args[0] == "load") && args.len() <= 4 {
@@ -124,22 +124,22 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Pr
     if (args[0] == "asm" || args[0] == "list") && args.len() == 2 {
         let image = read_program(args[1])?
         if args[0] == "list" {
-            std.sys.Stdio.println(listing(image))
+            say(listing(image))?
             return 0u8
         }
         let fields: Vec<str> = []
         for word in image.words { fields.push(hex4(word)) }
-        std.sys.Stdio.println(std.text.join(fields, " "))
+        say(std.text.join(fields, " "))?
         return 0u8
     }
     fail Problem { why: USAGE }
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemFs } {
+    provide { std.sys.Host } {
         try { dispatch(std.os.args())? } catch {
             Problem { why } => { std.sys.Stdio.eprintln("firefly: ${diagnostic(why)}"); 2u8 },
-            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("firefly: ${printable_bytes(path.bytes(), false)}: $kind"); 2u8 },
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("firefly: ${printable_bytes(path, false)}: $kind"); 2u8 },
         }
     }
 }

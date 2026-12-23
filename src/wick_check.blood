@@ -1,7 +1,7 @@
 namespace firefly
 
 fn wick_check_stmt(mut m: WModule, mut ctx: WCheck, id: u64) -> bool fails { Problem } {
-    let node = m.nodes[id]
+    let node = m.nodes[id].clone()
     let kind = node.kind
     if kind == "block" {
         let saved = ctx.active.clone()
@@ -136,8 +136,8 @@ fn wick_analyze(source: str) -> WModule fails { Problem } {
     let m = wick_parse(source)?
     wick_declare(mut m)?
     for i in 0..m.functions.len() {
-        let f = m.functions[i]
-        let ctx = WCheck { fun: f }
+        let f = m.functions[i].clone()
+        let ctx = WCheck { fun: f.clone() }
         for buf in m.buffers { ctx.buffers.push(buf.name.text.clone()) }
         for j in 0..f.params.len() {
             let _ = wick_bind(mut ctx, f.params[j], f.types[j], false)?

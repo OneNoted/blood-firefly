@@ -4,7 +4,7 @@ test "interpolate the last-to-first segment and hold constant sources" {
     let d = debug_program("bra 0")?
     let _ = inspect(mut d, "go 19")?
     assert inspect(mut d, "signal 4:4,9,0")? == "signal 3 points every 4 cycles"
-    for want in [4, 5, 7, 8, 9, 7, 5, 2, 0, 1, 2, 3, 4] {
+    for want in [4u64, 5, 7, 8, 9, 7, 5, 2, 0, 1, 2, 3, 4] {
         step(mut d.board)
         assert peek(d.board, ADC_EXTERNAL)? == want
     }
@@ -61,11 +61,13 @@ test "pass a signal alongside a disk and keep packed images independent of input
     assert opts.start == 6
     let run = boot_options(["os", "100", "--signal", "1:123", "sample.ff"])?
     assert run.signal.points[0] == 123
-    for args in [["pack", "--signal", "4:4", "a.ff"], ["os", "2", "--signal", "4:", "b.ff"]] {
+    let cases: Vec<Vec<str>> = [["pack", "--signal", "4:4", "a.ff"], ["os", "2", "--signal", "4:", "b.ff"]]
+    for args in cases {
         let rejected = try { let _ = boot_options(args)?; false } catch { Problem { .. } => true }
         assert rejected
     }
-    for args in [["shell", "--signal"], ["shell", "--signal", "4:1", "--signal", "1:2"]] {
+    let cases: Vec<Vec<str>> = [["shell", "--signal"], ["shell", "--signal", "4:1", "--signal", "1:2"]]
+    for args in cases {
         let rejected = try { let _ = console_options(args)?; false } catch { Problem { .. } => true }
         assert rejected
     }

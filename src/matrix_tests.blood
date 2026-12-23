@@ -35,7 +35,7 @@ test "count hazardous row changes and integrate changing patterns by dwell" {
 }
 
 test "invalid row selections and captures do not close exposure intervals" {
-    for value in [3, 256, 65535] {
+    for value in [3u64, 256, 65535] {
         let board = program("li r0, $value\nsta r0, 0xff20\nhalt")?
         run(mut board, 3)
         assert board.stop == "invalid row mask"

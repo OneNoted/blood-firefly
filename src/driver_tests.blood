@@ -2,7 +2,7 @@ namespace firefly
 
 test "write the last two words of the calling page without crossing into a sibling" {
     let source = "li r0, 510\nli r1, 2\nsvc 12\nsvc 0\n.org 510\n.ascii \"ok\""
-    let board = launch([source, source], 16)?
+    let board = launch([source.clone(), source.clone()], 16)?
     run(mut board, 600)
     assert os_status(board) == 0u8
     assert terminal(board.serial) == "okok"

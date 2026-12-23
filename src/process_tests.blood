@@ -188,7 +188,7 @@ test "preserve images and clear precisely to the page end at every eight-word bo
         svc 0
     """
     let initial = launch([source], 32)?
-    for length in [13, 63, 64, 65, 496, 497, 498, 499, 500, 501, 502, 503, 504, 510, 511, 512] {
+    for length in [13u64, 63, 64, 65, 496, 497, 498, 499, 500, 501, 502, 503, 504, 510, 511, 512] {
         let board = initial.clone()
         for i in 0..PAGE {
             if i >= 13 { board.ram[USER_START + i] = 0x4000 + i }

@@ -2,7 +2,7 @@ namespace firefly
 
 fn wick_debugger() -> Debugger fails { Problem } {
     let code = compile_wick(debug_sample())?
-    let d = debug_os([code.image], 7)?
+    let d = debug_os([code.image.clone()], 7)?
     feed(mut d.board.serial, "4\x02")?
     d
 }
@@ -54,7 +54,7 @@ test "wick recovers caller registers and spills while suspended in the division 
 
 test "wick locals use saved values until the task restores clobbered state registers" {
     let code = compile_wick("fn main() -> u16 { var a = 34; var b = 72; let k = state(1); return a + b + k; }")?
-    let d = debug_os([code.image], 32)?
+    let d = debug_os([code.image.clone()], 32)?
     for pc in 0..code.image.words.len() {
         if code.image.words[pc] == 0xc801 {
             let _ = inspect(mut d, "break 1:$pc")?

@@ -245,9 +245,14 @@ fn shell_commands() -> str {
 
 pub fn shell_source() -> str {
     let source = user_abi()
+    source.push("\n")
     source.push(line_reader())
+    source.push("\n")
     source.push(command_reader())
+    source.push("\n")
     source.push(shell_commands())
+    source.push("\n")
     source.push(user_output())
+    source.push("\n")
     source
 }

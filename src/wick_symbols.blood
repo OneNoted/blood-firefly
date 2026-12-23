@@ -33,13 +33,13 @@ fn wick_storage(mut image: Image, buffers: Vec<WBuffer>) fails { Problem } {
         let address = image.symbols.get(name) ?? fail wick_problem(buf.name, "missing buffer address")
         let base = address.to_u64()
         if base + buf.size > image.wick.floor { fail wick_problem(buf.name, "buffer overlaps stack") }
-        image.wick.buffers.push(WStorage { name, base, size: buf.size, line: buf.name.line })
+        image.wick.buffers.push(WStorage { name: name.clone(), base, size: buf.size, line: buf.name.line })
     }
 }
 
 fn w_record_frame(mut a: WAssembly, f: WFunction, body: u64, epilogue: u64, linked: bool, saved: u64) {
     let frame = WFrame {
-        name: f.name.text, body, epilogue, limit: a.rows.len(), linked, saved,
+        name: f.name.text.clone(), body, epilogue, limit: a.rows.len(), linked, saved,
         params: f.params.len(), locals: f.locals.clone(),
     }
     for i in 0..frame.locals.len() {
@@ -59,7 +59,7 @@ fn w_append_function(mut a: WAssembly, other: WAssembly) {
         frame.start += offset
         a.frames.push(frame)
     }
-    for row in other.rows { a.rows.push(row) }
+    for row in other.rows { a.rows.push(row.clone()) }
 }
 
 fn wick_frame_addresses(rows: WFrame, addresses: Vec<u64>) -> WFrame {
@@ -79,7 +79,7 @@ fn wick_frame_addresses(rows: WFrame, addresses: Vec<u64>) -> WFrame {
 fn wick_debug_info(source: str, image: Image, frames: Vec<WFrame>, addresses: Vec<u64>) -> WickInfo fails { Problem } {
     let info = WickInfo {}
     if frames.len() == 0 { return info }
-    for text in source.split("\n") { info.source.push(text) }
+    for text in source.split("\n") { info.source.push(text.clone()) }
     for i in 0..image.words.len() { info.depth.push(0) }
     for item in frames {
         let frame = wick_frame_addresses(item, addresses)

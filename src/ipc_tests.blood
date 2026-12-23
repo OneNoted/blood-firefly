@@ -75,14 +75,14 @@ test "wrap the queue head repeatedly with distinct senders" {
     fail:
         halt
     """
-    let board = launch([producer, producer, receiver], 8)?
+    let board = launch([producer.clone(), producer.clone(), receiver], 8)?
     run(mut board, 3000)
     assert os_status(board) == 0u8
     assert task_info(board, 2).result == 12
 }
 
 test "reject self, missing, terminated and faulted targets" {
-    for dest in [0, 1, 2, 3, 4, 65535] {
+    for dest in [0u64, 1, 2, 3, 4, 65535] {
         let board = launch(["svc 0", "halt", "li r0, $dest\nsvc 6\nsvc 0"], 8)?
         run(mut board, 600)
         assert task_info(board, 2).result == 65535

@@ -38,7 +38,7 @@ test "discarded future events cannot reappear after taking a different branch" {
 
 test "find guest faults and timer preemption without overwriting the forward trap filter" {
     let image = assemble("nop\nli r0, 42\nsvc 4\nhalt")?
-    let d = debug_os([image], 1)?
+    let d = debug_os([image.clone()], 1)?
     let _ = inspect(mut d, "record")?
     let _ = inspect(mut d, "go")?
     let _ = inspect(mut d, "catch call 4")?

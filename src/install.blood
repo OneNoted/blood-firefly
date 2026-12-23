@@ -39,5 +39,5 @@ fn install_cli(path: str, name: str, source: str) needs { std.sys.Fs, std.sys.St
     let disk = read_media(path)?
     let board = install_program(disk, name, image.words)?
     save_disk(board, DiskOption { path: path.clone() }, disk)?
-    std.sys.Stdio.println("installed $name words=${image.words.len()}")
+    say("installed $name words=${image.words.len()}")?
 }

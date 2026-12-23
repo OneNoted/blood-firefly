@@ -8,7 +8,7 @@ fn launch(sources: Vec<str>, quantum: u64) -> Machine fails { Problem } {
 
 test "guest boot initializes separate stacks and round-robins system calls" {
     let source = "svc 4\nsta r0, 100\naddi r0, 64\nsvc 1\nlda r0, 100\naddi r0, 96\nsvc 1\nlda r0, 100\nsvc 0"
-    let board = launch([source, source, source, source], 16)?
+    let board = launch([source.clone(), source.clone(), source.clone(), source.clone()], 16)?
     assert board.ram[TABLE] == 0
     assert board.ram[TABLE + 10] == 0
     run(mut board, 1600)
@@ -71,17 +71,17 @@ test "handle input, unknown calls, time and slicing without host dispatch" {
 
 test "reject too many tasks, oversized images and unusable quanta" {
     let tiny = assemble("svc 0")?
-    for count in [0, 5] {
+    for count in [0u64, 5] {
         let images: Vec<Image> = []
         for i in 0..count { images.push(tiny.clone()) }
         let reason = try { let _ = boot_os(images, 5)?; "" } catch { Problem { why } => why }
         assert reason == "expected 1..4 tasks"
     }
-    for q in [0, 65534] {
-        let reason = try { let _ = boot_os([tiny], q)?; "" } catch { Problem { why } => why }
+    for q in [0u64, 65534] {
+        let reason = try { let _ = boot_os([tiny.clone()], q)?; "" } catch { Problem { why } => why }
         assert reason == "invalid quantum"
     }
     let huge = assemble(".fill 513, 0")?
-    let reason = try { let _ = boot_os([huge], 5)?; "" } catch { Problem { why } => why }
+    let reason = try { let _ = boot_os([huge.clone()], 5)?; "" } catch { Problem { why } => why }
     assert reason == "task 1 exceeds 512 words"
 }

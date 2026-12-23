@@ -53,7 +53,7 @@ fn run_os(opts: BootOptions) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { P
     for path in opts.paths { images.push(read_program(path)?) }
     let board = boot_os(images, opts.quantum)?
     if opts.pack {
-        std.sys.Stdio.println(dump_ram(board))
+        say(dump_ram(board))?
         return 0u8
     }
     attach_disk(mut board, opts.disk)?
@@ -61,12 +61,12 @@ fn run_os(opts: BootOptions) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { P
     let initial = board.drive.clone()
     feed(mut board.serial, opts.input)?
     run(mut board, opts.cycles)
-    print_terminal(board.serial)
-    if board.matrix.frames > 0 { std.sys.Stdio.println(panel(board)) }
-    if board.plotter.marks > 0 { std.sys.Stdio.println(paper(board.plotter)) }
+    print_terminal(board.serial)?
+    if board.matrix.frames > 0 { say(panel(board))? }
+    if board.plotter.marks > 0 { say(paper(board.plotter))? }
     if board.stop == "halt" && board.ram[OS_RESULT] == 2 { std.sys.Stdio.eprintln("deadlock: no runnable task") }
-    std.sys.Stdio.println(task_table(board))
-    std.sys.Stdio.println(report(board))
+    say(task_table(board))?
+    say(report(board))?
     save_disk(board, opts.disk, initial)?
     os_status(board)
 }

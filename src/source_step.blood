@@ -27,26 +27,26 @@ fn wick_step_event(d: Debugger, plan: WickStep, moved: bool) -> str fails { Prob
     if pc >= image.lines.len() || image.lines[pc] == 0 { return "" }
     let frame = wick_debug_frame(image, pc)?
     if pc < frame.body || pc >= frame.epilogue { return "" }
-    if plan.targets.len() == 0 { return plan.op }
+    if plan.targets.len() == 0 { return plan.op.clone() }
     if frame.start != plan.targets[0] {
-        if plan.op == "into" || plan.targets.contains(frame.start) { return plan.op }
+        if plan.op == "into" || plan.targets.contains(frame.start) { return plan.op.clone() }
         return ""
     }
     if plan.op == "finish" { return "" }
-    if image.lines[pc] != plan.line || (moved && pc <= plan.pc) { return plan.op }
+    if image.lines[pc] != plan.line || (moved && pc <= plan.pc) { return plan.op.clone() }
     ""
 }
 
 fn wick_step(mut d: Debugger, op: str, arg: str) -> str fails { Problem } {
     let pid: u64 = 0
     let limit: u64 = 10000
-    if arg.split_once(" ") is .Some(pair) {
+    if (try arg.split_once(" ")) is .Ok(pair) {
         pid = debug_pid(d, pair.before)?
         limit = budget(pair.after)?
     } else { pid = debug_pid(d, arg)? }
     let image = debug_wick_image(d, pid)?
     let schedule = d.image.symbols.get("schedule") ?? fail Problem { why: "missing scheduler" }
-    let plan = WickStep { pid, op, scheduler: schedule.to_u64() }
+    let plan = WickStep { pid, op: op.clone(), scheduler: schedule.to_u64() }
     let task = task_info(d.board, pid - 1)
     if task.state == 0 || (!task.running && task.dispatches == 0 && task.instructions == 0 && task.pc == 0) {
         if op == "finish" { fail Problem { why: "task has not started" } }

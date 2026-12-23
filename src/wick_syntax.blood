@@ -50,7 +50,7 @@ struct WParser {
 }
 
 fn wick_here(p: WParser) -> WToken {
-    p.tokens[p.pos]
+    p.tokens[p.pos].clone()
 }
 
 fn wick_accept(mut p: WParser, symbol: str) -> bool {
@@ -120,7 +120,7 @@ fn wick_primary(mut p: WParser, depth: u64) -> u64 fails { Problem } {
     }
     if at.tag == "number" || at.tag == "text" {
         p.pos += 1
-        return wick_add(mut p, WNode { kind: at.tag, at })?
+        return wick_add(mut p, WNode { kind: at.tag.clone(), at })?
     }
     if at.text == "true" || at.text == "false" {
         p.pos += 1

@@ -1,7 +1,7 @@
 namespace firefly
 
 test "idle in hardware and wake after a sleep across clock rollover" {
-    for start in [0, 65430, 4294967190] {
+    for start in [0u64, 65430, 4294967190] {
         let board = launch(["li r1, 123\nli r0, 300\nsvc 10\nsvc 0"], 8)?
         board.cycles = start
         run(mut board, 200)
@@ -20,7 +20,7 @@ test "idle in hardware and wake after a sleep across clock rollover" {
 
 test "a timed receiver can wake from a message or return an empty pair" {
     let source = "li r0, 400\nli r1, 22\nsvc 11\nsvc 0"
-    let early = launch([source, "li r0, 1\nli r1, 21\nsvc 6\nsvc 0"], 8)?
+    let early = launch([source.clone(), "li r0, 1\nli r1, 21\nsvc 6\nsvc 0"], 8)?
     run(mut early, 600)
     assert os_status(early) == 0u8
     assert task_info(early, 0).result == 21

@@ -1,5 +1,9 @@
 namespace firefly
 
+fn say(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$text\n")?
+}
+
 fn delimiter(text: str, mark: u8) -> u64 {
     let quoted = false
     let i: u64 = 0

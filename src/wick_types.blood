@@ -31,7 +31,7 @@ fn wick_bind(mut ctx: WCheck, name: WToken, ty: str, writable: bool) -> u64 fail
     let slot = ctx.active.len()
     if slot == 16 { fail wick_problem(name, "more than 16 live locals") }
     let id = ctx.fun.locals.len()
-    ctx.fun.locals.push(WLocal { name, ty, writable, slot })
+    ctx.fun.locals.push(WLocal { name: name.clone(), ty: ty.clone(), writable, slot })
     ctx.active.push(id)
     if slot >= ctx.fun.slots { ctx.fun.slots = slot + 1 }
     id
@@ -45,7 +45,7 @@ fn wick_resolve(ctx: WCheck, at: WToken) -> u64 fails { Problem } {
 }
 
 fn wick_call_type(mut m: WModule, mut ctx: WCheck, id: u64) -> str fails { Problem } {
-    let node = m.nodes[id]
+    let node = m.nodes[id].clone()
     let name = node.at.text
     if name == "len" {
         if node.args.len() != 1 { fail wick_problem(node.at, "len expects a buffer") }
@@ -63,7 +63,7 @@ fn wick_call_type(mut m: WModule, mut ctx: WCheck, id: u64) -> str fails { Probl
         if !wick_integer(from) && !(name == "u16" && from == "bool") {
             fail wick_problem(node.at, "cannot convert $from to $name")
         }
-        return name
+        return name.clone()
     }
     let service = wick_service(name)
     let params = service.types
@@ -129,7 +129,7 @@ fn wick_binary_type(mut m: WModule, mut ctx: WCheck, node: WNode, hint: str) -> 
 }
 
 fn wick_type(mut m: WModule, mut ctx: WCheck, id: u64, hint: str) -> str fails { Problem } {
-    let node = m.nodes[id]
+    let node = m.nodes[id].clone()
     let ty = ""
     if node.kind == "number" {
         ty = if hint == "i16" { "i16" } else { "u16" }

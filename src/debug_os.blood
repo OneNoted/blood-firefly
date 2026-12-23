@@ -31,7 +31,7 @@ fn debug_pid(d: Debugger, text: str) -> u64 fails { Problem } {
 }
 
 fn resolve(d: Debugger, text: str, length: u64) -> Location fails { Problem } {
-    if text.split_once(":") is .Some(pair) {
+    if (try text.split_once(":")) is .Ok(pair) {
         let pid = debug_pid(d, pair.before)?
         let symbols = program_image(d, pid).symbols
         let address = if pair.after.starts_with("@") {

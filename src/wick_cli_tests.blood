@@ -24,7 +24,7 @@ test "wick source diagnostics carry the path and column" {
 
 test "wick debugger resolves function symbols and shows Wick lines" {
     let code = compile_wick("fn main() -> u16 {\n  return f(get());\n}\nfn f(n: u16) -> u16 {\n  return n / 3;\n}")?
-    let d = debug_os([code.image], 32)?
+    let d = debug_os([code.image.clone()], 32)?
     let _ = inspect(mut d, "feed A")?
     let _ = inspect(mut d, "break 1:f")?
     assert inspect(mut d, "go")?.contains("pid=1 line=4")

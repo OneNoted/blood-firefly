@@ -7,7 +7,7 @@ fn long_write(name: str, length: u64, value: u64) -> str {
 test "guest publishes one catalog across all long write boundaries" {
     let disk = format_volume()
     let generation: u64 = 0
-    for length in [65, 128, 129, 447, 448, 193, 64, 0] {
+    for length in [65u64, 128, 129, 447, 448, 193, 64, 0] {
         generation += 1
         let board = run_files(disk, [long_write("x", length, generation)])?
         assert task_info(board, 0).result == length
@@ -79,7 +79,7 @@ test "wick bulk calls round trip more than one sector of task memory" {
     let program = compile_wick(source)?
     assert program.source.contains("svc 20")
     assert program.source.contains("svc 21")
-    let board = boot_os([program.image], 32)?
+    let board = boot_os([program.image.clone()], 32)?
     run(mut board, 22000)
     assert os_status(board) == 0u8
     assert task_info(board, 0).result == 600

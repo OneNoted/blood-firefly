@@ -17,7 +17,7 @@ test "guest launches a scattered image with an argument and no header in child m
 }
 
 test "a damaged late sector or invalid header cannot claim a process slot" {
-    for index in [512, 195, 769, 771] {
+    for index in [512u64, 195, 769, 771] {
         let disk = fragmented_volume()
         disk.media[index] += 1
         let board = run_files(disk, [launch_file("x", 17)])?
@@ -36,7 +36,7 @@ test "a damaged late sector or invalid header cannot claim a process slot" {
 }
 
 test "guest loader fails cleanly when all four windows belong to tasks" {
-    let sources = [launch_file("x", 7), "svc 0", "svc 0", "svc 0"]
+    let sources: Vec<str> = [launch_file("x", 7), "svc 0", "svc 0", "svc 0"]
     let board = run_files(fragmented_volume(), sources)?
     assert task_info(board, 0).result == 65533
     assert board.ram[OS_COUNT] == 4

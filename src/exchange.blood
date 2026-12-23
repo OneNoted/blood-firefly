@@ -37,13 +37,13 @@ fn exchange_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Prob
     if args[1] == "import" {
         let words = read_payload(args[4], opts.wide)?
         let board = import_file(disk, name, words, opts.replace)?
-        save_disk(board, DiskOption { path: args[2] }, disk)?
-        std.sys.Stdio.println("imported $name words=${words.len()}")
+        save_disk(board, DiskOption { path: args[2].clone() }, disk)?
+        say("imported $name words=${words.len()}")?
     } else {
         let words = export_file(disk, name)?
         let bytes = transfer_bytes(words, opts.wide)?
         create_output(args[4], bytes.view_of())?
-        std.sys.Stdio.println("exported $name words=${words.len()}")
+        say("exported $name words=${words.len()}")?
     }
 }
 

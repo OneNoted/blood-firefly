@@ -52,7 +52,7 @@ test "reject short destinations, malformed names and spans without transferring 
 }
 
 test "refuse damaged payloads before copying even the first word" {
-    for index in [129, 191] {
+    for index in [129u64, 191] {
         let disk = sample_volume()
         disk.media[index] = 8
         let board = run_files(disk, [read_call("a", 100, 2)])?
@@ -82,7 +82,7 @@ test "accept a six-word key for a zero-length file and choose the other catalog 
 }
 
 test "reject ambiguous, structurally invalid and duplicate directory records in the guest" {
-    for index in [65, 8, 4, 10, 58] {
+    for index in [65u64, 8, 4, 10, 58] {
         let disk = sample_volume()
         disk.media[index] = 97
         seal_catalog(mut disk, index / 64)

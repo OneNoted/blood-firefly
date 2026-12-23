@@ -6,7 +6,7 @@ fn w_string(mut g: WGen, text: WToken) -> str {
         if g.strings[i].text == text.text { return "__w_text$i" }
     }
     let id = g.strings.len()
-    g.strings.push(text)
+    g.strings.push(text.clone())
     "__w_text$id"
 }
 

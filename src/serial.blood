@@ -26,7 +26,7 @@ pub fn disconnect(mut port: Serial) {
 }
 
 pub fn feed(mut port: Serial, text: str) fails { Problem } {
-    feed_bytes(mut port, text.bytes())?
+    feed_bytes(mut port, text)?
 }
 
 pub fn feed_bytes(mut port: Serial, input: [u8]) fails { Problem } {

@@ -19,8 +19,8 @@ fn wick_report(code: WickProgram) -> str {
 
 fn wick_cli(op: str, path: str) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { Problem, std.sys.IoError } {
     let code = wick_file(path, read_source(path)?)?
-    if op == "check" { std.sys.Stdio.println(wick_report(code)) }
-    else { std.sys.Stdio.println(std.text.strip_suffix(code.source, "\n") ?? code.source) }
+    if op == "check" { say(wick_report(code))? }
+    else { say(std.text.strip_suffix(code.source, "\n") ?? code.source)? }
     0u8
 }
 

@@ -89,7 +89,7 @@ test "a pending timer preempts an uncooperative program and resumes its exact PC
 }
 
 test "reject malformed descriptors and supervisor calls before switching" {
-    for address in [1, 2048, 65535] {
+    for address in [1u64, 2048, 65535] {
         let board = sandbox("nop")?
         run(mut board, 3)
         board.cpu.r[2] = address
@@ -98,7 +98,7 @@ test "reject malformed descriptors and supervisor calls before switching" {
         assert board.cpu.pc == 5
         assert !board.user.active
     }
-    for base in [0, 2047, 4065, 65535] {
+    for base in [0u64, 2047, 4065, 65535] {
         let board = sandbox("nop")?
         board.ram[74] = base
         run(mut board, 10)

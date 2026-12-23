@@ -9,7 +9,7 @@ fn wick_value(ty: str, bits: u64) -> str {
 fn wick_locals(d: Debugger, arg: str) -> str fails { Problem } {
     let pid: u64 = 0
     let index: u64 = 0
-    if arg.split_once(" ") is .Some(pair) {
+    if (try arg.split_once(" ")) is .Ok(pair) {
         pid = debug_pid(d, pair.before)?
         index = std.text.parse_u64(pair.after) ?? fail Problem { why: "expected a frame number" }
     } else { pid = debug_pid(d, arg)? }

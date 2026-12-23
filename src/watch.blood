@@ -5,7 +5,7 @@ pub struct Watch { address: u64, mode: str = "", pid: u64 = 0, instance: u64 = 0
 fn set_watch(mut d: Debugger, arg: str) -> str fails { Problem } {
     let text = arg.clone()
     let mode = ""
-    if arg.split_once(" ") is .Some(pair) {
+    if (try arg.split_once(" ")) is .Ok(pair) {
         if pair.before == "read" || pair.before == "write" || pair.before == "access" {
             mode = pair.before.clone()
             text = pair.after.clone()
@@ -48,7 +48,7 @@ struct TrapFilter {
 fn parse_catch(arg: str) -> TrapFilter fails { Problem } {
     let kind = arg.clone()
     let detail: Option<u64> = .None
-    if arg.split_once(" ") is .Some(pair) {
+    if (try arg.split_once(" ")) is .Ok(pair) {
         kind = pair.before.clone()
         let number = std.text.parse_u64(pair.after) ?? fail Problem { why: "expected a trap number" }
         if kind == "call" {

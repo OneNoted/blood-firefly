@@ -53,7 +53,7 @@ fn file_location(d: Debugger, args: str) -> Location fails { Problem } {
 fn break_file(mut d: Debugger, args: str) -> str fails { Problem } {
     let point = file_location(d, args)?
     let name = d.loader.files[point.file - 1].name
-    d.breakpoint = .Some { value: point }
+    d.breakpoint = .Some { value: point.clone() }
     d.skip_break = false
     "break-file $name ${hex4(point.logical)}"
 }

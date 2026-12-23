@@ -15,7 +15,7 @@ fn wick_line_address(d: Debugger, pid: u64, text: str) -> u64 fails { Problem } 
 fn wick_source_window(d: Debugger, arg: str) -> str fails { Problem } {
     let pid: u64 = 0
     let line: u64 = 0
-    if arg.split_once(":") is .Some(pair) {
+    if (try arg.split_once(":")) is .Ok(pair) {
         pid = debug_pid(d, pair.before)?
         line = std.text.parse_u64(pair.after) ?? fail Problem { why: "expected a source line number" }
     } else {
@@ -32,7 +32,7 @@ fn wick_source_window(d: Debugger, arg: str) -> str fails { Problem } {
     for i in first..line+3 {
         if i > source.len() { break }
         let mark = if i == line { ">" } else { " " }
-        let text = printable_bytes(source[i - 1].bytes(), false)
+        let text = printable_bytes(source[i - 1], false)
         rows.push("$mark $i $text")
     }
     std.text.join(rows, "\n")
@@ -46,7 +46,7 @@ struct WickActivation {
 
 fn wick_debug_frame(image: Image, pc: u64) -> WFrame fails { Problem } {
     for frame in image.wick.frames {
-        if pc >= frame.start && pc < frame.limit { return frame }
+        if pc >= frame.start && pc < frame.limit { return frame.clone() }
     }
     fail Problem { why: "no Wick frame at ${hex4(pc)}" }
 }
@@ -93,7 +93,7 @@ fn wick_callers(d: Debugger, pid: u64) -> Vec<WickActivation> fails { Problem } 
         if pc >= frame.body && pc < frame.epilogue && frame.name != "__w_div" {
             wick_restore_query(d.board, base, mut cpu, op)?
         }
-        stack.push(WickActivation { frame, cpu: cpu.clone(), top })
+        stack.push(WickActivation { frame: frame.clone(), cpu: cpu.clone(), top })
         if frame.start == 0 { return stack }
         let link = if frame.linked && used > 0 { 1u64 } else { 0u64 }
         let ret = if link == 1 { d.board.ram[base + top - 1] } else { cpu.r[7] }

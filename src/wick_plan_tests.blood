@@ -60,9 +60,9 @@ test "debug constants stay visible beside compacted slots and branch-local regis
     let program = compile_wick(source)?
     assert program.stack == 0
     for i in 1..3 {
-        let d = debug_os([program.image], 7)?
+        let d = debug_os([program.image.clone()], 7)?
         feed(mut d.board.serial, if i == 1 { "\x01" } else { "\x02" })?
-        let line = if i == 1 { 8 } else { 11 }
+        let line: u64 = if i == 1 { 8 } else { 11 }
         let _ = inspect(mut d, "break 1:@$line")?
         let _ = inspect(mut d, "go")?
         let locals = inspect(mut d, "locals 1")?

@@ -90,9 +90,10 @@ test "parse repeated symbol pairs only for OS debugging commands" {
                             "--symbols", "toy", "b.ff", "caller.ff"])?
     assert run.sources[0].path == "a.wick"
     assert run.paths.len() == 1
-    for args in [["debug-shell", "--symbols", "inc"], ["debug-shell", "--symbols", "a b", "a"],
+    let cases: Vec<Vec<str>> = [["debug-shell", "--symbols", "inc"], ["debug-shell", "--symbols", "a b", "a"],
                  ["debug-shell", "--symbols", "a", "1", "--symbols", "a", "2"],
-                 ["shell", "--symbols", "inc", "b"]] {
+                 ["shell", "--symbols", "inc", "b"]]
+    for args in cases {
         let rejected = try { let _ = console_options(args)?; false } catch { Problem { .. } => true }
         assert rejected
     }

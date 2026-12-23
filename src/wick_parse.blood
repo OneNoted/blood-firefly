@@ -14,7 +14,7 @@ fn wick_block(mut p: WParser, depth: u64) -> u64 fails { Problem } {
 
 fn wick_stmt(mut p: WParser, depth: u64) -> u64 fails { Problem } {
     let start = wick_here(p)
-    let word = start.text
+    let word = start.text.clone()
     if depth > 16 { fail wick_problem(start, "statement nesting exceeds 16") }
     if word == "{" { return wick_block(mut p, depth)? }
     if word == "for" {
@@ -29,9 +29,9 @@ fn wick_stmt(mut p: WParser, depth: u64) -> u64 fails { Problem } {
     }
     if word == "if" || word == "while" {
         p.pos += 1
-        let test = wick_expr(mut p, 1, 1)?
+        let condition = wick_expr(mut p, 1, 1)?
         let body = wick_block(mut p, depth)?
-        let args: Vec<u64> = [test, body]
+        let args: Vec<u64> = [condition, body]
         if word == "if" && wick_accept(mut p, "else") {
             let other = if wick_here(p).text == "if" { wick_stmt(mut p, depth + 1)? }
                 else { wick_block(mut p, depth)? }
@@ -39,7 +39,7 @@ fn wick_stmt(mut p: WParser, depth: u64) -> u64 fails { Problem } {
         }
         return wick_add(mut p, WNode { kind: word, at: start, args })?
     }
-    let node = WNode { kind: word, at: start }
+    let node = WNode { kind: word.clone(), at: start.clone() }
     if word == "let" || word == "var" {
         p.pos += 1
         node.at = wick_name(mut p)?
@@ -75,7 +75,7 @@ fn wick_function(mut p: WParser) -> WFunction fails { Problem } {
             if n == 3 { fail wick_problem(wick_here(p), "at most three parameters") }
             f.params.push(wick_name(mut p)?)
             wick_expect(mut p, ":")?
-            f.types.push(wick_name(mut p)?.text)
+            f.types.push(wick_name(mut p)?.text.clone())
             if wick_accept(mut p, ")") { break }
             wick_expect(mut p, ",")?
         }

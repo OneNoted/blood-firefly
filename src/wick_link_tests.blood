@@ -5,7 +5,7 @@ fn folded_value(body: str) -> WNode fails { Problem } {
     wick_fold(mut m)?
     let block = m.nodes[m.functions[0].body]
     let ret = m.nodes[block.args[block.args.len() - 1]]
-    m.nodes[ret.args[0]]
+    m.nodes[ret.args[0]].clone()
 }
 
 test "wick folds 16-bit integers and propagates only immutable constants" {

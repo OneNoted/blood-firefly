@@ -32,7 +32,7 @@ test "watch entry clear wait and set active on the same cycle" {
 
 test "wave bounds reject before advancing the machine" {
     let board = program("bra 0")?
-    for count in [0, 4097] {
+    for count in [0u64, 4097] {
         let reason = try { wave(mut board, count)? } catch { Problem { why } => why }
         assert reason == "expected 1..4096 waveform cycles"
         assert board.cycles == 0

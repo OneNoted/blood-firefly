@@ -2,7 +2,7 @@ namespace firefly
 
 fn wick_run(source: str, input: str) -> Machine fails { Problem } {
     let code = compile_wick(source)?
-    let board = boot_os([code.image], 16)?
+    let board = boot_os([code.image.clone()], 16)?
     feed(mut board.serial, input)?
     run(mut board, 12000)
     board
@@ -41,7 +41,7 @@ test "wick preserves evaluation order, register locals and spills through nested
         fn digits(a: u16, b: u16, c: u16) -> u16 { return a * 100 + b * 10 + c; }
         """
     let code = compile_wick(source)?
-    let board = boot_os([code.image], 5)?
+    let board = boot_os([code.image.clone()], 5)?
     feed(mut board.serial, "\x01\x02\x03")?
     let low = PAGE
     for i in 0..8000 {
@@ -124,7 +124,7 @@ test "wick signed branches, arithmetic shifts, unary operators and void function
 test "wick guests exchange real mailbox messages across a blocking receive" {
     let one = compile_wick("fn main() -> u16 { let n = recv(); put(n); return pid(); }")?
     let two = compile_wick("fn main() -> u16 { sleep(7); yield(); return send(1, 'K'); }")?
-    let board = boot_os([one.image, two.image], 7)?
+    let board = boot_os([one.image.clone(), two.image.clone()], 7)?
     run(mut board, 3000)
     assert board.stop == "halt"
     assert terminal(board.serial) == "K"

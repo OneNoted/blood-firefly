@@ -50,7 +50,7 @@ test "do not partially retire an invalid store or stack pop" {
 }
 
 test "reject reserved bits and a missing extension on the last word" {
-    for word in [0x00ff, 0x1010, 0x2001, 0x60ff, 0x8f00, 0xb002, 0xcc01, 0xc002, 0xd001, 0xe040, 0xffff] {
+    for word in [0x00ffu64, 0x1010, 0x2001, 0x60ff, 0x8f00, 0xb002, 0xcc01, 0xc002, 0xd001, 0xe040, 0xffff] {
         let board = boot([word])?
         run(mut board, 1)
         assert board.stop == "illegal ${hex4(word)}"

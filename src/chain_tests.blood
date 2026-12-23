@@ -29,7 +29,7 @@ test "guest short and extended calls reject bad spans and hide tail slots" {
 }
 
 test "a damaged final sector never leaks a partially copied file into guest memory" {
-    for index in [512, 195, 769, 771] {
+    for index in [512u64, 195, 769, 771] {
         let disk = fragmented_volume()
         disk.media[index] += 1
         let board = run_files(disk, [long_read(130)])?
@@ -40,7 +40,7 @@ test "a damaged final sector never leaks a partially copied file into guest memo
 }
 
 test "guest rejects wrong tail ownership, order and padding before using the catalog" {
-    for index in [2, 3, 8, 32, 42, 43, 48] {
+    for index in [2u64, 3, 8, 32, 42, 43, 48] {
         let disk = fragmented_volume()
         disk.media[index] += 1
         seal_catalog(mut disk, 0)

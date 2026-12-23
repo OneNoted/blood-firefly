@@ -14,7 +14,7 @@ fn debug_buffers() -> Image fails { Problem } {
 
 test "list named data and zero storage in declaration order and print only visible ASCII" {
     let image = debug_buffers()?
-    let d = debug_os([image], 8)?
+    let d = debug_os([image.clone()], 8)?
     let storage = inspect(mut d, "buffers 1")?
     assert storage.starts_with("log[40] bss")
     assert storage.contains("line=1\nlabel[4] image")

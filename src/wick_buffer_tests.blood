@@ -61,7 +61,7 @@ test "wick supports nested reads, shared buffers across calls and task private p
         fn update(i: u16, v: u16) { data[i] = v; }
         """
     let code = compile_wick(source)?
-    let board = boot_os([code.image, code.image], 5)?
+    let board = boot_os([code.image.clone(), code.image.clone()], 5)?
     run(mut board, 5000)
     assert task_info(board, 0).result == 65 + 70
     assert task_info(board, 1).result == 68 + 66

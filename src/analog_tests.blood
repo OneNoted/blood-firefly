@@ -101,7 +101,7 @@ test "stalled input freezes conversion while a waiting processor lets it finish"
 }
 
 test "reject invalid ADC programming without retiring or discarding a conversion" {
-    for address in [0xff84, 0xff85, 0xff86] {
+    for address in [0xff84u64, 0xff85, 0xff86] {
         let board = program("li r0, 1\nsta r0, $address")?
         store(mut board, 0xff86, 2)?
         run(mut board, 5)

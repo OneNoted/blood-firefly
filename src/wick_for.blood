@@ -29,12 +29,12 @@ fn w_for(m: WModule, mut g: WGen, n: WNode) fails { Problem } {
 
     let again = g.again.clone()
     let leave = g.leave.clone()
-    let test = w_label(mut g.out)
+    let check = w_label(mut g.out)
     g.leave = w_label(mut g.out)
     g.again = w_label(mut g.out)
     g.fun.locals[n.binding].begin = g.out.rows.len()
     g.out.line = n.at.line
-    w_line(mut g.out, "$test:")
+    w_line(mut g.out, "$check:")
     let cursor = w_range_register(mut g, slot, 0)
     if stop.known { w_line(mut g.out, "cmpi r$cursor, ${stop.value}") }
     else {
@@ -54,7 +54,7 @@ fn w_for(m: WModule, mut g: WGen, n: WNode) fails { Problem } {
     let next = w_range_register(mut g, slot, 0)
     w_line(mut g.out, "addi r$next, 1")
     if slot >= 3 { w_line(mut g.out, "st r0, r6, ${slot - 3}") }
-    w_line(mut g.out, "jmp $test")
+    w_line(mut g.out, "jmp $check")
     g.fun.locals[n.binding].limit = g.out.rows.len()
     w_line(mut g.out, "${g.leave}:")
     g.again = again

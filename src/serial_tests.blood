@@ -41,7 +41,7 @@ test "truncate bus writes and render control codes safely" {
     run(mut board, 7)
     assert board.cpu.r[6] == 0xff02
     assert board.cpu.r[1] == 33
-    for value in [10, 0, 27, 255] { store(mut board, UART_DATA, value)? }
+    for value in [10u64, 0, 27, 255] { store(mut board, UART_DATA, value)? }
     assert terminal(board.serial) == "A!\n\\x00\\x1b\\xff"
 }
 

@@ -1,12 +1,12 @@
 namespace firefly
 
 test "parse explicit file representations and replacement requests only for imports" {
-    let args = ["disk", "import", "test.img", "curve", "log.bin", "--replace", "--words"]
+    let args: Vec<str> = ["disk", "import", "test.img", "curve", "log.bin", "--replace", "--words"]
     let opts = exchange_options(args)?
     assert opts.replace && opts.wide
     let out = exchange_options(["disk", "export", "test.img", "curve", "out"])?
     assert !out.replace && !out.wide
-    for bad in [
+    let cases: Vec<Vec<str>> = [
         ["disk", "import", "t", "name"],
         ["disk", "import", "t", "a b", "in"],
         ["disk", "import", "t", "a", "", "--words"],
@@ -14,7 +14,8 @@ test "parse explicit file representations and replacement requests only for impo
         ["disk", "import", "t", "a", "in", "--bytes"],
         ["disk", "export", "t", "a", "out", "--replace"],
         ["disk", "export", "t", "a", "out", "--words", "--words"],
-    ] {
+    ]
+    for bad in cases {
         let rejected = try { let _ = exchange_options(bad)?; false } catch { Problem { .. } => true }
         assert rejected
     }

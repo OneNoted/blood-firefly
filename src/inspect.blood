@@ -106,7 +106,7 @@ fn export_command(command: str) -> bool {
 
 fn run_debug(mut d: Debugger, args: Vec<str>, start: u64) -> u8 needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
     if args.len() > start + 64 { fail Problem { why: "expected at most 64 debug commands" } }
-    if start == args.len() { std.sys.Stdio.println(position(d)) }
+    if start == args.len() { say(position(d))? }
     let exporting = start < args.len() && export_command(args[args.len() - 1])
     for i in start..args.len() {
         if args[i] == "-i" {
@@ -118,7 +118,7 @@ fn run_debug(mut d: Debugger, args: Vec<str>, start: u64) -> u8 needs { std.sys.
         }
         let output = inspect(mut d, args[i])?
         if exporting && i + 1 < args.len() { std.sys.Stdio.eprintln(output) }
-        else { std.sys.Stdio.println(output) }
+        else { say(output)? }
     }
     if exporting { std.sys.Stdio.eprintln(report(d.board)) }
     if d.board.stop != "" && d.board.stop != "halt" { return 1u8 }

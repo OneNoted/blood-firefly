@@ -22,7 +22,7 @@ test "trap on each identical serial transfer without consuming another byte" {
 
 test "report stack bus transactions using both logical and relocated addresses" {
     let task = assemble("li r0, 0xabcd\npush r0\npop r1\nsvc 0")?
-    let d = debug_os([task], 16)?
+    let d = debug_os([task.clone()], 16)?
     let _ = inspect(mut d, "watch access 1:511")?
     assert inspect(mut d, "go")?.starts_with("write 09ff = abcd from=0002 logical=01ff ")
     assert inspect(mut d, "go")?.starts_with("read 09ff = abcd from=0003 logical=01ff ")
@@ -35,7 +35,7 @@ test "exclude instruction fetches, failed transfers and suspended reads" {
     let _ = inspect(mut d, "watch read 0")?
     assert inspect(mut d, "go")?.starts_with("halt ")
     let task = assemble("sta r0, 0xff01")?
-    let user = debug_os([task], 8)?
+    let user = debug_os([task.clone()], 8)?
     let _ = inspect(mut user, "watch write 0xff01")?
     assert inspect(mut user, "go")?.starts_with("halt ")
     assert task_info(user.board, 0).result == FAULT_WRITE
@@ -49,7 +49,7 @@ test "exclude instruction fetches, failed transfers and suspended reads" {
 
 test "match only selected service numbers or fault details without changing rejected filters" {
     let app = assemble("svc 4\nsvc 5\nsvc 0")?
-    let d = debug_os([app], 1)?
+    let d = debug_os([app.clone()], 1)?
     assert inspect(mut d, "catch call 5")? == "catch call 5"
     for cmd in ["catch call 256", "catch fault 6", "catch fault 0", "catch timer 1", "catch all 4", "catch call -1"] {
         assert debug_error(mut d, cmd) != ""

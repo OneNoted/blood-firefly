@@ -24,7 +24,7 @@ fn read_extents(disk: Drive, start: u64, name: str, slot: u64, length: u64) -> F
     if length > FILE_WORDS { fail Problem { why: "invalid length for $name" } }
     let head = extent_words(length)
     let sector = extent_sector(disk, start, slot, head, name)?
-    let file = FileEntry { name, slot, sector, length }
+    let file = FileEntry { name: name.clone(), slot, sector, length }
     let remaining = length - head
     for part in 0..FILE_SLOTS {
         let entry = start + 2 + 8 * part

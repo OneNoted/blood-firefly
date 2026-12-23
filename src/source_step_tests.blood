@@ -37,7 +37,7 @@ test "wick source steps enter, finish and skip a nested call under preemption" {
 
 test "wick stepping keeps other task breakpoints, watches and catch events active" {
     let image = step_image()?
-    let d = debug_os([image, image], 8)?
+    let d = debug_os([image.clone(), image.clone()], 8)?
     let _ = inspect(mut d, "break 1:@2")?
     assert inspect(mut d, "into 2")?.starts_with("break cycle=")
     let _ = inspect(mut d, "catch call 2")?
@@ -56,7 +56,7 @@ test "wick into stops on a back edge but never walks the division runtime as sou
             return m;
         }
         """)?
-    let d = debug_os([code.image], 32)?
+    let d = debug_os([code.image.clone()], 32)?
     let _ = inspect(mut d, "feed \x02B")?
     let _ = inspect(mut d, "break 1:@3")?
     let _ = inspect(mut d, "go")?
@@ -72,7 +72,7 @@ test "wick into stops on a back edge but never walks the division runtime as sou
 
 test "wick stepping respects budgets and reports a terminal receive without spinning" {
     let receiver = compile_wick("fn main() -> u16 { return recv(); }")?
-    let d = debug_os([receiver.image], 32)?
+    let d = debug_os([receiver.image.clone()], 32)?
     assert debug_error(mut d, "finish 1") != ""
     assert debug_error(mut d, "next 1 0") != ""
     assert inspect(mut d, "into 1 1")?.starts_with("limit")

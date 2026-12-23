@@ -75,11 +75,11 @@ fn observe_launch(board: Machine, mut tracker: LoadTracker) {
 }
 
 fn program_image(d: Debugger, pid: u64) -> Image {
-    if pid == 0 { return d.image }
-    if pid <= d.programs.len() { return d.programs[pid - 1] }
+    if pid == 0 { return d.image.clone() }
+    if pid <= d.programs.len() { return d.programs[pid - 1].clone() }
     let binding = d.loader.live.binding[pid - 1]
     if binding == 0 { return Image {} }
-    d.loader.files[binding - 1].image
+    d.loader.files[binding - 1].image.clone()
 }
 
 fn mapped_files(d: Debugger) -> str {

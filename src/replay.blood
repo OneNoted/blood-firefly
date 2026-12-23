@@ -28,7 +28,7 @@ fn replay_anchor(mut past: Replay, board: Machine, live: LiveMaps) {
     }
     if count == REPLAY_LIMIT {
         let keep: Vec<Segment> = []
-        for i in 1..count { keep.push(past.segments[i]) }
+        for i in 1..count { keep.push(past.segments[i].clone()) }
         past.segments = move keep
     }
     past.segments.push(move snap)
@@ -56,7 +56,7 @@ fn tracked_cycle(mut board: Machine, mut loader: LoadTracker, mut past: Replay) 
     let issued = loader.issued
     if board.bus.pc == loader.publish { observe_launch(board, mut loader) }
     if count != 0 {
-        past.segments[count - 1].entries.push(Recorded { event, bus: board.bus, extension })
+        past.segments[count - 1].entries.push(Recorded { event: event.clone(), bus: board.bus.clone(), extension })
         let start = past.segments[count - 1].board.cycles
         if board.cycles - start >= REPLAY_SPAN || loader.issued != issued {
             replay_anchor(mut past, board, loader.live)
@@ -73,7 +73,7 @@ fn replay_to(mut d: Debugger, target: u64, reason: str) -> str fails { Problem }
     if target < first { fail Problem { why: "oldest recorded cycle is $first" } }
     let index = count - 1
     while d.past.segments[index].board.cycles > target { index -= 1 }
-    let segment = d.past.segments[index]
+    let segment = d.past.segments[index].clone()
     let cost = target - segment.board.cycles
     if cost > 100000 - d.spent { fail Problem { why: "replay exceeds remaining debug budget" } }
     let board = segment.board.clone()
@@ -81,9 +81,9 @@ fn replay_to(mut d: Debugger, target: u64, reason: str) -> str fails { Problem }
     d.spent += cost
     if board.cycles != target { fail Problem { why: "recording ended before requested cycle" } }
     let keep: Vec<Segment> = []
-    for i in 0..index { keep.push(d.past.segments[i]) }
-    let tail = Segment { board: segment.board, live: segment.live }
-    for i in 0..cost { tail.entries.push(segment.entries[i]) }
+    for i in 0..index { keep.push(d.past.segments[i].clone()) }
+    let tail = Segment { board: segment.board.clone(), live: segment.live.clone() }
+    for i in 0..cost { tail.entries.push(segment.entries[i].clone()) }
     keep.push(move tail)
     d.past.segments = move keep
     d.board = move board

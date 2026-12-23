@@ -14,7 +14,7 @@ fn source_text(path: str, bytes: [u8]) -> str fails { Problem } {
         std.Malformed { at } => fail Problem { why: "$path: invalid UTF-8 at byte $at" },
     }
     if bytes.len >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191 {
-        return text[3..text.len]
+        return text[3..text.len].clone()
     }
     text
 }
@@ -30,5 +30,5 @@ fn read_source(path: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.I
 
 fn diagnostic(message: str) -> str {
     if message == USAGE { return message.clone() }
-    printable_bytes(message.bytes(), false)
+    printable_bytes(message, false)
 }

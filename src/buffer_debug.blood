@@ -20,7 +20,7 @@ fn wick_buffers(d: Debugger, arg: str) -> str fails { Problem } {
 fn wick_buffer_view(image: Image, text: str, length: u64) -> WBufferView fails { Problem } {
     let name = text.clone()
     let index: u64 = 0
-    if text.split_once("[") is .Some(pair) {
+    if (try text.split_once("[")) is .Ok(pair) {
         name = pair.before
         let digits = std.text.strip_suffix(pair.after, "]") ?? fail Problem { why: "expected a closing bracket" }
         index = std.text.parse_u64(digits) ?? fail Problem { why: "expected an unsigned buffer index" }
@@ -35,7 +35,7 @@ fn wick_buffer_view(image: Image, text: str, length: u64) -> WBufferView fails {
             count = buf.size - index
             if count > 16 { count = 16 }
         }
-        return WBufferView { buffer: buf, index, count }
+        return WBufferView { buffer: buf.clone(), index, count }
     }
     fail Problem { why: "unknown Wick buffer $name" }
 }
@@ -48,10 +48,10 @@ fn wick_buffer_address(d: Debugger, pid: u64, text: str, count: u64) -> u64 fail
 fn inspect_buffer(d: Debugger, args: str) -> str fails { Problem } {
     let pair = args.split_once(":") ?? fail Problem { why: "expected buffer PID:NAME [COUNT]" }
     let pid = debug_pid(d, pair.before)?
-    let name = pair.after
+    let name = pair.after.clone()
     let count: u64 = 0
-    if pair.after.split_once(" ") is .Some(part) {
-        name = part.before
+    if (try pair.after.split_once(" ")) is .Ok(part) {
+        name = part.before.clone()
         count = std.text.parse_u64(part.after) ?? fail Problem { why: "expected a word count" }
         if count == 0 || count > 32 { fail Problem { why: "expected 1..32 buffer words" } }
     }

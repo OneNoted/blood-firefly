@@ -54,7 +54,7 @@ test "keep bytes literal and require an explicit word representation for wide da
         let result = transfer_bytes(words, wide)?
         for i in 0..6 { assert result[i] == bytes[i] }
     }
-    let odd = try { let _ = transfer_words("abc".bytes(), true)?; "" } catch { Problem { why } => why }
+    let odd = try { let _ = transfer_words("abc", true)?; "" } catch { Problem { why } => why }
     assert odd.contains("even")
     let high = try { let _ = transfer_bytes([0, 256], false)?; "" } catch { Problem { why } => why }
     assert high.contains("word 1")

@@ -52,8 +52,8 @@ fn past_cycles(d: Debugger, count: u64) -> str fails { Problem } {
 }
 
 fn event_search(d: Debugger, arg: str) -> EventSearch fails { Problem } {
-    if arg == "irq" { return EventSearch { mode: arg } }
-    if arg.split_once(" ") is .Some(pair) {
+    if arg == "irq" { return EventSearch { mode: arg.clone() } }
+    if (try arg.split_once(" ")) is .Ok(pair) {
         let mode = pair.before
         if mode == "file" {
             let point = file_location(d, pair.after)?

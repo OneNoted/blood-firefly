@@ -28,7 +28,7 @@ test "reverse source visits recognize a one-line loop and skip other tasks" {
             return n;
         }
         """)?.image
-    let d = debug_os([image, image], 3)?
+    let d = debug_os([image.clone(), image.clone()], 3)?
     for cmd in ["record", "break 2:@4", "go", "clear"] { let _ = inspect(mut d, cmd)? }
     for i in 0..4 {
         assert inspect(mut d, "previous 2")?.contains("pid=2 line=3")
@@ -63,7 +63,7 @@ test "file history matches names even when two installations share identical wor
 
 test "changed immediate words invalidate prior source locations without moving the machine" {
     let image = compile_wick("fn main() -> u16 { return 7; }")?.image
-    let d = debug_os([image], 8)?
+    let d = debug_os([image.clone()], 8)?
     d.board.ram[USER_START + 1] = 8
     for cmd in ["record", "go"] { let _ = inspect(mut d, cmd)? }
     let before = inspect(mut d, "history")?

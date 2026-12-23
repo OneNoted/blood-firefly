@@ -28,7 +28,7 @@ fn wick_quoted(source: str, start: u64, mut token: WToken) fails { Problem } {
         let c = source.byte(i)
         if c < 32 || c > 126 { fail wick_problem(token, "expected printable ASCII in literal") }
         if !escaped && c == quote {
-            token.text = source[start..i+1]
+            token.text = source[start..i+1].clone()
             let data = if quote == '"' { token.text.clone() } else {
                 let body = source[start+1..i]
                 if body == "\\'" { "\"'\"" }
@@ -65,7 +65,7 @@ fn wick_token(source: str, start: u64, line: u64, column: u64) -> WToken fails {
     if wick_digit(c) || wick_letter(c) {
         let i = start + 1
         while i < source.len && (wick_digit(source.byte(i)) || wick_letter(source.byte(i))) { i += 1 }
-        token.text = source[start..i]
+        token.text = source[start..i].clone()
         if wick_digit(c) {
             token.tag = "number"
             token.value = try { atom(token.text, Map.new())?.to_u64() } catch {
@@ -84,7 +84,7 @@ fn wick_token(source: str, start: u64, line: u64, column: u64) -> WToken fails {
             fail wick_problem(token, "unexpected byte")
         }
         let size = if pair { 2u64 } else { 1u64 }
-        token.text = source[start..start+size]
+        token.text = source[start..start+size].clone()
     }
     token
 }

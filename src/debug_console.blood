@@ -64,8 +64,8 @@ fn debug_reply(mut d: Debugger, command: str) -> DebugLine {
 fn debug_console(mut d: Debugger) -> u8 needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
     let tty = std.sys.Stdio.is_tty(0)
     if tty {
-        std.sys.Stdio.println(position(d))
-        std.sys.Stdio.write_out("debug> ".bytes())?
+        say(position(d))?
+        std.sys.Stdio.write_out("debug> ")?
     }
     let line = DebugInput {}
     let total: u64 = 0
@@ -98,10 +98,10 @@ fn debug_console(mut d: Debugger) -> u8 needs { std.sys.Stdio } fails { Problem,
                     errors = true
                     std.sys.Stdio.eprintln("firefly: ${diagnostic(reply.error)}")
                 } else {
-                    std.sys.Stdio.println(reply.text)
+                    say(reply.text)?
                 }
             }
-            if tty && !done { std.sys.Stdio.write_out("debug> ".bytes())? }
+            if tty && !done { std.sys.Stdio.write_out("debug> ")? }
         }
     }
     if errors && !tty { return 2u8 }

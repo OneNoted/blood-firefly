@@ -44,7 +44,7 @@ test "fragmented files start at the name then visit tails in ascending slot orde
 }
 
 test "fragment validation rejects orphaned, overlong and truncated chains" {
-    for index in [2, 3, 8, 9, 26, 32, 42, 43, 48, 49] {
+    for index in [2u64, 3, 8, 9, 26, 32, 42, 43, 48, 49] {
         let disk = fragmented_volume()
         if index == 26 { disk.media[index] = 0 } else { disk.media[index] += 1 }
         seal_catalog(mut disk, 0)
@@ -70,7 +70,7 @@ test "recovery copies the selected sectors and never stitches across generations
     assert rebuilt.media[192] == 64
     assert rebuilt.media[769] == 129
     assert read_application(rebuilt, "x")?.len() == 128
-    for index in [512, 575, 192, 255, 768, 770] {
+    for index in [512u64, 575, 192, 255, 768, 770] {
         let damaged = disk.clone()
         damaged.media[index] += 1
         assert volume_error(damaged) != ""

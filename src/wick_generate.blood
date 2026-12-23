@@ -110,7 +110,7 @@ fn w_stmt(m: WModule, mut g: WGen, id: u64) fails { Problem } {
 fn w_generate_function(m: WModule, mut g: WGen, id: u64) -> WAssembly fails { Problem } {
     let f = m.functions[id]
     let main = id == m.entry
-    g.fun = f
+    g.fun = f.clone()
     g.temp = 0
     g.peak = 0
     g.linked = false
@@ -132,7 +132,7 @@ fn w_generate_function(m: WModule, mut g: WGen, id: u64) -> WAssembly fails { Pr
     for i in 0..g.out.rows.len() {
         let row = g.out.rows[i]
         if i + 1 == g.out.rows.len() && row.text == "jmp ${g.epilogue}" { continue }
-        a.rows.push(row)
+        a.rows.push(row.clone())
     }
     let epilogue = a.rows.len()
     if !main {
@@ -152,7 +152,7 @@ pub fn compile_wick(source: str) -> WickProgram fails { Problem } {
     let m = wick_analyze(source)?
     wick_fold(mut m)?
     wick_plan(mut m)
-    let g = WGen { fun: m.functions[m.entry] }
+    let g = WGen { fun: m.functions[m.entry].clone() }
     let functions: Vec<WAssembly> = []
     for i in 0..m.functions.len() { functions.push(WAssembly {}) }
     for id in m.order {

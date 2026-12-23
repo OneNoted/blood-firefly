@@ -27,7 +27,8 @@ test "reject ambiguous disk mounts and keep volumes out of a packed RAM image" {
         let why = try { let _ = boot_options(argv)?; "" } catch { Problem { why } => why }
         assert why != ""
     }
-    for argv in [["shell", "--disk"], ["shell", "--ro", "a", "--disk", "b"]] {
+    let cases: Vec<Vec<str>> = [["shell", "--disk"], ["shell", "--ro", "a", "--disk", "b"]]
+    for argv in cases {
         let why = try { let _ = console_options(argv)?; "" } catch { Problem { why } => why }
         assert why != ""
     }

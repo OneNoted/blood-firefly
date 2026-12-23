@@ -69,9 +69,9 @@ fn run_shell(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { P
         for i in opts.start..args.len() { lines.push(args[i].clone()) }
         feed(mut board.serial, std.text.join(lines, "\n"))?
         run(mut board, 100000)
-        print_terminal(board.serial)
-        if board.matrix.frames > 0 { std.sys.Stdio.println(panel(board)) }
-        if board.plotter.marks > 0 { std.sys.Stdio.println(paper(board.plotter)) }
+        print_terminal(board.serial)?
+        if board.matrix.frames > 0 { say(panel(board))? }
+        if board.plotter.marks > 0 { say(paper(board.plotter))? }
     }
     let status = os_status(board)
     if status != 0u8 {

@@ -57,19 +57,19 @@ fn disk_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Pr
     if args.len() == 3 && args[1] == "new" {
         let disk = format_volume()
         create_media(args[2], disk)?
-        std.sys.Stdio.println(describe_volume(catalog(disk)?))
+        say(describe_volume(catalog(disk)?))?
         return 0u8
     }
     if args.len() == 3 && args[1] == "check" {
         let directory = catalog(read_media(args[2])?)?
-        std.sys.Stdio.println(describe_volume(directory))
+        say(describe_volume(directory))?
         return 0u8
     }
     if args.len() == 4 && args[1] == "recover" {
         let result = recover_volume(read_media(args[2])?)?
         let directory = catalog(result)?
         create_media(args[3], result)?
-        std.sys.Stdio.println(describe_volume(directory))
+        say(describe_volume(directory))?
         return 0u8
     }
     if args.len() >= 2 && (args[1] == "import" || args[1] == "export") {
@@ -78,7 +78,7 @@ fn disk_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Pr
     }
     if args.len() == 4 && args[1] == "dump" {
         let words = export_file(read_media(args[2])?, args[3])?
-        std.sys.Stdio.println(dump_file(args[3], words))
+        say(dump_file(args[3], words))?
         return 0u8
     }
     if args.len() == 5 && args[1] == "install" {
@@ -87,7 +87,7 @@ fn disk_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Pr
     }
     if args.len() == 4 && args[1] == "dis" {
         let words = read_application(read_media(args[2])?, args[3])?
-        std.sys.Stdio.println(disassemble(words)?)
+        say(disassemble(words)?)?
         return 0u8
     }
     fail Problem { why: "expected disk new, check, recover, import, export, dump, install or dis" }
