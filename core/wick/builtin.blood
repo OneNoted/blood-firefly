@@ -1,0 +1,144 @@
+namespace wick
+
+@derive(Copy, Eq)
+pub enum Argument { Word, Buffer, Quote, FileName }
+
+@derive(Copy, Eq)
+pub enum Builtin {
+    Put, Get, Yield, Pid, Ticks, Send, Recv, Poll, State, Sleep, Timed, Print, Write, Scan, ReadFile, ListFile, PutFile
+    RemoveFile, Spawn, Join, Launch, Pwm, Sample, Stroke, Pen
+}
+
+@derive(Copy)
+pub struct Span {
+    pub argument: u64
+    pub limit: u16
+}
+
+pub fn Builtin.named(name: str) -> Option<Builtin> {
+    let found: Builtin = match name {
+        "put" => .Put,
+        "get" => .Get,
+        "yield" => .Yield,
+        "pid" => .Pid,
+        "ticks" => .Ticks,
+        "send" => .Send,
+        "recv" => .Recv,
+        "poll" => .Poll,
+        "state" => .State,
+        "sleep" => .Sleep,
+        "timed" => .Timed,
+        "print" => .Print,
+        "write" => .Write,
+        "scan" => .Scan,
+        "read_file" => .ReadFile,
+        "list_file" => .ListFile,
+        "put_file" => .PutFile,
+        "remove_file" => .RemoveFile,
+        "spawn" => .Spawn,
+        "join" => .Join,
+        "launch" => .Launch,
+        "pwm" => .Pwm,
+        "sample" => .Sample,
+        "stroke" => .Stroke,
+        "pen" => .Pen,
+        _ => return .None,
+    }
+    .Some(found)
+}
+
+pub fn Builtin.service(b: Builtin) -> os.Service {
+    match b {
+        .Put => .Put,
+        .Get => .Get,
+        .Yield => .Yield,
+        .Pid => .Pid,
+        .Ticks => .Ticks,
+        .Send => .Send,
+        .Recv => .Recv,
+        .Poll => .Poll,
+        .State => .Query,
+        .Sleep => .Sleep,
+        .Timed => .Timed,
+        .Print | .Write => .Write,
+        .Scan => .Scan,
+        .ReadFile => .ReadFile,
+        .ListFile => .FileSlot,
+        .PutFile => .PutFile,
+        .RemoveFile => .RemoveFile,
+        .Spawn => .Spawn,
+        .Join => .Join,
+        .Launch => .Launch,
+        .Pwm => .Pwm,
+        .Sample => .Sample,
+        .Stroke => .Stroke,
+        .Pen => .Pen,
+    }
+}
+
+pub fn Builtin.parameters(b: Builtin) -> Vec<Argument> {
+    match b {
+        .Get | .Yield | .Pid | .Ticks | .Recv | .Poll | .Pen => [],
+        .Put | .State | .Sleep | .Timed | .Join | .Pwm => [.Word],
+        .Send => [.Word, .Word],
+        .Print => [.Quote],
+        .Scan => [.Buffer],
+        .Write | .Stroke => [.Buffer, .Word],
+        .Spawn | .Sample => [.Buffer, .Word, .Word],
+        .ListFile => [.Word, .Buffer],
+        .RemoveFile => [.FileName],
+        .ReadFile => [.FileName, .Buffer],
+        .PutFile => [.FileName, .Buffer, .Word],
+        .Launch => [.FileName, .Word],
+    }
+}
+
+pub fn Builtin.result(b: Builtin) -> Type { if b is .Yield | .Sleep { .Void } else { .U16 } }
+
+pub fn Tree.buffer_size(t: Tree, v: Value) -> u16 { if v.kind is .Buffer(id) { t.buffers[id].size } else { 0 } }
+
+pub fn Tree.file_capacity(t: Tree, arguments: Vec<Value>) -> u16 {
+    std.num.min(t.buffer_size(arguments[1]), volume.FILE_WORDS)
+}
+
+pub fn Tree.span(t: Tree, b: Builtin, arguments: Vec<Value>) -> Option<Span> {
+    match b {
+        .PutFile => .Some(Span { argument: 2, limit: t.file_capacity(arguments) }),
+        .Write | .Spawn => .Some(Span { argument: 1, limit: t.buffer_size(arguments[0]) }),
+        .Stroke => .Some(Span { argument: 1, limit: std.num.min(t.buffer_size(arguments[0]), 32) }),
+        _ => .None,
+    }
+}
+
+priv fn check_setting(v: Value, low: u16, high: u16) fails { Error } {
+    if v.constant() is .Some(word) && (word < low || word > high) {
+        fail v.at.bad("setting out of range, expected $low..$high")
+    }
+}
+
+priv fn Tree.check_name(t: Tree, v: Value) fails { Error } {
+    if v.kind is .Quote(text) {
+        if text.size == 0 || text.size > volume.NAME_WORDS { fail v.at.bad("expected file name of 1..6 bytes") }
+        let bytes = asm.unquote(text.spelling) catch { e => fail v.at.bad(e.message) }
+        if (bytes.any { c => c <= ' ' || c > '~' }) { fail v.at.bad("file name requires visible ASCII") }
+    } else if t.buffer_size(v) <= volume.NAME_WORDS { fail v.at.bad("file name buffer needs seven words") }
+}
+
+pub fn Tree.check_call(t: Tree, at: Position, b: Builtin, arguments: Vec<Value>) fails { Error } {
+    if b is .RemoveFile | .ReadFile | .PutFile | .Launch { t.check_name(arguments[0])? }
+    match b {
+        .Scan | .Sample => if t.buffer_size(arguments[0]) < 8 { fail at.bad("${if b == .Scan { "scan" } else { "sample" }} needs eight words") },
+        .ListFile => if t.buffer_size(arguments[1]) <= volume.NAME_WORDS { fail at.bad("list_file needs seven words") },
+        .Pwm => check_setting(arguments[0], 0, 64)?,
+        .Stroke => check_setting(arguments[1], 1, 32)?,
+        _ => {},
+    }
+    if b == .Sample {
+        check_setting(arguments[1], 0, 3)?
+        check_setting(arguments[2], 4, 512)?
+    }
+    if t.span(b, arguments) is .Some(span) {
+        let count = arguments[span.argument]
+        if count.constant() is .Some(words) && words > span.limit { fail count.at.bad("transfer exceeds ${span.limit} words") }
+    }
+}

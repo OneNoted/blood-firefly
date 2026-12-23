@@ -1,0 +1,31 @@
+namespace wick
+
+pub fn play(source: str, input: str) -> board.Machine fails { Error, os.Error, board.SerialFull } {
+    let m = os.boot([compile(source)?.image], 16)?
+    m.feed(input)?
+    m.run(12_000)
+    m
+}
+
+pub fn answer(source: str, input: str) -> u16 fails { Error, os.Error, board.SerialFull } {
+    os.Task.of(play(source, input)?, 1).result
+}
+
+pub fn refusal(source: str) -> str {
+    let _ = compile(source) catch { e => return "$e" }
+    ""
+}
+
+priv fn in_main(body: str) -> str { "fn main() -> u16 { $body return 0; }" }
+
+pub fn repeat(text: str, times: u64) -> str { std.text.join(Vec.filled(times, text.clone()), "") }
+
+pub fn on_disk(drive: board.Drive, source: str) -> board.Machine fails { Error, os.Error } {
+    let m = os.boot([compile(source)?.image], 16)?
+    m.drive = drive.restart()
+    m.run(22_000)
+    assert os.outcome(m) == .Completed
+    m
+}
+
+pub fn blank() -> board.Drive { board.Drive { media: volume.format() } }

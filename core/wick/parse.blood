@@ -1,0 +1,240 @@
+namespace wick
+
+pub const PAGE: u16 = 512
+priv const MAX_ITEMS: u64 = 32
+priv const MAX_EXPRESSION_DEPTH: u64 = 24
+priv const MAX_STATEMENT_DEPTH: u64 = 16
+priv const MAX_HEIGHT: u64 = 32
+priv const MAX_PARAMETERS: u64 = 3
+priv const TIGHTEST: u64 = 11
+
+priv struct Parser {
+    tokens: Vec<Token>
+    next: u64 = 0
+}
+
+pub fn parse(source: str) -> Module fails { Error } {
+    let p = Parser { tokens: scan(source)? }
+    let m = Module {}
+    while p.lexeme() != .End {
+        if p.accept("buffer") {
+            if m.buffers.len() == MAX_ITEMS { fail p.at().bad("at most 32 buffers") }
+            m.buffers.push(p.buffer()?)
+        } else {
+            if m.functions.len() == MAX_ITEMS { fail p.at().bad("at most 32 functions") }
+            m.functions.push(p.function()?)
+        }
+    }
+    m
+}
+
+priv fn Parser.at(p: Parser) -> Position { p.tokens[p.next].at }
+
+priv fn Parser.lexeme(p: Parser) -> Lexeme { p.tokens[p.next].lexeme.clone() }
+
+priv fn Parser.sees(p: Parser, mark: str) -> bool { p.tokens[p.next].lexeme is .Mark(found) && found == mark }
+
+priv fn Parser.accept(mut p: Parser, mark: str) -> bool {
+    if !p.sees(mark) { return false }
+    p.next += 1
+    true
+}
+
+priv fn Parser.expect(mut p: Parser, mark: str) fails { Error } {
+    if !p.accept(mark) { fail p.at().bad("expected '$mark'") }
+}
+
+priv fn Parser.name(mut p: Parser) -> Name fails { Error } {
+    let .Name(text) = p.lexeme() else { fail p.at().bad("expected a name") }
+    let name = Name { text, at: p.at() }
+    p.next += 1
+    name
+}
+
+priv fn Parser.number(mut p: Parser, wanted: str) -> u16 fails { Error } {
+    let .Number(value) = p.lexeme() else { fail p.at().bad("expected $wanted") }
+    p.next += 1
+    value
+}
+
+priv fn Parser.buffer(mut p: Parser) -> Buffer fails { Error } {
+    let name = p.name()?
+    p.expect("[")?
+    let at = p.at()
+    let size = p.number("a buffer size in 1..512")?
+    if size == 0 || size > PAGE { fail at.bad("expected a buffer size in 1..512") }
+    p.expect("]")?
+    let initial: Option<Vec<u16>> = if p.accept("=") { .Some(p.initial(size)?) } else { .None }
+    p.expect(";")?
+    Buffer { name, size, initial }
+}
+
+priv fn Parser.initial(mut p: Parser, size: u16) -> Vec<u16> fails { Error } {
+    let at = p.at()
+    let words: Vec<u16> = []
+    if p.lexeme() is .Quote(text) {
+        p.next += 1
+        let bytes = asm.unquote(text.spelling) catch { e => fail at.bad(e.message) }
+        for byte in bytes { words.push(byte.to_u16()) }
+    } else {
+        p.expect("[")?
+        for i in 0..size {
+            if i > 0 { p.expect(",")? }
+            words.push(p.number("a word literal")?)
+        }
+        p.expect("]")?
+    }
+    if words.len() != size { fail at.bad("expected $size initial words") }
+    words
+}
+
+priv fn Parser.function(mut p: Parser) -> Function fails { Error } {
+    p.expect("fn")?
+    let name = p.name()?
+    p.expect("(")?
+    let parameters: Vec<Parameter> = []
+    while !p.accept(")") {
+        if parameters.len() == MAX_PARAMETERS { fail p.at().bad("at most three parameters") }
+        let name = p.name()?
+        p.expect(":")?
+        parameters.push(Parameter { name, type_name: p.name()? })
+        if !p.sees(")") { p.expect_another(")")? }
+    }
+    let result: Option<Name> = if p.accept("->") { .Some(p.name()?) } else { .None }
+    Function { name, parameters, result, body: p.block(0)? }
+}
+
+priv fn Parser.expect_another(mut p: Parser, end: str) fails { Error } {
+    p.expect(",")?
+    if p.sees(end) { fail p.at().bad("expected a name") }
+}
+
+priv fn Parser.block(mut p: Parser, depth: u64) -> Vec<Statement> fails { Error } {
+    p.expect("{")?
+    let statements: Vec<Statement> = []
+    while !p.accept("}") {
+        if p.lexeme() == .End { fail p.at().bad("expected '}'") }
+        statements.push(p.statement(depth + 1)?)
+    }
+    statements
+}
+
+priv fn Parser.statement(mut p: Parser, depth: u64) -> Statement fails { Error } {
+    let at = p.at()
+    if depth > MAX_STATEMENT_DEPTH { fail at.bad("statement nesting exceeds 16") }
+    if p.sees("{") { return Statement { at, action: .Block(p.block(depth)?) } }
+    if p.accept("for") {
+        let name = p.name()?
+        p.expect("in")?
+        let first = p.expression()?
+        p.expect("..")?
+        let stop = p.expression()?
+        return Statement { at: name.at, action: .For { name, first, stop, body: p.block(depth)? } }
+    }
+    if p.accept("while") {
+        let condition = p.expression()?
+        return Statement { at, action: .While { condition, body: p.block(depth)? } }
+    }
+    if p.accept("if") { return p.branch(at, depth)? }
+    let is_mutable = p.sees("var")
+    let action: Action = if p.accept("let") || p.accept("var") { p.binding(is_mutable)? }
+        else if p.accept("return") { .Return(if p.sees(";") { .None } else { .Some(p.expression()?) }) }
+        else if p.accept("break") { .Break }
+        else if p.accept("continue") { .Continue }
+        else { p.assignment(at)? }
+    p.expect(";")?
+    Statement { at: if action is .Bind { name, .. } { name.at } else { at }, action }
+}
+
+priv fn Parser.branch(mut p: Parser, at: Position, depth: u64) -> Statement fails { Error } {
+    let condition = p.expression()?
+    let body = p.block(depth)?
+    let otherwise: Vec<Statement> = []
+    if p.accept("else") {
+        if p.sees("if") { otherwise.push(p.statement(depth + 1)?) } else { otherwise = p.block(depth)? }
+    }
+    Statement { at, action: .If { condition, body, otherwise } }
+}
+
+priv fn Parser.binding(mut p: Parser, is_mutable: bool) -> Action fails { Error } {
+    let name = p.name()?
+    let type_name: Option<Name> = if p.accept(":") { .Some(p.name()?) } else { .None }
+    p.expect("=")?
+    .Bind { name, type_name, value: p.expression()?, is_mutable }
+}
+
+priv fn Parser.assignment(mut p: Parser, at: Position) -> Action fails { Error } {
+    let target = p.expression()?
+    if !p.accept("=") { return .Evaluate(target) }
+    if !(target.form is .Name(_) | .Element { .. }) { fail at.bad("expected assignment target") }
+    .Assign { target, value: p.expression()? }
+}
+
+priv fn Parser.expression(mut p: Parser) -> Expression fails { Error } { p.operation(1, 1)? }
+
+priv fn Expression.over(at: Position, move form: Form, height: u64) -> Expression fails { Error } {
+    if height >= MAX_HEIGHT { fail at.bad("syntax tree exceeds 32 levels") }
+    Expression { at, form, height: height + 1 }
+}
+
+priv fn Parser.operation(mut p: Parser, depth: u64, minimum: u64) -> Expression fails { Error } {
+    let left = p.operand(depth)?
+    while p.lexeme() is .Mark(mark) && Binary.named(mark) is .Some(op) && op.precedence() >= minimum {
+        let at = p.at()
+        p.next += 1
+        let right = p.operation(depth + 1, op.precedence() + 1)?
+        let height = std.num.max(left.height, right.height)
+        left = Expression.over(at, .Binary { op, left: Box.new(left), right: Box.new(right) }, height)?
+    }
+    left
+}
+
+priv fn Parser.operand(mut p: Parser, depth: u64) -> Expression fails { Error } {
+    let at = p.at()
+    if depth > MAX_EXPRESSION_DEPTH { fail at.bad("expression nesting exceeds 24") }
+    if p.accept("(") {
+        let inner = p.operation(depth + 1, 1)?
+        p.expect(")")?
+        return inner
+    }
+    let unary: Option<Unary> = if p.accept("-") { .Some(.Negate) } else if p.accept("!") { .Some(.Not) }
+        else if p.accept("~") { .Some(.Invert) } else { .None }
+    if unary is .Some(op) {
+        let operand = p.operation(depth + 1, TIGHTEST)?
+        let height = operand.height
+        return Expression.over(at, .Unary { op, operand: Box.new(operand) }, height)?
+    }
+    if p.sees("true") || p.sees("false") { return Expression { at, form: .Flag(p.accept("true") || !p.accept("false")) } }
+    match p.lexeme() {
+        .Number(value) => {
+            p.next += 1
+            Expression { at, form: .Number(value) }
+        },
+        .Quote(text) => {
+            p.next += 1
+            Expression { at, form: .Quote(text) }
+        },
+        _ => p.named(depth)?,
+    }
+}
+
+priv fn Parser.named(mut p: Parser, depth: u64) -> Expression fails { Error } {
+    let name = p.name()?
+    if p.accept("[") {
+        let index = p.operation(depth + 1, 1)?
+        p.expect("]")?
+        let height = index.height
+        return Expression.over(name.at, .Element { buffer: name.text, index: Box.new(index) }, height)?
+    }
+    if !p.accept("(") { return Expression { at: name.at, form: .Name(name.text) } }
+    let arguments: Vec<Expression> = []
+    let height: u64 = 0
+    while !p.accept(")") {
+        if arguments.len() == MAX_PARAMETERS { fail p.at().bad("at most three arguments") }
+        let argument = p.operation(depth + 1, 1)?
+        height = std.num.max(height, argument.height)
+        arguments.push(argument)
+        if !p.sees(")") { p.expect_another(")")? }
+    }
+    Expression.over(name.at, .Call { name: name.text, arguments }, height)?
+}

@@ -1,0 +1,137 @@
+namespace wick
+
+priv fn folded(body: str) -> Option<u16> fails { Error } {
+    let t = analyze(parse("fn main() -> u16 { $body }")?)?
+    let steps = t.routines[0].body
+    if steps[steps.len() - 1].work is .Return(.Some(value)) { value.constant() } else { .None }
+}
+
+test "constants fold as 16-bit words and only through let" {
+    assert folded("let a = 65535; let b = a + 3; return (b * 17) / 3 + 9 % 7;")? == .Some(13)
+    assert folded("return u16(-32768 >> 17);")? == .Some(0xc000) && folded("return 0xffff << 16;")? == .Some(65535)
+    assert folded("return u16(-1 < 0);")? == .Some(1) && folded("return u16(65535 < 0);")? == .Some(0)
+    assert folded("var a = 3; return a;")?.is_none() && folded("let a = get(); return a + 1;")?.is_none()
+    assert refusal("fn main() -> u16 { return get() / (2 - 2); }") == "1:33: constant divisor is zero"
+}
+
+test "short circuits fold unless the left side must still run" {
+    assert folded("return u16(false && get() == 0);")? == .Some(0) && folded("return u16(true || get() == 0);")? == .Some(1)
+    assert folded("return u16(get() == 0 && false);")?.is_none() && folded("return u16(get() == 0 || true);")?.is_none()
+}
+
+test "blocks reuse slots and only reachable functions stay" {
+    let t = analyze(parse("""
+        fn main(arg: u16) -> u16 {
+            if arg > 0 { let v = dec(arg); put(v); } else { var v = 11; send(2, v); }
+            return dec(arg);
+        }
+        fn dec(v: u16) -> u16 { return v - 1; }
+        fn unused() { return; }
+        """)?)?
+    assert t.entry == 0 && t.order == [1, 2, 0] && t.routines[0].calls == [1]
+    let plans = t.plan()
+    assert [local.slot for local in t.routines[0].locals] == [0, 1, 1] && plans[0].slots == 2
+    assert [plan.is_live for plan in plans] == [true, true, false]
+}
+
+test "signs matter for comparisons and shifts but not for shift counts" {
+    let t = analyze(parse("""
+        fn less(a: i16, b: i16) -> bool { return a < b; }
+        fn main() -> u16 {
+            var limit: i16 = -32768;
+            limit = (limit >> 1) + 10;
+            let good = less(limit, -1) && !(limit >= 0);
+            if good { return u16(limit); } else { return u16(false); }
+        }
+        """)?)?
+    assert t.entry == 1 && [local.ty for local in t.routines[1].locals] == [.I16, .Bool]
+}
+
+test "bindings and control flow are checked" {
+    for body in [
+        "let n = 1; n = 2;", "var a = b;", "let a = 1; if true { let a = 2; }", "if false { let a = 1; } put(a);", "break;"
+        "continue;", "return 3; put(2);", "2 + 3;", "var no: void = yield();", "for i in 0..true {}", "for i in -1..1 {}"
+        "for i in 0..i {}", "for i in 1..2 { i = 1; }", "for i in 0..3 {} put(i);", "let i = 1; for i in 0..2 {}"
+        "{ let a = 1; } put(a);",
+    ] {
+        assert refusal(in_main(body)) != ""
+    }
+    assert refusal("fn main() -> u16 { if true { return 1; } }").contains("missing return")
+    assert refusal("fn main() -> u16 { return; }").contains("return")
+    assert refusal("fn main() -> u16 { return 0; } fn bad() { return 1; }").contains("void")
+    assert refusal("fn main() -> u16 {\n  return missing;\n}") == "2:10: unknown local missing"
+}
+
+test "the functions of a program are checked before any body" {
+    for source in [
+        "", "fn main() {}", "fn main(x: bool) -> u16 { return 1; }", "fn main() -> u16 { return main(); }"
+        "fn main() -> u16 { return 1; } fn put() {}", "fn main() -> u16 { return bad(2); } fn bad() -> u16 { return 9; }"
+        "fn main() -> u16 { return 0; } fn __w1() {}",
+    ] {
+        assert refusal(source) != ""
+    }
+    let main = in_main("")
+    assert refusal("") == "missing main function"
+    assert refusal("$main fn f() { g(); } fn g() { f(); }").contains("recursive")
+    assert refusal("$main fn f(v: u16, v: u16) {}").contains("duplicate") && refusal("$main $main").contains("duplicate")
+    assert refusal("$main fn f(x: bad) {}").contains("unknown type")
+}
+
+test "types do not mix without a conversion" {
+    for value in [
+        "true + 1", "3 == false", "true < true", "get(1)", "send(1)", "put(false)", "bad(3)", "true && 1", "1 + -1"
+        "i16(1) << -1", "1 + yield()", "i16(true)", "!1", "~true", "3(1)", "print(2)",
+    ] {
+        assert refusal(in_main("let v = $value;")) != ""
+    }
+    assert refusal(in_main("let v: i16 = 32768;")).contains("32767") && refusal(in_main("let v = -32769;")).contains("32768")
+}
+
+test "a function has 16 locals at once and a program 32 functions" {
+    let locals = std.text.join(["let v$i = $i;" for i in 0u64..16], " ")
+    assert refusal(in_main(locals)) == "" && refusal(in_main("$locals let extra = 1;")).contains("16 live locals")
+    let functions = "${in_main("")} ${std.text.join(["fn f$i() {}" for i in 0u64..31], " ")}"
+    assert refusal(functions) == "" && refusal("$functions fn extra() {}").contains("32 functions")
+}
+
+test "buffers need a size, a name and values of their own" {
+    for declaration in [
+        "buffer x[0];", "buffer x[513];", "buffer x[2] = [1];", "buffer x[1] = [1,2];", "buffer x[2] = \"z\";", "buffer len[1];"
+        "buffer main[1];", "buffer __w_buf[1];", "buffer x[1]; buffer x[1];",
+    ] {
+        assert refusal("$declaration ${in_main("")}") != ""
+    }
+    for body in [
+        "let x = 1;", "let a = x;", "x = 2;", "x[0] = true;", "x[true] = 0;", "x[2] = 0;", "let i = 1; put(x[i+1]);", "len(2);"
+        "let v = 2; v[0] = 1;",
+    ] {
+        assert refusal("buffer x[2]; ${in_main(body)}") != ""
+    }
+    assert refusal("buffer x[509]; ${in_main("")}") == "" && refusal("buffer x[510]; ${in_main("")}").contains("512")
+}
+
+test "code that never runs is still checked" {
+    assert refusal(in_main("if false { missing(); }")).contains("unknown function")
+    assert refusal(in_main("if false { return 5 / 0; }")).contains("divisor is zero")
+    assert refusal("${in_main("if false { again(); }")} fn again() { again(); }").contains("recursive")
+}
+
+test "names, spans and settings of services are checked before boot" {
+    for name in ["", "a b", "abcdefg", "x\\0", "\\xff"] {
+        assert refusal(in_main("remove_file(\"$name\");")).contains("file name")
+    }
+    for call in [
+        "scan(tiny)", "list_file(0, tiny)", "write(tiny, 3)", "write(0, 0)", "put_file(\"x\", tiny, 3)", "put_file(\"x\", large, 69)"
+        "spawn(tiny, 3, 0)", "read_file(tiny, large)", "write(large, false)", "stroke(large, 0)", "stroke(large, 33)"
+        "stroke(tiny, 3)", "stroke(5, 1)", "pen(1)", "print(large)", "remove_file(42)", "launch(\"\", 0)",
+    ] {
+        assert refusal("buffer tiny[2]; buffer large[68]; ${in_main("$call;")}") != ""
+    }
+    for call in ["remove_file(k)", "read_file(k, k)", "put_file(k, k, 1)", "launch(k, 0)"] {
+        assert refusal("buffer k[6]; ${in_main("$call;")}").contains("seven words")
+    }
+    for call in ["pwm(65)", "sample(b, 4, 10)", "sample(b, 1, 3)", "sample(b, 3, 513)"] {
+        assert refusal("buffer b[8]; ${in_main("$call;")}").contains("out of range")
+    }
+    assert refusal("buffer b[7]; ${in_main("sample(b, 0, 4);")}").contains("eight words")
+}

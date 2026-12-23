@@ -1,0 +1,409 @@
+namespace wick
+
+test "a constant program is one load and one exit" {
+    let p = compile("fn dead() { put(5); }\nfn main() -> u16 {\n  return 6 * 7;\n}")?
+    assert p.image.words() == [0x2000, 42, 0x0100] && p.image.line(1) == .Some(3) && p.stack == 0
+    assert !p.assembly.contains("dead:") && !p.assembly.contains("__w_div")
+    assert p.describe() == "image=3 stack=0 bss=0 free=509 install=yes"
+}
+
+test "the reserved stack is exactly what nested calls use" {
+    let p = compile("""
+        fn main() -> u16 { return combine(get(), get(), get()); }
+        fn combine(a: u16, b: u16, c: u16) -> u16 {
+            var x = a + 1;
+            var y = b + 2;
+            let z = c + 3;
+            y = y + state(1);
+            return digits(x, inc(y), inc(inc(z))) + a;
+        }
+        fn inc(n: u16) -> u16 { return n + 1; }
+        fn digits(a: u16, b: u16, c: u16) -> u16 { return a * 100 + b * 10 + c; }
+        """)?
+    let m = os.boot([p.image.clone()], 5)?
+    m.feed("\x01\x02\x03")?
+    let lowest = PAGE
+    while m.step().is_some() && m.cycles < 8000 {
+        if m.user.is_some() { lowest = std.num.min(lowest, m.cpu.at(isa.STACK)) }
+    }
+    let task = os.Task.of(m, 1)
+    assert os.outcome(m) == .Completed && task.result == 269 && task.preemptions > 0 && p.stack == PAGE - lowest
+}
+
+test "logic skips the reads that it does not need" {
+    let m = play("""
+        fn main() -> u16 {
+            let yes = get() == 'A' || get() == 'B';
+            let no = get() == 'Z' && get() == 'D';
+            if yes && !no && (get() != 'q' || get() == 'X') { print("yes"); print("yes"); } else { print("no"); }
+            return get();
+        }
+        """, "Abcd")?
+    assert m.serial.text() == "yesyes" && os.Task.of(m, 1).result == 'd'
+}
+
+test "loops break, continue and nest" {
+    let single = """
+        fn main() -> u16 {
+            var sum = 0;
+            var n = 0;
+            while n < 20 {
+                n = n + 1;
+                if n == 7 { break; }
+                if (n & 1) != 0 { continue; }
+                sum = sum + n;
+            }
+            return sum;
+        }
+        """
+    assert answer(single, "")? == 12 && compile(single)?.assembly.contains("addi r4, 1") && compile(single)?.assembly.contains("add r3, r4")
+    let nested = """
+        fn main() -> u16 {
+            var n = get();
+            var total = 0;
+            while n != 0 {
+                n = n - 1;
+                var m = n;
+                while m != 0 {
+                    m = m - 1;
+                    if m > 2 { continue; }
+                    if m == 0 { break; }
+                    total = total + m;
+                }
+                if n == 1 { break; }
+            }
+            return total / 2 + total % 4;
+        }
+        """
+    let assembly = compile(nested)?.assembly
+    assert !assembly.contains("__w_div") && assembly.contains("shri r0, 1") && assembly.contains("andi r0, 3")
+    assert answer(nested, "\x05")? == 6
+}
+
+test "division works for every word and a zero ends the task" {
+    let source = "fn calc(d: u16) -> u16 { return 65535 / d + 65535 % d; } fn main() -> u16 { return calc(get()); }"
+    assert answer(source, "\x07")? == 9363 && answer(source, "\x00")? == 65534
+    assert answer("fn main() -> u16 { return 65535 % (get() << 15); }", "A")? == 32767
+}
+
+test "signed branches, shifts and unary operators work on i16" {
+    let m = play("""
+        fn mark(ok: bool) { if ok { put('!'); return; } put('?'); }
+        fn main() -> u16 {
+            var n: i16 = i16(get() << 9);
+            mark(n < 0 && n >= -32768);
+            n = n >> 2;
+            if n > -8193 && n <= -8192 { return u16(~(-n)); }
+            return 0;
+        }
+        """, "@")?
+    assert m.serial.text() == "!" && os.Task.of(m, 1).result == 57343
+}
+
+test "a program that needs more than its page is refused" {
+    assert refusal(in_main(repeat("put(1);", 180))).contains("512")
+    assert compile("buffer pad[444] = \"${repeat("X", 444)}\"; ${in_main("")}")?.describe().ends_with("install=no")
+    assert compile(in_main("print(\"${repeat("X", 60)}\");"))?.describe().ends_with("install=yes slots=2")
+}
+
+test "equal texts are stored once, with zeros and exact lengths" {
+    let source = "fn main() -> u16 { print(\"A\\0B\"); print(\"A\\0B\"); return print(\"\"); }"
+    let assembly = compile(source)?.assembly
+    assert assembly.contains("__w_text0:") && !assembly.contains("__w_text1:")
+    let m = play(source, "")?
+    assert os.Task.of(m, 1).result == 0 && m.serial.sent == [65, 0, 66, 65, 0, 66]
+}
+
+test "sums collect in registers without the stack" {
+    let source = """
+        buffer table[3] = [3, 5, 9];
+        fn main() -> u16 {
+            var sum = 7;
+            var i = 0;
+            while i < 3 {
+                sum = sum + table[i];
+                table[i] = sum;
+                i = i + 1;
+            }
+            table[1] = sum;
+            return sum ^ table[0];
+        }
+        """
+    let p = compile(source)?
+    assert p.stack == 0 && answer(source, "")? == 18
+    for line in ["add r3, r0\n", "st r3, r0, 0\n", "sta r3, table+1\n"] { assert p.assembly.contains(line) }
+}
+
+test "operands keep their order through shifts, differences and division" {
+    let source = """
+        fn main(x: u16) -> u16 {
+            let d = get();
+            let a = get();
+            let b = get();
+            return 5000 / (d + 1) + (a - (b << get())) + (b >> get()) + x;
+        }
+        """
+    assert answer(source, "\x03\x1c\x05\x02\x01")? == 1260
+    let late = "fn main() -> u16 { return 100 - get(); }"
+    assert answer(late, "A")? == 35 && compile(late)?.stack == 0
+    let calls = "fn main() -> u16 { let a = get() * get(); let b = get() - get(); if get() < get() { return a + b; } return 0; }"
+    assert answer(calls, "\x05\x06\x07\x02\x01\x02")? == 35 && answer(calls, "\x05\x06\x07\x02\x02\x01")? == 0
+}
+
+test "a saved register is compared after the call on its right" {
+    let source = """
+        fn main() -> u16 {
+            var n: i16 = -10;
+            if n >= below() { return 1; }
+            n = n - i16(state(1));
+            if n >= i16(65526) { return 2; }
+            return u16(n);
+        }
+        fn below() -> i16 { return -9; }
+        """
+    let p = compile(source)?
+    assert p.assembly.contains("cmp r3, r0") && p.assembly.contains("sub r3, r0") && p.stack == 2
+    assert answer(source, "")? == 65525
+}
+
+test "an element is read before a later call can change it" {
+    let source = """
+        buffer x[1] = [10];
+        fn main() -> u16 {
+            let first = x[0] - overwrite();
+            if first != 7 { return 1; }
+            return x[0] + get() * get() - get();
+        }
+        fn overwrite() -> u16 { x[0] = 9; return 3; }
+        """
+    assert answer(source, "\x03\x04\x05")? == 16
+}
+
+test "deep right operands use a third register before they use the stack" {
+    let parallel = """
+        buffer table[1] = [120];
+        fn main() -> u16 {
+            let a = get();
+            let b = get();
+            return (a << 1) ^ ((b + a) >> 2) ^ (~table[0] & 255);
+        }
+        """
+    assert compile(parallel)?.stack == 0 && answer(parallel, "AB")? == 37
+    let spilled = """
+        fn main() -> u16 {
+            var a = 5;
+            var b = 10;
+            var c = 15;
+            var d = 20;
+            var e = 30;
+            return (a + b * c) - ((d + e) ^ a);
+        }
+        """
+    let p = compile(spilled)?
+    assert p.stack == 2 && p.assembly.contains("ld r2, r6, 1") && answer(spilled, "")? == 100
+}
+
+test "constants and dead branches cost no words" {
+    let p = compile("""
+        buffer page[509];
+        fn main() -> u16 {
+            let a = 1;
+            let b = a + 1;
+            let c = b + 1;
+            let d = c + 1;
+            let e = d + 1;
+            if e != 5 { return large(); }
+            return e;
+        }
+        fn large() -> u16 { return 12 / get(); }
+        """)?
+    assert p.image.size() == 3 && p.stack == 0 && p.map.frames.len() == 1 && p.map.floor == 512
+    let source = """
+        fn leaf() -> u16 { return get() + 1; }
+        fn dead() -> u16 { print("unreachable"); return 0; }
+        fn choose() -> u16 {
+            while false { dead(); }
+            if true || dead() == 1 { return leaf(); } else { return dead(); }
+        }
+        fn main() -> u16 {
+            let flag = false && dead() > 0;
+            if flag { return dead(); } else { return choose(); }
+        }
+        """
+    let live = compile(source)?
+    assert !live.assembly.contains("dead:") && !live.assembly.contains("unreachable") && live.map.frames.len() == 3
+    assert answer(source, "A")? == 66
+}
+
+test "neighbouring words move with one address inside a proven loop" {
+    let source = """
+        buffer line[8] = "abcdefgh";
+        fn main() -> u16 {
+            var i = 0;
+            while i < len(line) - 1 {
+                line[i] = line[i + 1];
+                i = i + 1;
+            }
+            return write(line, len(line));
+        }
+        """
+    let p = compile(source)?
+    assert !p.assembly.contains("__w_bounds") && p.assembly.contains("ld r0, r2, 1\nst r0, r2, 0") && p.stack == 0
+    assert play(source, "")?.serial.text() == "bcdefghh"
+    let two = """
+        buffer x[4] = "abcd";
+        buffer y[4] = "WXYZ";
+        fn main() -> u16 {
+            var i = 0;
+            while i <= 2 { x[i + 1] = y[i]; i = i + 1; }
+            return write(x, len(x));
+        }
+        """
+    assert play(two, "")?.serial.text() == "aWXY" && !compile(two)?.assembly.contains("__w_bounds")
+}
+
+test "a bound no longer proven is checked at run time" {
+    for body in [
+        "i = 8; a[i] = 4;", "if get() != 0 { i = 8; } a[i] = 4;", "if get() == 0 { break; } else { i = 8; } a[i] = 4;"
+        "var j = 0; while j < 1 { i = 8; j = j + 1; } a[i] = 4;", "var j = 0; while j < 2 { a[i] = 4; i = 8; j = j + 1; }"
+        "a[i] = a[i + 8];", "a[i + 65535] = 2;",
+    ] {
+        assert answer("buffer a[8]; ${in_main("var i = 0; while i < 7 { $body break; }")}", "x")? == 65533
+    }
+    assert answer("buffer a[8]; fn main() -> u16 { var i = 9; while i < 8 { put(a[i]); break; } return a[i]; }", "")? == 65533
+    assert answer("buffer x[4]; ${in_main("var i = 3; while i <= 3 { x[i] = x[i+1]; break; }")}", "")? == 65533
+    let masked = "buffer t[4] = \"ABCD\"; fn main() -> u16 { return t[get() & 3]; }"
+    assert !compile(masked)?.assembly.contains("__w_bounds") && answer(masked, "")? == 68
+    assert answer("buffer t[3]; fn main() -> u16 { return t[get() & 3]; }", "")? == 65533
+}
+
+test "an index is checked once, before the value is computed" {
+    let source = "buffer v[4]; fn main() -> u16 { v[get()] = get() + 1; return v[get()]; }"
+    for (input, result, reads) in [("\x03A\x03", 66u16, 3u64), ("\x04A\x03", 65533, 1), ("\x03Z\x04", 65533, 3)] {
+        let m = play(source, input)?
+        assert os.Task.of(m, 1).result == result && m.serial.cursor == reads
+    }
+}
+
+test "a fixed range proves its indices and honours continue" {
+    let source = """
+        buffer bytes[5] = "abcde";
+        fn main() -> u16 {
+            for i in 0..len(bytes) {
+                if i == 2 { continue; }
+                bytes[i] = bytes[i] - 32;
+            }
+            return write(bytes, len(bytes));
+        }
+        """
+    let p = compile(source)?
+    assert !p.assembly.contains("__w_bounds") && p.stack == 0 && play(source, "")?.serial.text() == "ABcDE"
+    assert answer("buffer x[2]; ${in_main("for i in 0..3 { x[i] = i; }")}", "")? == 65533
+    let varying = "buffer x[2]; ${in_main("for i in 0..get() { x[i] = i; }")}"
+    assert answer(varying, "\x03")? == 65533 && answer(varying, "\x02")? == 0
+}
+
+test "both ends of a range are taken once, from left to right" {
+    let source = """
+        fn main() -> u16 {
+            var n = 0;
+            var count = 0;
+            var extra = 100;
+            for i in get()..limit(get()) {
+                var old = count;
+                count = count + i;
+                extra = extra - 1;
+                n = old;
+            }
+            return count + extra + n + get();
+        }
+        fn limit(x: u16) -> u16 { return x; }
+        """
+    let m = play(source, "\x03\x06\x02")?
+    assert os.Task.of(m, 1).result == 118 && m.serial.cursor == 3 && answer(source, "\x06\x03\x02")? == 102
+    assert answer("fn main() -> u16 { var end = 5; for i in 1..end { end = end - 1; } return end; }", "")? == 1
+}
+
+test "ranges nest, stop before they wrap and vanish when empty" {
+    let nested = """
+        fn main() -> u16 {
+            var total = 0;
+            {
+                let step = get();
+                for i in 0..3 {
+                    for j in i..step {
+                        if j == 3 { break; }
+                        if j == i { continue; }
+                        total = total + i * 10 + j;
+                    }
+                    if i == 1 { continue; }
+                    total = total + 100;
+                }
+            }
+            let step = 1;
+            return total + step;
+        }
+        """
+    assert answer(nested, "\x04")? == 216
+    let high = """
+        fn main() -> u16 {
+            var result = 0;
+            for i in 65535..65535 { dead(); }
+            for i in 65534..1 { dead(); }
+            for i in 65533..65535 { result = result + i; }
+            return result;
+        }
+        fn dead() { put(1); }
+        """
+    assert !compile(high)?.assembly.contains("dead:") && answer(high, "")? == 65531
+    assert answer("fn main() -> u16 { for i in get()..0 { return i; } return get(); }", "AB")? == 66
+}
+
+test "an update of a neighbour keeps its address across a spilled operand" {
+    let source = """
+        buffer table[5] = [2,0,0,0,0];
+        fn main(a: u16) -> u16 {
+            var b = 1;
+            var c = 2;
+            let step = get();
+            for i in 0..4 { table[i+1] = table[i] * step; }
+            return table[4] + a + b + c;
+        }
+        """
+    let p = compile(source)?
+    assert !p.assembly.contains("__w_bounds") && p.stack == 2 && answer(source, "\x03")? == 165
+}
+
+test "words with a value are in the image and the others after it" {
+    let source = """
+        buffer table[3] = [0x1234, 'Z', 65535];
+        buffer scratch[10];
+        fn main() -> u16 {
+            scratch[9] = table[0] + scratch[0];
+            return scratch[len(scratch) - 1];
+        }
+        buffer tail[5];
+        """
+    let p = compile(source)?
+    let end = p.image.size()
+    assert [buffer.base for buffer in p.map.buffers] == [end - 3, end, end + 10] && p.bss == 15
+    assert p.assembly.contains("sta r0, scratch+9") && asm.assemble(p.assembly)?.words() == p.image.words()
+    let m = play(source, "")?
+    assert os.Task.of(m, 1).result == 0x1234 && m.ram.at(os.window(1) + end + 9) == 0x1234
+}
+
+test "two tasks from one program have their own buffers" {
+    let p = compile("""
+        buffer data[8] = "ABCDEFGH";
+        buffer index[2] = [3, 5];
+        fn main() -> u16 {
+            let slot = pid() - 1;
+            update(index[slot], 64 + pid());
+            return data[index[0]] + data[index[1]];
+        }
+        fn update(i: u16, v: u16) { data[i] = v; }
+        """)?
+    let m = os.boot([p.image.clone(), p.image.clone()], 5)?
+    m.run(5000)
+    assert os.Task.of(m, 1).result == 65 + 70 && os.Task.of(m, 2).result == 68 + 66
+}

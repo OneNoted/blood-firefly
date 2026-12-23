@@ -1,0 +1,90 @@
+namespace wick
+
+test "tokens keep their columns and the source has an end" {
+    let tokens = scan("let _k2: u16 = 0xfe; // ignored\r\n\tok = _k2 >= 0b11 && true;\n")?
+    assert tokens.len() == 16 && tokens[0].lexeme == .Mark("let") && tokens[1].lexeme == .Name("_k2")
+    assert tokens[5].lexeme == .Number(254) && tokens[7].at == Position { line: 2, column: 2 }
+    assert tokens[10].lexeme == .Mark(">=") && tokens[11].lexeme == .Number(3) && tokens[12].lexeme == .Mark("&&")
+    assert tokens[15].lexeme == .End && tokens[15].at == Position { line: 3, column: 1 }
+}
+
+test "operators pair up and quotes hold escapes" {
+    let tokens = scan("-> << <= < >> >= > == != ! || | & / % 'x' '\\x00' '\\n' '\\'' '\"' \"a\\\"//\"")?
+    let numbers = [token.lexeme.clone() for token in tokens if token.lexeme is .Number(_)]
+    assert tokens.len() == 22 && tokens[0].lexeme == .Mark("->") && tokens[3].lexeme == .Mark("<") && tokens[6].lexeme == .Mark(">")
+    assert numbers == [.Number(120), .Number(0), .Number(10), .Number(39), .Number(34)]
+    assert tokens[20].lexeme == .Quote(Text { spelling: "\"a\\\"//\"", size: 4 })
+}
+
+test "bad literals and bytes are found where they start" {
+    for source in ["65536", "0b2", "0xfg", "777name", "''", "'ab'", "'x", "\"\\q\"", "\"a\n\"", "ß", "@"] {
+        assert refusal("x\n  $source").starts_with("2:3: ") || refusal("fn\n  $source").starts_with("2:3: ")
+    }
+    assert scan(" // end of source")?.len() == 1 && scan("10//✓")?.len() == 2
+    assert refusal(repeat("b", 65)) == "1:1: name exceeds 64 bytes"
+    assert refusal(repeat(";", 4097)).contains("4096 tokens") && refusal(repeat(";", 16385)).contains("16 KiB")
+}
+
+priv fn spell(e: Expression) -> str {
+    match e.form {
+        .Number(word) => "$word",
+        .Flag(is_set) => "$is_set",
+        .Name(name) => name.clone(),
+        .Quote(text) => text.spelling.clone(),
+        .Element { buffer, index } => "$buffer[${spell(index.view())}]",
+        .Call { name, arguments } => "$name(${std.text.join([spell(a) for a in arguments], " ")})",
+        .Unary { op, operand } => "${match op { .Not => "!", .Invert => "~", .Negate => "-" }}${spell(operand.view())}",
+        .Binary { op, left, right } => "(${spell(left.view())} ${op.precedence()} ${spell(right.view())})",
+    }
+}
+
+priv fn returned(source: str) -> str fails { Error } {
+    let m = parse("fn f() { return $source; }")?
+    if m.functions[0].body[0].action is .Return(.Some(e)) { spell(e) } else { "" }
+}
+
+test "operators bind by precedence and to the left" {
+    assert returned("!false && 1 + 2 * 3 << 4 == a || b < -2")? == "((!false 2 (((1 9 (2 10 3)) 8 4) 6 a)) 1 (b 7 -2))"
+    assert returned("10 - 2 - 3")? == "((10 9 2) 9 3)" && returned("a | b ^ c & d")? == "(a 3 (b 4 (c 5 d)))"
+    assert returned("f(1, g(), t[i + 1])")? == "f(1 g() t[(i 9 1)])"
+}
+
+test "statements nest and else takes another if" {
+    let m = parse("""
+        fn start(a: u16, b: i16) -> bool {
+            var b: u16 = 10;
+            while b != 0 {
+                b = b - 1;
+                if a == b { continue; } else if b < 2 { break; } else { put(b); }
+            }
+            return;
+        }
+        fn next() -> u16 { return 7; }
+        """)?
+    let f = m.functions[0]
+    assert m.functions.len() == 2 && f.parameters[1].type_name.text == "i16" && f.result.get()?.text == "bool"
+    assert f.body[0].action is .Bind { is_mutable: true, .. } && f.body[2].action is .Return(.None)
+    let .While { body, .. } = f.body[1].action else { fail NotFound {} }
+    assert body[0].action is .Assign { .. }
+    let .If { otherwise, .. } = body[1].action else { fail NotFound {} }
+    assert otherwise.len() == 1 && otherwise[0].action is .If { .. }
+}
+
+test "syntax errors stop at the token that is wrong" {
+    assert refusal("fn f() {\n  return 3\n}").starts_with("3:1: ") && refusal("fn f() {").starts_with("1:9: ")
+    for source in ["fn true() {}", "fn f(a: x, b: y, c: z, d: q) {}", "fn f(,) {}", "fn f(a u16) {}", "fn f() -> {}"] {
+        assert refusal(source).starts_with("1:")
+    }
+    for body in [
+        "let = 1;", "var x;", "return 1 + ;", "if ok return;", "f(1,2,3,4);", "f(2,);", "a = ;", "while {}", "1 = 2;", "continue"
+        "if a {} else 7;", "for i in 0.3 {}", "for i in 0...3 {}", "for i = 0..1 {}", "for i in 0..1 put(i);",
+    ] {
+        assert (try parse("fn f() { $body }")).is_err()
+    }
+}
+
+test "depth and height have their own limits" {
+    assert refusal("fn f() { return ${repeat("(", 48)}1${repeat(")", 48)}; }").contains("nesting")
+    assert refusal("fn f() { return 1${repeat("+1", 48)}; }").contains("tree")
+    assert refusal("fn f() { ${repeat("if a { ", 32)} ${repeat("}", 33)}").contains("nesting")
+}

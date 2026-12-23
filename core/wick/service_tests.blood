@@ -1,0 +1,152 @@
+namespace wick
+
+test "two programs exchange a message" {
+    let one = compile("fn main() -> u16 { let n = recv(); put(n); return pid(); }")?
+    let two = compile("fn main() -> u16 { sleep(7); yield(); return send(1, 'K'); }")?
+    let m = os.boot([one.image, two.image], 7)?
+    m.run(3000)
+    assert m.serial.text() == "K" && os.Task.of(m, 1).result == 1 && os.Task.of(m, 2).result == 0
+}
+
+test "a write and a scan share a checked buffer" {
+    let source = """
+        buffer frame[8] = [128, 64, 32, 16, 8, 4, 2, 1];
+        fn main() -> u16 { if scan(frame) != 0 { return 1; } return write(frame, get()); }
+        """
+    let m = play(source, "\x08")?
+    assert os.Task.of(m, 1).result == 8 && m.leds.frames == 1 && m.leds.unsafe_edges == 0
+    assert m.serial.sent == [128, 64, 32, 16, 8, 4, 2, 1] && m.leds.last.picture().starts_with("@       \n @      ")
+    let bad = play(source, "\x09")?
+    assert os.Task.of(bad, 1).result == 65533 && bad.serial.sent.is_empty()
+}
+
+test "files move counted words and leave the rest of a buffer alone" {
+    let m = play("""
+        buffer letters[3] = "abc";
+        buffer name[7];
+        buffer copy[65];
+        fn main() -> u16 {
+            if put_file("key", letters, len(letters)) != 3 { return 10; }
+            if list_file(0, name) != 3 { return 11; }
+            write(name, 3);
+            copy[3] = '!';
+            if read_file("key", copy) != 3 { return 12; }
+            write(copy, 4);
+            if remove_file("key") != 0 { return 13; }
+            return read_file("key", copy);
+        }
+        """, "")?
+    assert m.serial.text() == "keyabc!" && os.Task.of(m, 1).result == 65534 && os.read_catalog(m.drive)?.files.is_empty()
+}
+
+test "a file larger than its buffer is not read in part" {
+    let source = """
+        buffer input[2] = "ok";
+        buffer output[1] = "X";
+        fn main() -> u16 {
+            let code = put_file("ok", input, get());
+            if code != 2 { return code; }
+            let n = read_file("ok", output);
+            put(output[0]);
+            return n;
+        }
+        """
+    let small = play(source, "\x02")?
+    assert small.serial.text() == "X" && os.Task.of(small, 1).result == 65532
+    let bad = play(source, "\x03")?
+    assert os.Task.of(bad, 1).result == 65533 && bad.drive.writes == 0
+    small.drive.is_protected = true
+    assert os.Task.of(on_disk(small.drive, "fn main() -> u16 { return remove_file(\"ok\"); }")?, 1).result == 65530
+}
+
+test "buffers above one sector use the long calls" {
+    let source = """
+        buffer words[130];
+        fn main() -> u16 {
+            words[0] = 100;
+            words[64] = 200;
+            words[129] = 300;
+            if put_file("many", words, len(words)) != 130 { return 1; }
+            words[129] = 0;
+            if read_file("many", words) != 130 { return 2; }
+            return words[0] + words[64] + words[129];
+        }
+        """
+    let assembly = compile(source)?.assembly
+    assert assembly.contains("svc 20") && assembly.contains("svc 21")
+    assert os.Task.of(on_disk(blank(), source)?, 1).result == 600
+}
+
+test "names can come from the directory or from input" {
+    let directory = """
+        buffer key[7];
+        buffer value[2];
+        fn main() -> u16 {
+            if list_file(0, key) != 2 { return 1; }
+            if read_file(key, value) != 2 { return 2; }
+            if remove_file(key) != 0 { return 3; }
+            return value[1];
+        }
+        """
+    let m = on_disk(os.import_file(blank(), "log-01", [0xffff, 321], false)?, directory)?
+    assert os.Task.of(m, 1).result == 321 && os.read_catalog(m.drive)?.files.is_empty()
+    let typed = """
+        buffer key[7];
+        buffer data[2] = "ok";
+        fn main() -> u16 {
+            key[0] = get();
+            if put_file(key, data, 2) != 2 { return 1; }
+            if read_file(key, key) != 2 { return 2; }
+            return write(key, 2);
+        }
+        """
+    let named = play(typed, "z")?
+    assert named.serial.text() == "ok" && os.read_catalog(named.drive)?.files[0].name == "z"
+    for data in ["0,1,2,3,4,5,6", "65,32,0,0,0,0,0", "66,256,0,0,0,0,0", "65,66,67,68,69,70,71"] {
+        let bad = play("buffer key[7] = [$data]; fn main() -> u16 { return remove_file(key); }", "")?
+        assert os.Task.of(bad, 1).result == 65535 && bad.drive.reads == 0 && bad.drive.writes == 0
+    }
+}
+
+test "children start from words or from a file and are joined" {
+    let source = "buffer child[2] = [0x3001, 0x0100]; fn main() -> u16 { return join(spawn(child, get(), get())); }"
+    let m = play(source, "\x02A")?
+    assert os.Task.of(m, 1).result == 66 && os.Task.of(m, 2).state == .Reaped
+    assert answer(source, "\x03A")? == 65533
+    let double = compile("fn main(arg: u16) -> u16 { return arg * 2; }")?
+    let drive = os.install(blank(), "double", double.image.words())?
+    assert os.Task.of(on_disk(drive, "fn main() -> u16 { return join(launch(\"double\", 21)); }")?, 1).result == 42
+    let chosen = "buffer name[7]; fn main() -> u16 { if list_file(0, name) > 448 { return 1; } return join(launch(name, 86)); }"
+    assert os.Task.of(on_disk(drive, chosen)?, 1).result == 172
+}
+
+test "a program measures the output that it drives" {
+    let m = play("""
+        buffer samples[8];
+        fn main() -> u16 {
+            if pwm(64) != 0 { return 1; }
+            sleep(1050);
+            if sample(samples, 0, 4) != 8 { return 2; }
+            if pwm(0) != 0 { return 3; }
+            return samples[7];
+        }
+        """, "")?
+    assert os.Task.of(m, 1).result == board.TOP_LEVEL && m.analog.duty == 0
+    assert answer("fn main() -> u16 { return pwm(get()); }", "A")? == 65535
+}
+
+test "a program recovers from a travel stop and asks where the pen is" {
+    let m = play("""
+        buffer commands[4] = [23, 17, 21, 28];
+        fn main() -> u16 {
+            if stroke(commands, 1) != 16 { return 1; }
+            commands[0] = 1;
+            if stroke(commands, 4) != 0 { return 2; }
+            return pen();
+        }
+        """, "")?
+    assert os.Task.of(m, 1).result == 259 && m.plotter.status().ends_with("faults=0000 moves=6 missed=1 marks=6")
+    let dynamic = "buffer b[2] = [17,20]; fn main() -> u16 { return stroke(b, get()); }"
+    let long = play(dynamic, "\x03")?
+    assert os.Task.of(long, 1).result == 65533 && long.plotter.moves == 0 && answer(dynamic, "\x00")? == 65535
+}

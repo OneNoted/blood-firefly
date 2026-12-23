@@ -70,3 +70,5 @@ priv fn shift(op: Op, a: u16, count: u16) -> Outcome {
         _ => settle(a >> count, last_right, false),
     }
 }
+
+pub fn Op.commutes(op: Op) -> bool { op is .Add | .And | .Or | .Xor | .Mul }

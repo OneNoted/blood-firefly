@@ -1,0 +1,21 @@
+namespace wick
+
+@derive(Copy, Eq)
+pub struct Position {
+    pub line: u32
+    pub column: u32
+}
+
+pub struct Error {
+    pub at: Option<Position> = .None
+    pub message: str
+}
+
+impl std.Show for Error {
+    fn show(e: Error, mut out: str) {
+        if e.at is .Some(at) { out.push("${at.line}:${at.column}: ") }
+        out.push(e.message)
+    }
+}
+
+pub fn Position.bad(at: Position, move message: str) -> Error { Error { at: .Some(at), message } }

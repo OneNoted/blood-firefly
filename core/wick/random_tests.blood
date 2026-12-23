@@ -1,0 +1,58 @@
+namespace wick
+
+priv struct Sample {
+    folded: str
+    live: str
+    value: u16
+}
+
+priv const NAMES: [str; 4] = ["a", "b", "c", "d"]
+
+priv fn sample(mut t: std.Tape, values: [u16; 4], depth: u64) -> Sample {
+    if depth == 0 || t.pick(5) == 0 {
+        let index = t.pick(4)
+        return Sample { folded: "${values[index]}", live: NAMES[index].clone(), value: values[index] }
+    }
+    let x = sample(mut t, values, depth - 1)
+    let y = sample(mut t, values, depth - 1)
+    let (a, b) = (x.value, y.value)
+    let (i, j) = (a.to_i16(), b.to_i16())
+    let (pattern, value): (str, u16) = match t.pick(20) {
+        0 => ("(X + Y)", a.wrapping_add(b)),
+        1 => ("(X - Y)", a.wrapping_sub(b)),
+        2 => ("(X * Y)", a.wrapping_mul(b)),
+        3 => ("(X & Y)", a & b),
+        4 => ("(X | Y)", a | b),
+        5 => ("(X ^ Y)", a ^ b),
+        6 => ("(X << Y)", a << (b & 15)),
+        7 => ("(X >> Y)", a >> (b & 15)),
+        8 => ("u16(i16(X) >> Y)", (i >> (j & 15)).to_u16()),
+        9 => ("(X / (Y | 1))", a / (b | 1)),
+        10 => ("(X % (Y | 1))", a % (b | 1)),
+        11 => ("~X", ~a),
+        12 => ("u16(-i16(X))", 0u16.wrapping_sub(a)),
+        13 => ("u16(X < Y)", isa.bit(a < b)),
+        14 => ("u16(X >= Y)", isa.bit(a >= b)),
+        15 => ("u16(i16(X) <= i16(Y))", isa.bit(i <= j)),
+        16 => ("u16(i16(X) > i16(Y))", isa.bit(i > j)),
+        17 => ("u16(X == Y || X > 9)", isa.bit(a == b || a > 9)),
+        18 => ("u16(X != 0 && !(Y == 0))", isa.bit(a != 0 && b != 0)),
+        _ => ("(X / 8 + Y % 16)", (a / 8).wrapping_add(b % 16)),
+    }
+    Sample { folded: fill(pattern, x.folded, y.folded), live: fill(pattern, x.live, y.live), value }
+}
+
+priv fn fill(pattern: str, x: str, y: str) -> str { pattern.replace("X", "\0").replace("Y", y).replace("\0", x) }
+
+test "programs compute what the language says, folded and at run time" {
+    verify.property(seed: 15807, trials: 60) { mut t =>
+        let edges: [u16; 6] = [0, 1, 255, 0x7fff, 0x8000, 0xffff]
+        let values: [u16; 4] = [0; 4]
+        for value in mut values { value = if t.draw<bool>() { edges[t.pick(6)] } else { t.draw<u16>() } }
+        let s = sample(mut t, values, 3)
+        let folded = analyze(parse("fn main() -> u16 { return ${s.folded}; }")?)?
+        let is_folded = folded.routines[0].body[0].work is .Return(.Some(result)) && result.constant() == .Some(s.value)
+        let locals = std.text.join(["var ${NAMES[i]} = ${values[i]};" for i in 0u64..4], " ")
+        is_folded && answer("fn main() -> u16 { $locals return ${s.live}; }", "")? == s.value
+    }
+}

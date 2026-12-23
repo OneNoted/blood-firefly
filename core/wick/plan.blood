@@ -1,0 +1,97 @@
+namespace wick
+
+@derive(Copy)
+pub struct Plan {
+    pub slots: u16 = 0
+    pub is_live: bool = false
+}
+
+pub fn is_empty_range(first: Value, stop: Value) -> bool {
+    first.constant() is .Some(from) && stop.constant() is .Some(to) && from >= to
+}
+
+pub fn Tree.plan(mut t: Tree) -> Vec<Plan> {
+    let plans = Vec.filled(t.routines.len(), Plan {})
+    plans[t.entry].is_live = true
+    for i in 0..t.order.len() {
+        let id = t.order[t.order.len() - 1 - i]
+        if !plans[id].is_live { continue }
+        let routine = t.routines[id]
+        let layout = Layout { slots: routine.parameters, locals: routine.locals.clone() }
+        for i in 0..routine.parameters { layout.locals[i.to_u64()].slot = i }
+        layout.block(routine.body, routine.parameters)
+        plans[id].slots = layout.slots
+        for callee in layout.calls { plans[callee].is_live = true }
+        t.routines[id].locals = move layout.locals
+    }
+    plans
+}
+
+priv struct Layout {
+    slots: u16
+    locals: Vec<Local>
+    calls: Vec<u64> = []
+}
+
+priv fn Layout.reserve(mut l: Layout, end: u16) { l.slots = std.num.max(l.slots, end) }
+
+priv fn Layout.block(mut l: Layout, steps: Vec<Step>, base: u16) {
+    let next = base
+    for step in steps {
+        l.step(step, next)
+        if step.work is .Declare { local, .. } && l.locals[local].constant.is_none() {
+            l.locals[local].slot = next
+            next += 1
+            l.reserve(next)
+        }
+    }
+}
+
+priv fn Layout.step(mut l: Layout, step: Step, base: u16) {
+    match step.work {
+        .Block(steps) => l.block(steps, base),
+        .Declare { value, .. } | .Set { value, .. } | .Evaluate(value) | .Return(.Some(value)) => l.value(value),
+        .Return(.None) | .Break | .Continue => {},
+        .Put { index, value, .. } => {
+            l.value(index)
+            l.value(value)
+        },
+        .If { condition, body, otherwise } => {
+            l.value(condition)
+            if !condition.is_false() { l.block(body, base) }
+            if !condition.is_true() { l.block(otherwise, base) }
+        },
+        .While { condition, body } => {
+            if condition.is_false() { return }
+            l.value(condition)
+            l.block(body, base)
+        },
+        .For { local, first, stop, body } => {
+            if is_empty_range(first, stop) { return }
+            l.value(first)
+            l.value(stop)
+            l.locals[local].slot = base
+            let next = if stop.constant().is_some() { base + 1 } else { base + 2 }
+            l.reserve(next)
+            l.block(body, next)
+        },
+    }
+}
+
+priv fn Layout.value(mut l: Layout, v: Value) {
+    match v.kind {
+        .Constant(_) | .Quote(_) | .Buffer(_) | .Local(_) => {},
+        .Element { index, .. } => l.value(index.view()),
+        .Convert(inner) => l.value(inner.view()),
+        .Unary { operand, .. } => l.value(operand.view()),
+        .Binary { left, right, .. } => {
+            l.value(left.view())
+            l.value(right.view())
+        },
+        .Service { arguments, .. } => for argument in arguments { l.value(argument) },
+        .Call { function, arguments } => {
+            if !l.calls.contains(function) { l.calls.push(function) }
+            for argument in arguments { l.value(argument) }
+        },
+    }
+}

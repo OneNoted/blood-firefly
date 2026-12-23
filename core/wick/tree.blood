@@ -1,0 +1,119 @@
+namespace wick
+
+@derive(Copy, Eq)
+pub enum Type { U16, I16, Bool, Void, Text, Buffer }
+
+impl std.Show for Type {
+    fn show(t: Type, mut out: str) {
+        out.push(match t { .U16 => "u16", .I16 => "i16", .Bool => "bool", .Void => "void", .Text => "text", .Buffer => "buffer" })
+    }
+}
+
+pub fn Type.is_integer(t: Type) -> bool { t is .U16 | .I16 }
+
+pub fn Type.is_scalar(t: Type) -> bool { t is .U16 | .I16 | .Bool }
+
+pub fn Type.scalar_named(name: str) -> Option<Type> {
+    match name { "u16" => .Some(.U16), "i16" => .Some(.I16), "bool" => .Some(.Bool), _ => .None }
+}
+
+pub enum Kind {
+    Constant(u16)
+    Quote(Text)
+    Buffer(u64)
+    Local(u64)
+    Element { buffer: u64, index: Box<Value> }
+    Convert(Box<Value>)
+    Unary { op: Unary, operand: Box<Value> }
+    Binary { op: Binary, left: Box<Value>, right: Box<Value> }
+    Call { function: u64, arguments: Vec<Value> }
+    Service { service: Builtin, arguments: Vec<Value> }
+}
+
+pub struct Value {
+    pub at: Position
+    pub ty: Type
+    pub kind: Kind
+}
+
+pub struct Step {
+    pub line: u32
+    pub work: Work
+}
+
+pub enum Work {
+    Block(Vec<Step>)
+    Declare { local: u64, value: Value }
+    Set { local: u64, value: Value }
+    Put { buffer: u64, index: Value, value: Value }
+    Evaluate(Value)
+    If { condition: Value, body: Vec<Step>, otherwise: Vec<Step> }
+    While { condition: Value, body: Vec<Step> }
+    For { local: u64, first: Value, stop: Value, body: Vec<Step> }
+    Return(Option<Value>)
+    Break
+    Continue
+}
+
+pub struct Local {
+    pub name: str
+    pub ty: Type
+    pub is_mutable: bool
+    pub constant: Option<u16> = .None
+    pub slot: u16 = 0
+    pub begin: u16 = 0
+    pub limit: u16 = 0
+}
+
+pub struct Routine {
+    pub name: Name
+    pub parameters: u16
+    pub result: Type
+    pub locals: Vec<Local>
+    pub body: Vec<Step>
+    pub calls: Vec<u64>
+}
+
+pub struct Tree {
+    pub routines: Vec<Routine>
+    pub buffers: Vec<Buffer>
+    pub entry: u64
+    pub order: Vec<u64>
+}
+
+pub fn Value.constant(v: Value) -> Option<u16> { if v.kind is .Constant(word) { .Some(word) } else { .None } }
+
+pub fn Value.is_leaf(v: Value) -> bool { v.kind is .Constant(_) | .Quote(_) | .Buffer(_) | .Local(_) }
+
+pub fn Value.is_true(v: Value) -> bool { v.constant() == .Some(1) }
+
+pub fn Value.is_false(v: Value) -> bool { v.constant() == .Some(0) }
+
+pub fn Binary.alu(op: Binary, is_signed: bool) -> Option<isa.Op> {
+    let found: isa.Op = match op {
+        .Add => .Add,
+        .Subtract => .Sub,
+        .Multiply => .Mul,
+        .And | .Both => .And,
+        .Or | .Either => .Or,
+        .Xor => .Xor,
+        .ShiftLeft => .Shl,
+        .ShiftRight => if is_signed { .Sar } else { .Shr },
+        .Equal | .NotEqual | .Less | .AtMost | .Greater | .AtLeast => .Cmp,
+        .Divide | .Remainder => return .None,
+    }
+    .Some(found)
+}
+
+pub fn Binary.condition(op: Binary, is_signed: bool) -> Option<isa.Condition> {
+    let found: isa.Condition = match op {
+        .Equal => .Equal,
+        .NotEqual => .NotEqual,
+        .Less => if is_signed { .Less } else { .CarryClear },
+        .AtMost => if is_signed { .AtMost } else { .LowerOrSame },
+        .Greater => if is_signed { .Greater } else { .Higher },
+        .AtLeast => if is_signed { .AtLeast } else { .CarrySet },
+        _ => return .None,
+    }
+    .Some(found)
+}

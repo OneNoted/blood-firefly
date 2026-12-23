@@ -1,0 +1,129 @@
+namespace wick
+
+pub const HOMES: u16 = 3
+priv const RESULT: isa.Reg = isa.Reg(0)
+priv const SCRATCH: isa.Reg = isa.Reg(1)
+priv const SECOND: isa.Reg = isa.Reg(2)
+
+@derive(Copy)
+pub enum Home { Register(isa.Reg), Spilled(u16) }
+
+pub struct StoredText {
+    pub text: Text
+    pub line: u32
+}
+
+pub struct Generator {
+    pub code: Code = Code {}
+    pub locals: Vec<Local> = []
+    pub depths: Vec<u16>
+    pub pushed: u16 = 0
+    pub peak: u16 = 0
+    pub is_linked: bool = false
+    pub exit: Option<str> = .None
+    pub again: str = ""
+    pub leave: str = ""
+    pub labels: u64 = 0
+    pub texts: Vec<StoredText> = []
+    pub divides: bool = false
+    pub checks_bounds: bool = false
+    pub guard: Option<Guard> = .None
+}
+
+pub fn home(slot: u16) -> Home {
+    if slot < HOMES { .Register(isa.Reg((slot + HOMES).to_u8())) } else { .Spilled(slot - HOMES) }
+}
+
+pub fn Generator.emit(mut g: Generator, move text: str) { g.code.emit(text) }
+
+pub fn Generator.label(mut g: Generator) -> str {
+    g.labels += 1
+    "__w${g.labels}"
+}
+
+pub fn Generator.reserve(mut g: Generator, extra: u16) { g.peak = std.num.max(g.peak, g.pushed + extra) }
+
+pub fn Generator.push(mut g: Generator, r: isa.Reg) {
+    g.emit("push $r")
+    g.pushed += 1
+    g.reserve(0)
+}
+
+pub fn Generator.pop(mut g: Generator, r: isa.Reg) {
+    g.emit("pop $r")
+    g.pushed -= 1
+}
+
+pub fn Generator.assign(mut g: Generator, dst: isa.Reg, src: isa.Reg) { if dst != src { g.emit("mov $dst, $src") } }
+
+pub fn Generator.call(mut g: Generator, target: str, depth: u16) {
+    g.is_linked = true
+    g.reserve(depth)
+    g.emit("call $target")
+}
+
+pub fn Generator.register_of(g: Generator, v: Value) -> Option<isa.Reg> {
+    let .Local(id) = v.kind else { return .None }
+    if home(g.locals[id].slot) is .Register(r) { .Some(r) } else { .None }
+}
+
+pub fn Generator.load_slot(mut g: Generator, slot: u16, dst: isa.Reg) {
+    match home(slot) {
+        .Register(r) => g.assign(dst, r),
+        .Spilled(offset) => {
+            let at = offset + g.pushed
+            if at < 32 { return g.emit("ld $dst, r6, $at") }
+            g.assign(dst, isa.STACK)
+            g.emit("addi $dst, $at")
+            g.emit("ld $dst, $dst, 0")
+        },
+    }
+}
+
+pub fn Generator.store_slot(mut g: Generator, slot: u16) {
+    match home(slot) {
+        .Register(r) => g.assign(r, RESULT),
+        .Spilled(offset) => g.emit("st r0, r6, $offset"),
+    }
+}
+
+pub fn Generator.load(mut g: Generator, t: Tree, v: Value, dst: isa.Reg) {
+    g.code.line = .Some(v.at.line)
+    match v.kind {
+        .Constant(word) => g.emit("li $dst, $word"),
+        .Buffer(id) => g.emit("li $dst, ${t.buffers[id].name.text}"),
+        .Quote(text) => {
+            let spelling = "${text.spelling[..text.spelling.len() - 1]}\\0\""
+            let label = g.text(Text { spelling, size: text.size + 1 }, v.at.line)
+            g.emit("li $dst, $label")
+        },
+        .Local(id) => g.load_slot(g.locals[id].slot, dst),
+        _ => {},
+    }
+}
+
+pub fn Generator.text(mut g: Generator, move text: Text, line: u32) -> str {
+    if text.size == 0 { return "0" }
+    if (g.texts.find_index { known => known.text == text }) is .Some(id) { return "__w_text$id" }
+    g.texts.push(StoredText { text, line })
+    "__w_text${g.texts.len() - 1}"
+}
+
+pub fn Generator.apply(mut g: Generator, t: Tree, op: isa.Op, dst: isa.Reg, right: Value) {
+    if right.constant() is .Some(word) {
+        let amount = if op == .Sub { 0u16.wrapping_sub(word).to_i16() } else { word.to_i16() }
+        if op is .Add | .Sub && amount >= -256 && amount < 256 {
+            if amount != 0 { g.emit("addi $dst, $amount") }
+            return
+        }
+        return g.emit("${op.immediate_name()} $dst, $word")
+    }
+    let operand = if dst == SCRATCH { SECOND } else { SCRATCH }
+    if g.register_of(right) is .Some(r) { operand = r }
+    else if right.kind is .Local(_) {
+        let line = g.code.line
+        g.load(t, right, operand)
+        g.code.line = line
+    }
+    g.emit("${op.name()} $dst, $operand")
+}

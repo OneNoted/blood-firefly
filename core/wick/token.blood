@@ -1,0 +1,109 @@
+namespace wick
+
+priv const MAX_SOURCE: u64 = 16_384
+priv const MAX_TOKENS: u64 = 4096
+priv const MAX_NAME: u64 = 64
+priv const KEYWORDS: [str; 14] = [
+    "fn", "buffer", "let", "var", "if", "else", "while", "for", "in", "return", "break", "continue", "true", "false",
+]
+priv const PAIRS: [str; 10] = ["->", "==", "!=", ">>", "<<", ">=", "<=", "&&", "||", ".."]
+priv const MARKS: str = "{}()[],:;=+-*/%&|^~!<>"
+
+@derive(Eq)
+pub struct Text {
+    pub spelling: str
+    pub size: u16
+}
+
+@derive(Eq)
+pub enum Lexeme {
+    Name(str)
+    Mark(str)
+    Number(u16)
+    Quote(Text)
+    End
+}
+
+pub struct Token {
+    pub lexeme: Lexeme
+    pub at: Position
+}
+
+priv struct Scanned {
+    lexeme: Lexeme
+    size: u64
+}
+
+pub fn scan(source: str) -> Vec<Token> fails { Error } {
+    if source.len() > MAX_SOURCE { fail Error { message: "Wick source exceeds 16 KiB" } }
+    let tokens: Vec<Token> = []
+    let line: u32 = 1
+    let line_start: u64 = 0
+    let i: u64 = 0
+    while i < source.len() {
+        match source.byte(i) {
+            '\n' => {
+                i += 1
+                line += 1
+                line_start = i
+            },
+            ' ' | '\r' | '\t' => i += 1,
+            _ => {
+                if source[i..].starts_with("//") {
+                    i = source.skip_bytes(i, { c => c != '\n' })
+                    continue
+                }
+                if tokens.len() == MAX_TOKENS { fail Error { message: "Wick source exceeds 4096 tokens" } }
+                let at = Position { line, column: (i - line_start + 1).to_u32() }
+                let found = lexeme(source, i, at)?
+                i += found.size
+                tokens.push(Token { lexeme: found.lexeme, at })
+            },
+        }
+    }
+    tokens.push(Token { lexeme: .End, at: Position { line, column: (i - line_start + 1).to_u32() } })
+    tokens
+}
+
+priv fn is_word(c: u8) -> bool { c == '_' || std.text.is_ascii_alnum(c) }
+
+priv fn lexeme(source: str, start: u64, at: Position) -> Scanned fails { Error } {
+    let c = source.byte(start)
+    if c == '"' || c == '\'' { return quoted(source, start, at)? }
+    if is_word(c) {
+        let word = source[start..source.skip_bytes(start, { c => is_word(c) })].clone()
+        let size = word.len()
+        if std.text.is_ascii_digit(c) {
+            return Scanned { lexeme: .Number(asm.parse_number(word) catch { e => fail at.bad(e.message) }), size }
+        }
+        if size > MAX_NAME { fail at.bad("name exceeds 64 bytes") }
+        return Scanned { lexeme: if (KEYWORDS.any { keyword => keyword == word }) { .Mark(word) } else { .Name(word) }, size }
+    }
+    for pair in PAIRS {
+        if source[start..].starts_with(pair) { return Scanned { lexeme: .Mark(pair.clone()), size: 2 } }
+    }
+    if c > '~' || !MARKS.contains(source[start..start + 1]) { fail at.bad("unexpected byte") }
+    Scanned { lexeme: .Mark(source[start..start + 1].clone()), size: 1 }
+}
+
+priv fn quoted(source: str, start: u64, at: Position) -> Scanned fails { Error } {
+    let quote = source.byte(start)
+    let end = start + 1
+    while end < source.len() && source.byte(end) != quote {
+        let c = source.byte(end)
+        if c < ' ' || c > '~' { fail at.bad("expected printable ASCII in literal") }
+        end += if c == '\\' { 2 } else { 1 }
+    }
+    if end >= source.len() { fail at.bad("unterminated literal") }
+    let size = end + 1 - start
+    if quote == '"' {
+        let spelling = source[start..=end].clone()
+        let bytes = asm.unquote(spelling) catch { e => fail at.bad(e.message) }
+        return Scanned { lexeme: .Quote(Text { spelling, size: bytes.len().to_u16() }), size }
+    }
+    let body = source[start + 1..end]
+    let spelling = match body { "\\'" => "\"'\"", "\"" => "\"\\\"\"", _ => "\"$body\"" }
+    let bytes = asm.unquote(spelling) catch { e => fail at.bad(e.message) }
+    if bytes.len() != 1 { fail at.bad("expected one character") }
+    Scanned { lexeme: .Number(bytes[0].to_u16()), size }
+}

@@ -1,0 +1,338 @@
+namespace wick
+
+priv const MAX_LIVE: u64 = 16
+
+priv struct Signature {
+    name: str
+    parameters: Vec<Type>
+    result: Type
+}
+
+priv struct Checker {
+    tree: Tree
+    signatures: Vec<Signature>
+    locals: Vec<Local> = []
+    visible: Vec<u64> = []
+    result: Type = .Void
+    calls: Vec<u64> = []
+    loops: u64 = 0
+}
+
+pub fn analyze(move m: Module) -> Tree fails { Error } {
+    let buffers = m.buffers.clone()
+    let signatures = declare(m)?
+    let entry = signatures.find_index { s => s.name == "main" } ?? fail Error { message: "missing main function" }
+    let c = Checker { tree: Tree { routines: [], buffers, entry, order: [] }, signatures }
+    for f in m.functions {
+        let routine = c.routine(f)?
+        c.tree.routines.push(routine)
+    }
+    c.tree.order = call_order(c.tree.routines)?
+    c.tree
+}
+
+priv fn is_reserved(name: str) -> bool {
+    Type.scalar_named(name).is_some() || Builtin.named(name).is_some() || name == "void" || name == "len"
+}
+
+priv fn Name.scalar(name: Name) -> Type fails { Error } {
+    Type.scalar_named(name.text) ?? fail name.at.bad("unknown type ${name.text}")
+}
+
+priv fn declare(m: Module) -> Vec<Signature> fails { Error } {
+    let names: Vec<str> = []
+    let total: u16 = 0
+    for buffer in m.buffers {
+        let name = buffer.name
+        if name.text == "main" { fail name.at.bad("reserved buffer name main") }
+        claim(mut names, name, "buffer")?
+        total += buffer.size
+        if total > PAGE { fail name.at.bad("buffers exceed 512-word task page") }
+    }
+    let signatures: Vec<Signature> = []
+    for f in m.functions {
+        claim(mut names, f.name, "function")?
+        let result: Type = match f.result {
+            .Some(name) if name.text != "void" => name.scalar()?,
+            _ => .Void,
+        }
+        let parameters = [parameter.type_name.scalar()? for parameter in f.parameters]
+        if f.name.text == "main" && (result != .U16 || (parameters != [] && parameters != [.U16])) {
+            fail f.name.at.bad("main takes zero or one u16 and returns u16")
+        }
+        signatures.push(Signature { name: f.name.text.clone(), parameters, result })
+    }
+    signatures
+}
+
+priv fn claim(mut names: Vec<str>, name: Name, kind: str) fails { Error } {
+    if is_reserved(name.text) || name.text.starts_with("__w") { fail name.at.bad("reserved $kind name ${name.text}") }
+    if names.contains(name.text) { fail name.at.bad("duplicate $kind ${name.text}") }
+    names.push(name.text.clone())
+}
+
+priv fn call_order(routines: Vec<Routine>) -> Vec<u64> fails { Error } {
+    let order: Vec<u64> = []
+    while order.len() < routines.len() {
+        let before = order.len()
+        for i in 0..routines.len() {
+            if !order.contains(i) && (routines[i].calls.all { callee => order.contains(callee) }) { order.push(i) }
+        }
+        if order.len() > before { continue }
+        for i in 0..routines.len() {
+            if !order.contains(i) { fail routines[i].name.at.bad("recursive call chain") }
+        }
+    }
+    order
+}
+
+priv fn Checker.routine(mut c: Checker, f: Function) -> Routine fails { Error } {
+    let signature = c.signatures[c.tree.routines.len()].clone()
+    c.result = signature.result
+    for i in 0..f.parameters.len() { let _ = c.bind(f.parameters[i].name, signature.parameters[i], false, .None)? }
+    let (body, ends) = c.block(f.body)?
+    if !ends && c.result != .Void { fail f.name.at.bad("missing return in ${f.name.text}") }
+    c.visible = []
+    Routine {
+        name: f.name.clone(), parameters: f.parameters.len().to_u16(), result: signature.result, body
+        locals: std.mem.take(mut c.locals), calls: std.mem.take(mut c.calls)
+    }
+}
+
+priv fn Checker.bind(mut c: Checker, name: Name, ty: Type, is_mutable: bool, constant: Option<u16>) -> u64 fails { Error } {
+    if is_reserved(name.text) || c.buffer(name.text).is_some() { fail name.at.bad("reserved name ${name.text}") }
+    if c.find(name.text).is_some() { fail name.at.bad("duplicate binding ${name.text}") }
+    if c.visible.len() == MAX_LIVE { fail name.at.bad("more than 16 live locals") }
+    let id = c.locals.len()
+    c.locals.push(Local { name: name.text.clone(), ty, is_mutable, constant })
+    c.visible.push(id)
+    id
+}
+
+priv fn Checker.find(c: Checker, name: str) -> Option<u64> {
+    for id in c.visible {
+        if c.locals[id].name == name { return .Some(id) }
+    }
+    .None
+}
+
+priv fn Checker.buffer(c: Checker, name: str) -> Option<u64> { c.tree.buffers.find_index { buffer => buffer.name.text == name } }
+
+priv fn Checker.block(mut c: Checker, statements: Vec<Statement>) -> (Vec<Step>, bool) fails { Error } {
+    let outer = c.visible.len()
+    let steps: Vec<Step> = []
+    let ends = false
+    for statement in statements {
+        if ends { fail statement.at.bad("unreachable statement") }
+        let (step, is_end) = c.statement(statement)?
+        steps.push(step)
+        ends = is_end
+    }
+    c.visible.truncate(outer)
+    (steps, ends)
+}
+
+priv fn Checker.repeated(mut c: Checker, statements: Vec<Statement>) -> Vec<Step> fails { Error } {
+    c.loops += 1
+    let (body, _) = c.block(statements)?
+    c.loops -= 1
+    body
+}
+
+priv fn Checker.statement(mut c: Checker, s: Statement) -> (Step, bool) fails { Error } {
+    let ends = s.action is .Return(_) | .Break | .Continue
+    let work: Work = match s.action {
+        .Block(statements) => {
+            let (steps, block_ends) = c.block(statements)?
+            ends = block_ends
+            .Block(steps)
+        },
+        .If { condition, body, otherwise } => {
+            let asked = c.require(condition, .Bool)?
+            let (steps, body_ends) = c.block(body)?
+            let (others, others_end) = c.block(otherwise)?
+            ends = body_ends && others_end
+            .If { condition: asked, body: steps, otherwise: others }
+        },
+        .While { condition, body } => .While { condition: c.require(condition, .Bool)?, body: c.repeated(body)? },
+        .For { name, first, stop, body } => {
+            let from = c.require(first, .U16)?
+            let to = c.require(stop, .U16)?
+            let outer = c.visible.len()
+            let local = c.bind(name, .U16, false, .None)?
+            let steps = c.repeated(body)?
+            c.visible.truncate(outer)
+            .For { local, first: from, stop: to, body: steps }
+        },
+        .Bind { name, type_name, value, is_mutable } => {
+            let wanted: Option<Type> = match type_name { .Some(ty) => .Some(ty.scalar()?), .None => .None }
+            let initial = c.value(value, wanted)?
+            if wanted is .Some(ty) { expect(name.at, ty, initial.ty)? }
+            if !initial.ty.is_scalar() { fail name.at.bad("cannot bind ${initial.ty}") }
+            let constant: Option<u16> = if is_mutable { .None } else { initial.constant() }
+            .Declare { local: c.bind(name, initial.ty, is_mutable, constant)?, value: initial }
+        },
+        .Assign { target, value } => c.assignment(s.at, target, value)?,
+        .Evaluate(value) => {
+            if !(value.form is .Call { .. }) { fail s.at.bad("expected call or assignment") }
+            .Evaluate(c.value(value, .None)?)
+        },
+        .Return(value) => .Return(c.answer(s.at, value)?),
+        .Break | .Continue => {
+            let is_break = s.action is .Break
+            if c.loops == 0 { fail s.at.bad("${if is_break { "break" } else { "continue" }} outside a loop") }
+            if is_break { .Break } else { .Continue }
+        },
+    }
+    (Step { line: s.at.line, work }, ends)
+}
+
+priv fn Checker.answer(mut c: Checker, at: Position, value: Option<Expression>) -> Option<Value> fails { Error } {
+    let .Some(expression) = value else {
+        if c.result != .Void { fail at.bad("expected return value of type ${c.result}") }
+        return .None
+    }
+    if c.result == .Void { fail at.bad("void function cannot return a value") }
+    let answer = c.value(expression, .Some(c.result))?
+    expect(at, c.result, answer.ty)?
+    .Some(answer)
+}
+
+priv fn Checker.assignment(mut c: Checker, at: Position, target: Expression, value: Expression) -> Work fails { Error } {
+    let place = c.value(target, .None)?
+    match target.form {
+        .Name(name) => {
+            let local = c.find(name) ?? fail target.at.bad("unknown local $name")
+            if !c.locals[local].is_mutable { fail at.bad("cannot assign to $name") }
+            let new = c.value(value, .Some(place.ty))?
+            expect(at, place.ty, new.ty)?
+            .Set { local, value: new }
+        },
+        _ => {
+            let .Element { buffer, index } = place.kind else { fail at.bad("expected assignment target") }
+            let new = c.value(value, .Some(.U16))?
+            expect(at, .U16, new.ty)?
+            .Put { buffer, index: index.take(), value: new }
+        },
+    }
+}
+
+priv fn expect(at: Position, wanted: Type, found: Type) fails { Error } {
+    if wanted != found { fail at.bad("expected $wanted, found $found") }
+}
+
+priv fn Checker.require(mut c: Checker, e: Expression, wanted: Type) -> Value fails { Error } {
+    let value = c.value(e, .Some(wanted))?
+    expect(e.at, wanted, value.ty)?
+    value
+}
+
+priv fn Checker.value(mut c: Checker, e: Expression, wanted: Option<Type>) -> Value fails { Error } {
+    let at = e.at
+    match e.form {
+        .Number(word) => {
+            let ty: Type = if wanted == .Some(.I16) { .I16 } else { .U16 }
+            if ty == .I16 && word > 32767 { fail at.bad("signed literal exceeds 32767") }
+            Value { at, ty, kind: .Constant(word) }
+        },
+        .Flag(is_set) => Value { at, ty: .Bool, kind: .Constant(isa.bit(is_set)) },
+        .Quote(text) => Value { at, ty: .Text, kind: .Quote(text.clone()) },
+        .Name(name) => {
+            if c.buffer(name) is .Some(id) {
+                if wanted != .Some(.Buffer) { fail at.bad("expected a buffer index") }
+                return Value { at, ty: .Buffer, kind: .Buffer(id) }
+            }
+            let id = c.find(name) ?? fail at.bad("unknown local $name")
+            let local = c.locals[id]
+            Value { at, ty: local.ty, kind: match local.constant { .Some(word) => .Constant(word), .None => .Local(id) } }
+        },
+        .Element { buffer, index } => {
+            let id = c.buffer(buffer) ?? fail at.bad("unknown buffer $buffer")
+            let place = c.require(index.view(), .U16)?
+            let size = c.tree.buffers[id].size
+            if place.constant() is .Some(word) && word >= size { fail place.at.bad("index $word outside $size-word buffer") }
+            Value { at, ty: .U16, kind: .Element { buffer: id, index: Box.new(place) } }
+        },
+        .Call { name, arguments } => c.call(at, name, arguments)?,
+        .Unary { op, operand } => c.unary(at, op, operand.view(), wanted)?,
+        .Binary { op, left, right } => c.binary(at, op, left.view(), right.view(), wanted)?,
+    }
+}
+
+priv fn Checker.unary(mut c: Checker, at: Position, op: Unary, operand: Expression, wanted: Option<Type>) -> Value fails { Error } {
+    if op == .Negate && operand.form is .Number(word) {
+        if word > 32768 { fail at.bad("signed literal is below -32768") }
+        return Value { at, ty: .I16, kind: .Constant(op.evaluate(word)) }
+    }
+    let inner = c.value(operand, wanted)?
+    let ty = inner.ty
+    match op {
+        .Not => expect(at, .Bool, ty)?,
+        .Negate => expect(at, .I16, ty)?,
+        .Invert => if !ty.is_integer() { fail at.bad("expected integer operand") },
+    }
+    fold_unary(at, ty, op, inner)
+}
+
+priv fn Checker.binary(mut c: Checker, at: Position, op: Binary, left: Expression, right: Expression, wanted: Option<Type>) -> Value fails { Error } {
+    let a = c.value(left, wanted)?
+    let other: Type = if op is .ShiftLeft | .ShiftRight { .U16 } else { a.ty }
+    let b = c.value(right, .Some(other))?
+    expect(at, other, b.ty)?
+    let ty: Type = match op {
+        .Either | .Both => {
+            expect(at, .Bool, a.ty)?
+            .Bool
+        },
+        .Equal | .NotEqual if a.ty.is_scalar() => .Bool,
+        _ => {
+            if !a.ty.is_integer() { fail at.bad("expected integer operands") }
+            if op is .Divide | .Remainder { expect(at, .U16, a.ty)? }
+            if op.condition(false).is_some() { .Bool } else { a.ty }
+        },
+    }
+    fold_binary(at, ty, op, a, b)?
+}
+
+priv fn Checker.call(mut c: Checker, at: Position, name: str, arguments: Vec<Expression>) -> Value fails { Error } {
+    if name == "len" {
+        if arguments.len() != 1 { fail at.bad("len expects a buffer") }
+        let buffer = c.require(arguments[0], .Buffer)?
+        return Value { at, ty: .U16, kind: .Constant(c.tree.buffer_size(buffer)) }
+    }
+    if name == "u16" || name == "i16" {
+        if arguments.len() != 1 { fail at.bad("expected one argument to $name") }
+        let ty: Type = if name == "u16" { .U16 } else { .I16 }
+        let inner = c.value(arguments[0], .None)?
+        if !inner.ty.is_integer() && !(ty == .U16 && inner.ty == .Bool) { fail at.bad("cannot convert ${inner.ty} to $name") }
+        return fold_conversion(at, ty, inner)
+    }
+    if name == "main" { fail at.bad("cannot call main") }
+    if Builtin.named(name) is .Some(builtin) {
+        let slots = builtin.parameters()
+        expect_count(at, name, slots.len(), arguments)?
+        let values: Vec<Value> = []
+        for i in 0..slots.len() {
+            let wanted: Type = match slots[i] {
+                .Word => .U16,
+                .Buffer => .Buffer,
+                .Quote => .Text,
+                .FileName => if arguments[i].form is .Quote(_) { .Text } else { .Buffer },
+            }
+            values.push(c.require(arguments[i], wanted)?)
+        }
+        c.tree.check_call(at, builtin, values)?
+        return Value { at, ty: builtin.result(), kind: .Service { service: builtin, arguments: values } }
+    }
+    let function = c.signatures.find_index { s => s.name == name } ?? fail at.bad("unknown function $name")
+    let signature = c.signatures[function].clone()
+    if !c.calls.contains(function) { c.calls.push(function) }
+    expect_count(at, name, signature.parameters.len(), arguments)?
+    let values: Vec<Value> = []
+    for i in 0..arguments.len() { values.push(c.require(arguments[i], signature.parameters[i])?) }
+    Value { at, ty: signature.result, kind: .Call { function, arguments: values } }
+}
+
+priv fn expect_count(at: Position, name: str, count: u64, arguments: Vec<Expression>) fails { Error } {
+    if arguments.len() != count { fail at.bad("$name expects $count arguments") }
+}

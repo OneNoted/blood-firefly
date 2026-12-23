@@ -1,0 +1,43 @@
+namespace wick
+
+pub fn Binary.evaluate(op: Binary, a: u16, b: u16, is_signed: bool) -> u16 {
+    match op {
+        .Divide => a / b,
+        .Remainder => a % b,
+        _ => {
+            let outcome = (op.alu(is_signed) ?? .Mov).apply(a, b, isa.Flags {})
+            match op.condition(is_signed) { .Some(when) => isa.bit(when.holds(outcome.flags)), .None => outcome.value }
+        },
+    }
+}
+
+pub fn Unary.evaluate(op: Unary, word: u16) -> u16 {
+    match op { .Not => word ^ 1, .Invert => ~word, .Negate => 0u16.wrapping_sub(word) }
+}
+
+pub fn fold_unary(at: Position, ty: Type, op: Unary, move operand: Value) -> Value {
+    let kind: Kind = match operand.constant() {
+        .Some(word) => .Constant(op.evaluate(word)),
+        .None => .Unary { op, operand: Box.new(operand) },
+    }
+    Value { at, ty, kind }
+}
+
+pub fn fold_conversion(at: Position, ty: Type, move inner: Value) -> Value {
+    let kind: Kind = match inner.constant() { .Some(word) => .Constant(word), .None => .Convert(Box.new(inner)) }
+    Value { at, ty, kind }
+}
+
+pub fn fold_binary(at: Position, ty: Type, op: Binary, move left: Value, move right: Value) -> Value fails { Error } {
+    if op is .Divide | .Remainder && right.is_false() { fail at.bad("constant divisor is zero") }
+    let constant: Option<u16> = match (left.constant(), right.constant()) {
+        (.Some(a), _) if (op == .Both && a == 0) || (op == .Either && a == 1) => .Some(a),
+        (.Some(a), .Some(b)) => .Some(op.evaluate(a, b, left.ty == .I16)),
+        _ => .None,
+    }
+    let kind: Kind = match constant {
+        .Some(word) => .Constant(word),
+        .None => .Binary { op, left: Box.new(left), right: Box.new(right) },
+    }
+    Value { at, ty, kind }
+}

@@ -1,0 +1,207 @@
+namespace wick
+
+pub fn Generator.value(mut g: Generator, t: Tree, v: Value) fails { Error } {
+    if v.is_leaf() { return g.load(t, v, RESULT) }
+    g.code.line = .Some(v.at.line)
+    match v.kind {
+        .Element { buffer, index } => g.read_element(t, buffer, index.view())?,
+        .Convert(inner) => g.value(t, inner.view())?,
+        .Call { function, arguments } => {
+            g.arguments(t, arguments)?
+            g.code.line = .Some(v.at.line)
+            g.call(t.routines[function].name.text, g.depths[function])
+        },
+        .Service { service, arguments } => g.service(t, v.at, service, arguments)?,
+        .Unary { op, operand } => {
+            g.value(t, operand.view())?
+            g.unary(op, RESULT, v.at)
+        },
+        .Binary { op, left, right } => {
+            if v.ty == .Bool { g.truth(t, v)? }
+            else if op is .Divide | .Remainder { g.divide(t, v.at, op, left.view(), right.view())? }
+            else { g.binary(t, v.at, op, left.view(), right.view())? }
+        },
+        _ => {},
+    }
+}
+
+priv fn Generator.truth(mut g: Generator, t: Tree, v: Value) fails { Error } {
+    let yes = g.label()
+    let done = g.label()
+    g.branch_if(t, v, yes, true)?
+    g.emit("li r0, 0")
+    g.emit("jmp $done")
+    g.emit("$yes:")
+    g.emit("li r0, 1")
+    g.emit("$done:")
+}
+
+priv fn Generator.unary(mut g: Generator, op: Unary, r: isa.Reg, at: Position) {
+    g.code.line = .Some(at.line)
+    if op == .Not { return g.emit("xori $r, 1") }
+    g.emit("not $r, $r")
+    if op == .Negate { g.emit("addi $r, 1") }
+}
+
+priv fn Generator.scratch(mut g: Generator, t: Tree, v: Value) -> bool {
+    if v.is_leaf() {
+        g.load(t, v, SCRATCH)
+        return true
+    }
+    match v.kind {
+        .Element { buffer, index } => {
+            let .Some(word) = index.view().constant() else { return false }
+            g.code.line = .Some(v.at.line)
+            g.emit("lda r1, ${t.buffers[buffer].name.text}+$word")
+            true
+        },
+        .Convert(inner) => g.scratch(t, inner.view()),
+        .Unary { op, operand } => {
+            if !g.scratch(t, operand.view()) { return false }
+            g.unary(op, SCRATCH, v.at)
+            true
+        },
+        .Binary { op, left, right } => {
+            let .Some(alu) = op.alu(v.ty == .I16) else { return false }
+            if !v.ty.is_integer() || !right.view().is_leaf() || !g.scratch(t, left.view()) { return false }
+            g.code.line = .Some(v.at.line)
+            g.apply(t, alu, SCRATCH, right.view())
+            true
+        },
+        _ => false,
+    }
+}
+
+priv fn Generator.pair(mut g: Generator, t: Tree, left: Value, right: Value, commutes: bool) fails { Error } {
+    if left.is_leaf() && !right.is_leaf() {
+        g.value(t, right)?
+        g.assign(SCRATCH, RESULT)
+        return g.load(t, left, RESULT)
+    }
+    g.value(t, left)?
+    if g.scratch(t, right) { return }
+    g.push(RESULT)
+    g.value(t, right)?
+    if commutes { return g.pop(SCRATCH) }
+    g.assign(SCRATCH, RESULT)
+    g.pop(RESULT)
+}
+
+pub fn Generator.binary(mut g: Generator, t: Tree, at: Position, op: Binary, left: Value, right: Value) fails { Error } {
+    let alu = op.alu(left.ty == .I16) ?? .Mov
+    let line: Option<u32> = .Some(at.line)
+    if left.is_leaf() && !right.is_leaf() {
+        if alu == .Cmp {
+            g.value(t, right)?
+            let r = g.register_of(left) ?? SCRATCH
+            if r == SCRATCH { g.load(t, left, SCRATCH) }
+            g.code.line = line
+            return g.emit("cmp $r, r0")
+        }
+        if alu.commutes() {
+            g.value(t, right)?
+            g.code.line = line
+            return g.apply(t, alu, RESULT, left)
+        }
+    }
+    let dst = if alu == .Cmp { g.register_of(left) ?? RESULT } else { RESULT }
+    if !right.is_leaf() { g.pair(t, left, right, alu.commutes())? }
+    else if dst == RESULT { g.value(t, left)? }
+    g.code.line = line
+    g.apply(t, alu, dst, right)
+}
+
+pub fn Generator.branch_if(mut g: Generator, t: Tree, v: Value, target: str, wanted: bool) fails { Error } {
+    g.code.line = .Some(v.at.line)
+    if v.constant() is .Some(word) {
+        if (word != 0) == wanted { g.emit("jmp $target") }
+        return
+    }
+    let when: isa.Condition = .NotEqual
+    match v.kind {
+        .Unary { op: .Not, operand } => return g.branch_if(t, operand.view(), target, !wanted)?,
+        .Binary { op, left, right } if op is .Either | .Both => {
+            if (op == .Either) == wanted {
+                g.branch_if(t, left.view(), target, wanted)?
+                return g.branch_if(t, right.view(), target, wanted)?
+            }
+            let skip = g.label()
+            g.branch_if(t, left.view(), skip, !wanted)?
+            g.branch_if(t, right.view(), target, wanted)?
+            return g.emit("$skip:")
+        },
+        .Binary { op, left, right } => {
+            g.binary(t, v.at, op, left.view(), right.view())?
+            when = op.condition(left.view().ty == .I16) ?? .NotEqual
+        },
+        _ => {
+            g.value(t, v)?
+            g.emit("cmpi r0, 0")
+        },
+    }
+    g.code.branch(if wanted { when } else { when.opposite() ?? when }, target)
+}
+
+priv fn Generator.divide(mut g: Generator, t: Tree, at: Position, op: Binary, left: Value, right: Value) fails { Error } {
+    if right.constant() is .Some(word) && word.popcount() == 1 {
+        g.value(t, left)?
+        g.code.line = .Some(at.line)
+        if op == .Remainder { g.emit("andi r0, ${word - 1}") }
+        else if word > 1 { g.emit("shri r0, ${word.trailing_zeros()}") }
+        return
+    }
+    g.pair(t, left, right, false)?
+    g.code.line = .Some(at.line)
+    g.divides = true
+    g.call(DIVISION, 1)
+    if op == .Remainder { g.assign(RESULT, SECOND) }
+}
+
+priv fn Generator.arguments(mut g: Generator, t: Tree, values: Vec<Value>) fails { Error } {
+    if values.is_empty() { return }
+    let last: u64 = 0
+    for i in 0..values.len() {
+        if !values[i].is_leaf() { last = i }
+    }
+    for i in 0..last {
+        if values[i].is_leaf() { continue }
+        g.value(t, values[i])?
+        g.push(RESULT)
+    }
+    g.value(t, values[last])?
+    g.assign(argument(last), RESULT)
+    for i in 0..last {
+        let index = last - 1 - i
+        if !values[index].is_leaf() { g.pop(argument(index)) }
+    }
+    for i in 0..values.len() {
+        if i != last && values[i].is_leaf() { g.load(t, values[i], argument(i)) }
+    }
+}
+
+priv fn argument(index: u64) -> isa.Reg { isa.Reg(index.to_u8()) }
+
+priv fn Generator.service(mut g: Generator, t: Tree, at: Position, b: Builtin, arguments: Vec<Value>) fails { Error } {
+    if b == .Print && arguments[0].kind is .Quote(text) {
+        let label = g.text(text.clone(), arguments[0].at.line)
+        g.emit("li r0, $label")
+        g.emit("li r1, ${text.size}")
+    } else { g.arguments(t, arguments)? }
+    g.code.line = .Some(at.line)
+    if t.span(b, arguments) is .Some(span) && arguments[span.argument].constant().is_none() {
+        g.checks_bounds = true
+        g.emit("cmpi r${span.argument}, ${span.limit}")
+        g.code.branch(.Higher, BOUNDS)
+    }
+    let service = b.service()
+    if b is .ReadFile | .PutFile {
+        let capacity = t.file_capacity(arguments)
+        if b == .ReadFile { g.emit("li r2, $capacity") }
+        if capacity > board.SECTOR_WORDS { service = if b == .ReadFile { .ReadLong } else { .PutLong } }
+    }
+    let saved: Vec<isa.Reg> = if b == .State { [isa.Reg(3), isa.Reg(4)] } else { [] }
+    for r in saved { g.push(r) }
+    g.emit("svc ${service.index()}")
+    saved.reverse()
+    for r in saved { g.pop(r) }
+}

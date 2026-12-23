@@ -1,0 +1,68 @@
+namespace wick
+
+pub enum Emitted {
+    Line(str)
+    Branch { when: isa.Condition, target: str }
+}
+
+pub struct Row {
+    pub line: Option<u32>
+    pub code: Emitted
+}
+
+pub struct Variable {
+    pub name: str
+    pub ty: Type
+    pub constant: Option<u16>
+    pub slot: u16
+    pub begin: u16
+    pub limit: u16
+}
+
+pub struct Frame {
+    pub name: str
+    pub start: u16 = 0
+    pub body: u16
+    pub epilogue: u16
+    pub limit: u16
+    pub is_linked: bool = false
+    pub saved: u16 = 0
+    pub parameters: u16 = 0
+    pub variables: Vec<Variable> = []
+}
+
+pub struct Code {
+    pub rows: Vec<Row> = []
+    pub frames: Vec<Frame> = []
+    pub line: Option<u32> = .None
+}
+
+pub fn Code.size(c: Code) -> u16 { c.rows.len().to_u16() }
+
+pub fn Code.emit(mut c: Code, move text: str) { c.rows.push(Row { line: c.line, code: .Line(text) }) }
+
+pub fn Code.branch(mut c: Code, when: isa.Condition, target: str) {
+    c.rows.push(Row { line: c.line, code: .Branch { when, target: target.clone() } })
+}
+
+pub fn Code.append(mut c: Code, move other: Code) {
+    let offset = c.size()
+    for frame in move other.frames {
+        frame.start += offset
+        c.frames.push(frame)
+    }
+    c.rows.append_move(move other.rows)
+}
+
+pub fn Frame.resolve(f: Frame, addresses: Vec<u16>) -> Frame {
+    let base = f.start.to_u64()
+    Frame {
+        start: addresses[base], body: addresses[base + f.body.to_u64()], epilogue: addresses[base + f.epilogue.to_u64()]
+        limit: addresses[base + f.limit.to_u64()]
+        variables: [
+            Variable { begin: addresses[base + v.begin.to_u64()], limit: addresses[base + v.limit.to_u64()], ..v.clone() }
+            for v in f.variables
+        ]
+        ..f.clone()
+    }
+}

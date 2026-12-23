@@ -1,0 +1,93 @@
+namespace wick
+
+priv enum Part { Text(str), Far(isa.Condition, str) }
+
+priv fn linked(parts: Vec<(u32, Part)>, stack: u16) -> Program fails { Error } {
+    let code = Code {}
+    for (line, part) in parts {
+        code.line = .Some(line)
+        match part { .Text(text) => code.emit(text.clone()), .Far(when, target) => code.branch(when, target) }
+    }
+    link(code, stack, 0, [], "")?
+}
+
+test "branches widen in both directions and keep their source lines" {
+    let p = linked([
+        (4, .Text("entry:")), (4, .Far(.Equal, "far")), (10, .Text(".fill 128, 1")), (15, .Text("far:"))
+        (15, .Far(.Less, "entry")), (15, .Text("li r0, 7")), (15, .Text("svc 0")),
+    ], 2)?
+    let words = p.image.words()
+    assert words[..2].to_vec() == [0x8201, 0x9082] && words[130..132].to_vec() == [0x8a01, 0x9000] && p.stack == 2
+    assert p.image.line(1) == .Some(4) && p.image.line(2) == .Some(10) && p.image.line(133) == .Some(15)
+    assert asm.assemble(p.assembly)?.words() == words
+}
+
+test "a branch that was short is looked at again when code between grows" {
+    let p = linked([
+        (1, .Far(.Higher, "near")), (1, .Far(.NotEqual, "far")), (1, .Text(".fill 126, 0")), (1, .Text("near:"))
+        (1, .Text("li r0, 0")), (1, .Text("far:")), (1, .Text("svc 0")),
+    ], 0)?
+    assert p.image.words()[..4].to_vec() == [0x8d01, 0x9082, 0x8101, 0x9084]
+}
+
+test "a program may fill its page but not its stack" {
+    let parts = [(1u32, Part.Far(.CarryClear, "next")), (1, .Text("next:")), (1, .Text(".fill 508, 0"))]
+    assert linked(parts.to_vec(), 3)?.image.cells[0].word == 0x8400 && (try linked(parts.to_vec(), 4)).is_err()
+}
+
+priv const SAMPLE: str = """
+    fn main() -> u16 {
+        let start = 10;
+        return mix(start, get(), get());
+    }
+    fn mix(a: u16, b: u16, c: u16) -> u16 {
+        let t = a + b;
+        var k: i16 = -2;
+        if t > 0 {
+            let yes = t != 1;
+            k = k + i16(u16(yes));
+        }
+        let count = t / c;
+        return count + u16(k);
+    }
+    """
+
+test "the source map knows frames, variables and helpers" {
+    let p = compile(SAMPLE)?
+    let frames = p.map.frames
+    assert [frame.name.clone() for frame in frames] == ["main", "mix", "__w_div"] && p.map.lines[4].starts_with("fn mix")
+    assert frames[0].variables[0].constant == .Some(10)
+    let mix = frames[1]
+    assert mix.start == p.image.symbols.get("mix")?.to_u16() && mix.is_linked && mix.body > mix.start && mix.epilogue < mix.limit
+    let v = mix.variables
+    assert v[3].slot == 3 && v[5].name == "yes" && v[5].limit <= v[6].begin && v[5].slot == v[6].slot
+}
+
+test "the depth map gives the caller's stack at every instruction" {
+    let p = compile(SAMPLE)?
+    let m = os.boot([p.image.clone()], 3)?
+    m.feed("4\x02")?
+    let tops: Vec<u16> = [PAGE]
+    let in_division: u64 = 0
+    while m.status == .Running && m.cycles < 16_000 {
+        let pc = m.cpu.pc.to_u64()
+        if m.user.is_some() && !m.timer.is_pending {
+            assert m.cpu.at(isa.STACK) + p.map.depths[pc] == tops[tops.len() - 1]
+            if tops.len() == 3 { in_division += 1 }
+            match isa.Instruction.decode(p.image.cells[pc].word, 0) {
+                .Some(.Call(_)) => tops.push(m.cpu.at(isa.STACK)),
+                .Some(.JumpTo(r)) if r == isa.LINK => tops.truncate(tops.len() - 1),
+                _ => {},
+            }
+        }
+        m.run(1)
+    }
+    assert os.outcome(m) == .Completed && in_division > 100 && tops.len() == 1 && os.Task.of(m, 1).result == 30
+}
+
+test "addresses follow widened branches and dropped jumps" {
+    let p = compile("fn main() -> u16 { if get() == 1 { ${repeat("put(1);", 50)} } return f(); } fn f() -> u16 { var n = 2; return n; }")?
+    let f = p.map.frames[1]
+    assert p.assembly.contains("__w_skip") && f.start == p.image.symbols.get("f")?.to_u16() && f.limit == p.image.size()
+    assert f.variables[0].limit == f.epilogue && f.variables[0].begin > f.body
+}

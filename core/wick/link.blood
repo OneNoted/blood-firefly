@@ -1,0 +1,115 @@
+namespace wick
+
+pub struct Storage {
+    pub name: str
+    pub base: u16
+    pub size: u16
+    pub line: u32
+}
+
+pub struct SourceMap {
+    pub lines: Vec<str> = []
+    pub frames: Vec<Frame> = []
+    pub buffers: Vec<Storage> = []
+    pub depths: Vec<u16> = []
+    pub floor: u16 = 0
+}
+
+pub struct Program {
+    pub assembly: str
+    pub image: asm.Image
+    pub map: SourceMap
+    pub stack: u16
+    pub bss: u16
+}
+
+priv fn internal(e: asm.Error) -> Error { Error { message: e.message.clone() } }
+
+priv fn Row.size(row: Row, is_wide: bool) -> u16 { if row.code is .Branch { .. } { if is_wide { 2 } else { 1 } } else { 0 } }
+
+priv fn relax(rows: Vec<Row>, reserved: u16) -> (Vec<bool>, Vec<u16>) fails { Error } {
+    let wide = Vec.filled(rows.len(), false)
+    while true {
+        let layout = asm.Layout {}
+        let addresses: Vec<u16> = []
+        for i in 0..rows.len() {
+            addresses.push(layout.cursor)
+            if rows[i].code is .Line(text) { layout.add(text) catch { e => fail internal(e) } }
+            layout.cursor += rows[i].size(wide[i])
+            if layout.cursor + reserved > PAGE {
+                fail Error { message: "program and $reserved reserved words exceed 512-word task page" }
+            }
+        }
+        addresses.push(layout.cursor)
+        let is_settled = true
+        for i in 0..rows.len() {
+            let .Branch { target, .. } = rows[i].code else { continue }
+            let destination = asm.evaluate(target, layout.symbols) catch { e => fail internal(e) }
+            let distance = destination - addresses[i].to_i64() - 1
+            if !wide[i] && (distance < -128 || distance > 127) {
+                wide[i] = true
+                is_settled = false
+            }
+        }
+        if is_settled { return (wide, addresses) }
+    }
+    fail Error { message: "branch layout did not converge" }
+}
+
+pub fn link(code: Code, stack: u16, bss: u16, buffers: Vec<Buffer>, source: str) -> Program fails { Error } {
+    let (wide, addresses) = relax(code.rows, stack + bss)?
+    let lines: Vec<asm.Line> = []
+    for i in 0..code.rows.len() {
+        let row = code.rows[i]
+        let texts: Vec<str> = match row.code {
+            .Line(text) => [text.clone()],
+            .Branch { when, target } if !wide[i] => ["${when.name()} $target"],
+            .Branch { when, target } => [
+                "${(when.opposite() ?? when).name()} __w_skip$i", "jmp $target", "__w_skip$i:",
+            ],
+        }
+        for text in move texts { lines.push(asm.Line { text, number: row.line }) }
+    }
+    let image = asm.assemble_lines(lines) catch { e => fail internal(e) }
+    let floor = image.size() + bss
+    let map = SourceMap { floor, depths: Vec.filled(image.cells.len(), 0) }
+    for line in source.split("\n") { map.lines.push(line.clone()) }
+    for frame in code.frames { map.frames.push(frame.resolve(addresses)) }
+    for frame in map.frames { frame.measure(image, mut map.depths)? }
+    for buffer in buffers {
+        let base = image.symbols.get(buffer.name.text) ?? fail buffer.name.at.bad("missing buffer address")
+        map.buffers.push(Storage {
+            name: buffer.name.text.clone(), base: base.to_u16(), size: buffer.size, line: buffer.name.at.line
+        })
+    }
+    let assembly = std.text.Builder.new()
+    for line in lines { assembly.push_line(line.text) }
+    Program { assembly: assembly.finish(), image, map, stack, bss }
+}
+
+priv fn Frame.measure(f: Frame, image: asm.Image, mut depths: Vec<u16>) fails { Error } {
+    let depth: i64 = 0
+    for pc in f.start..f.limit {
+        if depth < 0 || depth > PAGE.to_i64() { fail Error { message: "invalid generated stack adjustment" } }
+        depths[pc.to_u64()] = depth.to_u16()
+        if !image.is_code(pc) { continue }
+        match isa.Instruction.decode(image.cells[pc.to_u64()].word, 0) {
+            .Some(.Push(_)) => depth += 1,
+            .Some(.Pop(_)) => depth -= 1,
+            .Some(.Add { dst, amount }) if dst == isa.STACK => depth -= amount.to_i64(),
+            _ => {},
+        }
+    }
+    if f.is_routine() && depth != 0 { fail Error { message: "unbalanced generated frame" } }
+}
+
+priv fn Frame.is_routine(f: Frame) -> bool { f.start > 0 }
+
+pub fn Program.free(p: Program) -> u16 { PAGE - p.image.size() - p.stack - p.bss }
+
+pub fn Program.describe(p: Program) -> str {
+    let size = p.image.size()
+    let slots = (size + 2 + board.SECTOR_WORDS - 1) / board.SECTOR_WORDS
+    let install = if size > volume.PROGRAM_WORDS { "no" } else if slots > 1 { "yes slots=$slots" } else { "yes" }
+    "image=$size stack=${p.stack} bss=${p.bss} free=${p.free()} install=$install"
+}

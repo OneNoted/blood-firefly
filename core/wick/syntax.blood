@@ -1,0 +1,113 @@
+namespace wick
+
+@derive(Copy, Eq)
+pub enum Unary { Not, Invert, Negate }
+
+@derive(Copy, Eq)
+pub enum Binary {
+    Either, Both, Or, Xor, And, Equal, NotEqual, Less, AtMost, Greater, AtLeast, ShiftLeft, ShiftRight, Add, Subtract
+    Multiply, Divide, Remainder
+}
+
+pub enum Form {
+    Number(u16)
+    Flag(bool)
+    Quote(Text)
+    Name(str)
+    Element { buffer: str, index: Box<Expression> }
+    Call { name: str, arguments: Vec<Expression> }
+    Unary { op: Unary, operand: Box<Expression> }
+    Binary { op: Binary, left: Box<Expression>, right: Box<Expression> }
+}
+
+pub struct Expression {
+    pub at: Position
+    pub form: Form
+    height: u64 = 1
+}
+
+pub struct Name {
+    pub text: str
+    pub at: Position
+}
+
+pub struct Statement {
+    pub at: Position
+    pub action: Action
+}
+
+pub enum Action {
+    Block(Vec<Statement>)
+    Bind { name: Name, type_name: Option<Name>, value: Expression, is_mutable: bool }
+    Assign { target: Expression, value: Expression }
+    Evaluate(Expression)
+    If { condition: Expression, body: Vec<Statement>, otherwise: Vec<Statement> }
+    While { condition: Expression, body: Vec<Statement> }
+    For { name: Name, first: Expression, stop: Expression, body: Vec<Statement> }
+    Return(Option<Expression>)
+    Break
+    Continue
+}
+
+pub struct Parameter {
+    pub name: Name
+    pub type_name: Name
+}
+
+pub struct Function {
+    pub name: Name
+    pub parameters: Vec<Parameter>
+    pub result: Option<Name>
+    pub body: Vec<Statement>
+}
+
+pub struct Buffer {
+    pub name: Name
+    pub size: u16
+    pub initial: Option<Vec<u16>>
+}
+
+pub struct Module {
+    pub functions: Vec<Function> = []
+    pub buffers: Vec<Buffer> = []
+}
+
+pub fn Binary.named(mark: str) -> Option<Binary> {
+    let op: Binary = match mark {
+        "||" => .Either,
+        "&&" => .Both,
+        "|" => .Or,
+        "^" => .Xor,
+        "&" => .And,
+        "==" => .Equal,
+        "!=" => .NotEqual,
+        "<" => .Less,
+        "<=" => .AtMost,
+        ">" => .Greater,
+        ">=" => .AtLeast,
+        "<<" => .ShiftLeft,
+        ">>" => .ShiftRight,
+        "+" => .Add,
+        "-" => .Subtract,
+        "*" => .Multiply,
+        "/" => .Divide,
+        "%" => .Remainder,
+        _ => return .None,
+    }
+    .Some(op)
+}
+
+pub fn Binary.precedence(op: Binary) -> u64 {
+    match op {
+        .Either => 1,
+        .Both => 2,
+        .Or => 3,
+        .Xor => 4,
+        .And => 5,
+        .Equal | .NotEqual => 6,
+        .Less | .AtMost | .Greater | .AtLeast => 7,
+        .ShiftLeft | .ShiftRight => 8,
+        .Add | .Subtract => 9,
+        .Multiply | .Divide | .Remainder => 10,
+    }
+}

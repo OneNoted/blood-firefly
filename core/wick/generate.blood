@@ -1,0 +1,274 @@
+namespace wick
+
+priv const MAX_ROWS: u16 = 1536
+priv const DIVISION: str = "__w_div"
+priv const BOUNDS: str = "__w_bounds"
+priv const DIVISION_ROUTINE: str = """
+    __w_div:
+    cmpi r1, 0
+    bne __w_nonzero
+    li r0, 65534
+    svc 0
+    __w_nonzero:
+    push r3
+    li r2, 0
+    li r3, 16
+    __w_bit:
+    shli r0, 1
+    adc r2, r2
+    cmp r2, r1
+    bcc __w_next
+    sub r2, r1
+    addi r0, 1
+    __w_next:
+    addi r3, -1
+    bne __w_bit
+    pop r3
+    ret
+    """
+priv const BOUNDS_ROUTINE: str = "__w_bounds:\nli r0, 65533\nsvc 0"
+priv const MAX_SPELLING: u64 = 1016
+
+pub fn compile(source: str) -> Program fails { Error } {
+    let t = analyze(parse(source)?)?
+    let plans = t.plan()
+    let g = Generator { depths: Vec.filled(plans.len(), 0) }
+    let codes: Vec<Code> = [Code {} for _ in 0..plans.len()]
+    for id in t.order {
+        if plans[id].is_live { codes[id] = g.routine(t, id, plans[id].slots)? }
+    }
+    let program = std.mem.replace(mut codes[t.entry], Code {})
+    for code in move codes { program.append(move code) }
+    program.line = .None
+    if g.divides { program.runtime(DIVISION, DIVISION_ROUTINE) }
+    if g.checks_bounds { for line in BOUNDS_ROUTINE.split("\n") { program.emit(line.clone()) } }
+    program.texts(g.texts)?
+    let bss = program.buffers(t.buffers)
+    link(program, g.depths[t.entry], bss, t.buffers, source)?
+}
+
+priv fn Code.runtime(mut c: Code, name: str, routine: str) {
+    let start = c.size()
+    for line in routine.split("\n") { c.emit(line.clone()) }
+    let size = c.size() - start
+    c.frames.push(Frame { name: name.clone(), start, body: 0, epilogue: size, limit: size, saved: 1 })
+}
+
+priv fn Code.texts(mut c: Code, texts: Vec<StoredText>) fails { Error } {
+    for i in 0..texts.len() {
+        let text = texts[i].text
+        c.line = .Some(texts[i].line)
+        c.emit("__w_text$i:")
+        if text.size > PAGE { fail Error { message: "text exceeds 512-word task page" } }
+        if text.spelling.len() <= MAX_SPELLING {
+            c.emit(".ascii ${text.spelling}")
+            continue
+        }
+        let bytes = asm.unquote(text.spelling) catch { e => fail Error { message: e.message } }
+        for byte in bytes { c.emit(".word $byte") }
+    }
+}
+
+priv fn Code.buffers(mut c: Code, buffers: Vec<Buffer>) -> u16 {
+    for buffer in buffers {
+        let .Some(words) = buffer.initial else { continue }
+        c.line = .Some(buffer.name.at.line)
+        c.emit("${buffer.name.text}:")
+        for word in words { c.emit(".word $word") }
+    }
+    let offset: u16 = 0
+    for buffer in buffers {
+        if buffer.initial.is_some() { continue }
+        c.line = .Some(buffer.name.at.line)
+        if offset == 0 { c.emit("__w_bss:") }
+        c.emit(".equ ${buffer.name.text}, __w_bss+$offset")
+        offset += buffer.size
+    }
+    offset
+}
+
+priv fn Generator.routine(mut g: Generator, t: Tree, id: u64, slots: u16) -> Code fails { Error } {
+    let routine = t.routines[id]
+    let is_main = id == t.entry
+    g.locals = routine.locals.clone()
+    g.is_linked = false
+    g.peak = 0
+    g.guard = .None
+    g.exit = if is_main { .None } else { .Some(g.label()) }
+    g.block(t, routine.body)?
+    let inner = std.mem.replace(mut g.code, Code {})
+    if g.exit is .Some(exit) && inner.rows.len() > 0 && inner.rows[inner.rows.len() - 1].code is .Line(last) && last == "jmp $exit" {
+        inner.rows.truncate(inner.rows.len() - 1)
+    }
+    let saved = if is_main { 0 } else { std.num.min(slots, HOMES) }
+    let spills = if slots > HOMES { slots - HOMES } else { 0 }
+    let is_linked = !is_main && g.is_linked
+    let code = Code { line: .Some(routine.name.at.line) }
+    code.emit("${routine.name.text}:")
+    if is_linked { code.emit("push r7") }
+    for i in 0..saved { code.emit("push r${i + HOMES}") }
+    if spills > 0 { code.emit("addi r6, -$spills") }
+    for i in 0..routine.parameters { code.emit("mov r${i + HOMES}, r$i") }
+    let body = code.size()
+    code.rows.append_move(move inner.rows)
+    let epilogue = code.size()
+    if g.exit is .Some(exit) {
+        code.emit("$exit:")
+        if spills > 0 { code.emit("addi r6, $spills") }
+        for i in 0..saved { code.emit("pop r${saved + 2 - i}") }
+        if is_linked { code.emit("pop r7") }
+        code.emit("ret")
+    }
+    code.frames.push(Frame {
+        name: routine.name.text.clone(), body, epilogue, limit: code.size(), is_linked, saved
+        parameters: routine.parameters, variables: g.variables(routine.parameters, body, epilogue)
+    })
+    g.depths[id] = saved + spills + g.peak + isa.bit(is_linked)
+    code
+}
+
+priv fn Generator.variables(g: Generator, parameters: u16, body: u16, epilogue: u16) -> Vec<Variable> {
+    let variables: Vec<Variable> = []
+    for i in 0..g.locals.len() {
+        let v = g.locals[i]
+        let limit = if i < parameters.to_u64() { epilogue } else { std.num.min(body + v.limit, epilogue) }
+        variables.push(Variable {
+            name: v.name.clone(), ty: v.ty, constant: v.constant, slot: v.slot
+            begin: std.num.min(body + v.begin, epilogue), limit
+        })
+    }
+    variables
+}
+
+priv fn Generator.block(mut g: Generator, t: Tree, steps: Vec<Step>) fails { Error } {
+    for step in steps {
+        g.step(t, step)?
+        if step.work is .Declare { local, .. } { g.locals[local].begin = g.code.size() }
+    }
+    for step in steps {
+        if step.work is .Declare { local, .. } { g.locals[local].limit = g.code.size() }
+    }
+}
+
+priv fn Generator.step(mut g: Generator, t: Tree, step: Step) fails { Error } {
+    let line: Option<u32> = .Some(step.line)
+    g.code.line = line
+    if g.code.size() > MAX_ROWS { fail Error { message: "program exceeds 512-word task page" } }
+    match step.work {
+        .Block(steps) => g.block(t, steps)?,
+        .Declare { local, value } | .Set { local, value } => g.set(t, local, value)?,
+        .Put { buffer, index, value } => g.write_element(t, line, buffer, index, value)?,
+        .Evaluate(value) => g.value(t, value)?,
+        .If { condition, body, otherwise } => g.branch(t, condition, body, otherwise)?,
+        .While { condition, body } => g.repeat(t, condition, body)?,
+        .For { local, first, stop, body } => g.count(t, line, local, first, stop, body)?,
+        .Break => g.emit("jmp ${g.leave}"),
+        .Continue => g.emit("jmp ${g.again}"),
+        .Return(value) => {
+            if value is .Some(value) { g.value(t, value)? }
+            g.code.line = line
+            g.emit(match g.exit { .Some(exit) => "jmp $exit", .None => "svc 0" })
+        },
+    }
+}
+
+priv fn Generator.set(mut g: Generator, t: Tree, id: u64, value: Value) fails { Error } {
+    if g.guard is .Some(guard) && guard.local == id { g.guard = .None }
+    if g.locals[id].constant.is_some() { return }
+    let slot = g.locals[id].slot
+    let .Register(r) = home(slot) else {
+        g.value(t, value)?
+        return g.store_slot(slot)
+    }
+    if value.is_leaf() { return g.load(t, value, r) }
+    if value.kind is .Binary { op, left, right } && value.ty.is_integer() && op.alu(value.ty == .I16) is .Some(alu) {
+        if left.view().kind is .Local(from) && from == id {
+            if right.view().is_leaf() { return g.apply(t, alu, r, right.view()) }
+            g.value(t, right.view())?
+            g.code.line = .Some(value.at.line)
+            return g.emit("${alu.name()} $r, r0")
+        }
+    }
+    g.value(t, value)?
+    g.assign(r, RESULT)
+}
+
+priv fn Generator.branch(mut g: Generator, t: Tree, condition: Value, body: Vec<Step>, otherwise: Vec<Step>) fails { Error } {
+    if condition.constant() is .Some(word) { return g.block(t, if word != 0 { body } else { otherwise })? }
+    let no = g.label()
+    g.branch_if(t, condition, no, false)?
+    g.block(t, body)?
+    if otherwise.is_empty() { return g.emit("$no:") }
+    let done = g.label()
+    g.emit("jmp $done")
+    g.emit("$no:")
+    g.block(t, otherwise)?
+    g.emit("$done:")
+}
+
+priv fn Generator.repeat(mut g: Generator, t: Tree, condition: Value, body: Vec<Step>) fails { Error } {
+    if condition.is_false() { return }
+    g.guard = .None
+    let outer = (g.again.clone(), g.leave.clone())
+    g.again = g.label()
+    g.leave = g.label()
+    g.emit("${g.again}:")
+    g.branch_if(t, condition, g.leave.clone(), false)?
+    g.guard = Guard.of(condition)
+    g.block(t, body)?
+    g.guard = .None
+    g.emit("jmp ${g.again}")
+    g.emit("${g.leave}:")
+    g.again = outer.0.clone()
+    g.leave = outer.1.clone()
+}
+
+priv fn Generator.start(mut g: Generator, t: Tree, value: Value, slot: u16) fails { Error } {
+    if home(slot) is .Register(r) && value.is_leaf() { return g.load(t, value, r) }
+    g.value(t, value)?
+    g.store_slot(slot)
+}
+
+priv fn Generator.counter(mut g: Generator, slot: u16, scratch: isa.Reg) -> isa.Reg {
+    if home(slot) is .Register(r) { return r }
+    g.load_slot(slot, scratch)
+    scratch
+}
+
+priv fn Generator.count(
+    mut g: Generator, t: Tree, line: Option<u32>, id: u64, first: Value, stop: Value, body: Vec<Step>,
+) fails { Error } {
+    if is_empty_range(first, stop) { return }
+    let slot = g.locals[id].slot
+    g.start(t, first, slot)?
+    if stop.constant().is_none() { g.start(t, stop, slot + 1)? }
+    let outer = (g.again.clone(), g.leave.clone())
+    let head = g.label()
+    g.leave = g.label()
+    g.again = g.label()
+    g.locals[id].begin = g.code.size()
+    g.code.line = line
+    g.emit("$head:")
+    let now = g.counter(slot, RESULT)
+    match stop.constant() {
+        .Some(word) => g.emit("cmpi $now, $word"),
+        .None => {
+            let end = g.counter(slot + 1, SCRATCH)
+            g.emit("cmp $now, $end")
+        },
+    }
+    g.code.branch(.CarrySet, g.leave)
+    g.guard = match stop.constant() { .Some(word) if word > 0 => .Some(Guard { local: id, maximum: word - 1 }), _ => .None }
+    g.block(t, body)?
+    g.guard = .None
+    g.code.line = line
+    g.emit("${g.again}:")
+    let next = g.counter(slot, RESULT)
+    g.emit("addi $next, 1")
+    if home(slot) is .Spilled(_) { g.store_slot(slot) }
+    g.emit("jmp $head")
+    g.locals[id].limit = g.code.size()
+    g.emit("${g.leave}:")
+    g.again = outer.0.clone()
+    g.leave = outer.1.clone()
+}

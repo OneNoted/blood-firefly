@@ -1,0 +1,102 @@
+namespace wick
+
+priv const REACH: u16 = 31
+
+@derive(Copy)
+pub struct Guard {
+    pub local: u64
+    pub maximum: u16
+}
+
+priv struct Offset {
+    base: Value
+    delta: u16
+}
+
+pub fn Guard.of(condition: Value) -> Option<Guard> {
+    let .Binary { op, left, right } = condition.kind else { return .None }
+    if !(op is .Less | .AtMost) || left.view().ty != .U16 { return .None }
+    let .Local(local) = left.view().kind else { return .None }
+    let limit = right.view().constant()?
+    if op == .AtMost { return .Some(Guard { local, maximum: limit }) }
+    if limit == 0 { .None } else { .Some(Guard { local, maximum: limit - 1 }) }
+}
+
+priv fn Generator.offset(g: Generator, index: Value, size: u16) -> Option<Offset> {
+    let guard = g.guard?
+    let (base, delta): (Value, u16) = match index.kind {
+        .Binary { op: .Add, left, right } => (left.view().to_owned(), right.view().constant()?),
+        _ => (index.clone(), 0),
+    }
+    let is_guarded = base.kind is .Local(id) && id == guard.local
+    if !is_guarded || guard.maximum.to_u32() + delta.to_u32() >= size.to_u32() { return .None }
+    .Some(Offset { base, delta })
+}
+
+priv fn Generator.is_proven(g: Generator, index: Value, size: u16) -> bool {
+    if index.kind is .Binary { op: .And, right, .. } && right.view().constant() is .Some(mask) && mask < size { return true }
+    g.offset(index, size).is_some()
+}
+
+priv fn Generator.address(mut g: Generator, t: Tree, buffer: u64, index: Value, line: Option<u32>) fails { Error } {
+    let place = t.buffers[buffer]
+    g.value(t, index)?
+    g.code.line = line
+    if !g.is_proven(index, place.size) {
+        g.checks_bounds = true
+        g.emit("cmpi r0, ${place.size}")
+        g.code.branch(.CarrySet, BOUNDS)
+    }
+    g.emit("addw r0, ${place.name.text}")
+}
+
+pub fn Generator.read_element(mut g: Generator, t: Tree, buffer: u64, index: Value) fails { Error } {
+    if index.constant() is .Some(word) { return g.emit("lda r0, ${t.buffers[buffer].name.text}+$word") }
+    let line = g.code.line
+    g.address(t, buffer, index, line)?
+    g.emit("ld r0, r0, 0")
+}
+
+pub fn Generator.write_element(mut g: Generator, t: Tree, line: Option<u32>, buffer: u64, index: Value, value: Value) fails { Error } {
+    let r = g.register_of(value)
+    if index.constant() is .Some(word) {
+        if r.is_none() { g.value(t, value)? }
+        g.code.line = line
+        return g.emit("sta ${r ?? RESULT}, ${t.buffers[buffer].name.text}+$word")
+    }
+    if g.move_element(t, line, buffer, index, value) { return }
+    g.address(t, buffer, index, line)?
+    if r is .Some(r) { return g.emit("st $r, r0, 0") }
+    if value.is_leaf() {
+        g.load(t, value, SCRATCH)
+        return g.emit("st r1, r0, 0")
+    }
+    g.push(RESULT)
+    g.value(t, value)?
+    g.pop(SCRATCH)
+    g.code.line = line
+    g.emit("st r0, r1, 0")
+}
+
+priv fn Generator.move_element(mut g: Generator, t: Tree, line: Option<u32>, buffer: u64, index: Value, value: Value) -> bool {
+    let size = t.buffers[buffer].size
+    let source = value.clone()
+    let change: Option<(isa.Op, Value)> = .None
+    if value.kind is .Binary { op, left, right } && value.ty.is_integer() {
+        let .Some(alu) = op.alu(value.ty == .I16) else { return false }
+        if !right.view().is_leaf() { return false }
+        change = .Some((alu, right.view().to_owned()))
+        source = left.view().to_owned()
+    }
+    let .Element { buffer: from, index: at } = source.kind else { return false }
+    let .Some(store) = g.offset(index, size) else { return false }
+    let .Some(load) = g.offset(at.view(), size) else { return false }
+    if from != buffer || store.delta > REACH || load.delta > REACH { return false }
+    g.load(t, store.base, SECOND)
+    g.code.line = line
+    g.emit("addw r2, ${t.buffers[buffer].name.text}")
+    g.emit("ld r0, r2, ${load.delta}")
+    if change is .Some((alu, operand)) { g.apply(t, alu, RESULT, operand) }
+    g.emit("st r0, r2, ${store.delta}")
+    true
+}
