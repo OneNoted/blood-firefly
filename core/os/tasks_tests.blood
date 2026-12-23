@@ -186,3 +186,51 @@ test "the first deadline wakes first and zero cycles never sleep" {
     let now = finish(["li r1, 4\nsvc 11\nsvc 10\nsvc 0"], 500)?
     assert now.timer.entries == 0 && now.ram.at(TABLE + 1) == 0 && result(now, 1) == 0
 }
+
+priv enum Work { Compute, Print(u8), Leave }
+
+test "any quantum gives the turns of a queue" {
+    verify.property(seed: 4, trials: 25) { mut t =>
+        let jobs: Vec<Vec<Work>> = []
+        let sources: Vec<str> = []
+        for pid in 0..1 + t.pick(4) {
+            let job: Vec<Work> = []
+            let source = ""
+            for i in 0..1 + t.pick(3) {
+                let letter = (65 + pid + 4 * i).to_u8()
+                let pause = t.pick(9)
+                source.push("li r0, $letter\n${std.text.join(Vec.filled(pause, "nop\n"), "")}svc 1\n")
+                for _ in 0..=pause { job.push(.Compute) }
+                job.push(.Print(letter))
+            }
+            job.push(.Leave)
+            jobs.push(job)
+            sources.push("${source}svc 0")
+        }
+        let quantum = 1 + t.pick(12)
+        let turns = Vec.filled(jobs.len(), 0u64)
+        let done = Vec.filled(jobs.len(), 0u64)
+        let ready = [i for i in 0..jobs.len()]
+        let text = ""
+        while !ready.is_empty() {
+            let i = ready[0]
+            ready.drop_front(1)
+            turns[i] += 1
+            for _ in 0..quantum {
+                let work = jobs[i][done[i]]
+                done[i] += 1
+                if work is .Print(letter) { text.push_byte(letter & 127) }
+                if work is .Print(_) | .Leave { break }
+            }
+            if done[i] < jobs[i].len() { ready.push(i) }
+        }
+        let m = launch(sources, quantum.to_u16())?
+        m.run(20_000)
+        let is_same = outcome(m) == .Completed && m.serial.text() == text
+        for i in 0..jobs.len() {
+            let task = Task.of(m, i.to_u16() + 1)
+            is_same = is_same && task.instructions == jobs[i].len() && task.dispatches == turns[i]
+        }
+        is_same
+    }
+}

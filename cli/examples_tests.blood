@@ -1,0 +1,466 @@
+namespace firefly
+
+priv const EXAMPLES: [str; 34] = [
+    "charge.ff", "divmod.ff", "embers.ff", "greeting.ff", "lantern.ff", "metronome.ff", "monitor.ff", "rule30.ff", "sector.ff"
+    "sort.ff", "spiral.ff", "upper.ff", "os/alarm.ff", "os/bars.ff", "os/boots.ff", "os/bounds.ff", "os/colony.ff", "os/count.ff"
+    "os/directory.ff", "os/duet.ff", "os/echo.ff", "os/hex.ff", "os/signal.ff", "os/source.ff", "os/wait.ff", "wick/bands.wick"
+    "wick/edit.wick", "wick/life.wick", "wick/meter.wick", "wick/plot.wick", "wick/ripple.wick", "wick/scope.wick"
+    "wick/settle.wick", "wick/stream.wick",
+]
+
+priv fn example(name: str) -> asm.Image needs { std.sys.Fs } fails { Failure } { read_image("examples/$name")? }
+
+priv fn bare(name: str, input: str) -> board.Machine needs { std.sys.Fs } fails { Failure } {
+    let m = boot_bare(example(name)?.words())?
+    feed(mut m, input)?
+    m.run(20_000)
+    m
+}
+
+priv fn guests(names: Vec<str>, quantum: u16, input: str) -> board.Machine needs { std.sys.Fs } fails { Failure } {
+    let images = [example(name)? for name in names]
+    let m = os.boot(images, quantum) catch { e => fail refused("$e") }
+    feed(mut m, input)?
+    m.run(30_000)
+    m
+}
+
+priv fn bench_drive(names: Vec<str>) -> board.Drive needs { std.sys.Fs } fails { Failure } {
+    let drive = board.Drive { media: volume.format() }
+    for name in names {
+        let file = name.split_once("/") ?? fail refused(name.clone())
+        let short = file.after.split_once(".") ?? fail refused(name.clone())
+        drive = store(drive, short.before, example(name)?.words())?
+    }
+    drive
+}
+
+priv fn store(drive: board.Drive, name: str, program: Vec<u16>) -> board.Drive fails { Failure } {
+    (os.install(drive, name, program) catch { e => fail refused("$e") }).restart()
+}
+
+priv fn save(drive: board.Drive, name: str, words: Vec<u16>) -> board.Drive fails { Failure } {
+    (os.import_file(drive, name, words, true) catch { e => fail refused("$e") }).restart()
+}
+
+priv fn load(drive: board.Drive, name: str) -> Vec<u16> fails { Failure } {
+    os.export_file(drive, name) catch { e => fail refused("$e") }
+}
+
+priv fn talk(drive: board.Drive, commands: Vec<str>, signal: Option<board.Stimulus>) -> board.Machine fails { Failure } {
+    let m = os.boot_shell() catch { e => fail refused("$e") }
+    m.drive = drive.restart()
+    if signal is .Some(signal) { m.play(signal) }
+    feed(mut m, std.text.join(commands, "\n"))?
+    m.run(debug.BUDGET)
+    assert os.outcome(m) == .Completed
+    m
+}
+
+priv fn letters(text: str) -> Vec<u16> { [byte.to_u16() for byte in std.bytes.of_str(text)] }
+
+priv fn lit(rows: [u16]) -> str {
+    let lines: Vec<str> = []
+    for row in rows { lines.push(std.text.join([if row << x & 0x80 != 0 { "@" } else { " " } for x in 0u16..8], "")) }
+    std.text.join(lines, "\n")
+}
+
+priv fn random_rows(mut t: std.Tape) -> Vec<u16> { [t.pick(256).to_u16() for _ in 0..8] }
+
+test "every example comes back from its own disassembly" {
+    provide { std.sys.SystemFs } {
+        for name in EXAMPLES {
+            let words = example(name)?.words()
+            let again = asm.assemble(asm.disassemble(words))?
+            assert again.words() == words
+        }
+    }
+}
+
+test "the division example divides any two words" {
+    provide { std.sys.SystemFs } {
+        let program = example("divmod.ff")?.words()
+        verify.property(seed: 123, trials: 200) { mut t =>
+            let a = t.draw<u16>()
+            let b = if t.pick(4) == 0 { t.pick(3).to_u16() } else { t.draw<u16>() >> t.pick(16).to_u16() }
+            program[1] = a
+            program[3] = b
+            let m = board.Machine.boot(program)?
+            m.run(1000)
+            let (quotient, remainder): (u16, u16) = if b == 0 { (0xffff, a) } else { (a / b, a % b) }
+            m.status == .Halted && m.cpu.r[2] == quotient && m.cpu.r[3] == remainder
+        }
+    }
+}
+
+test "the sorting example orders its table" {
+    provide { std.sys.SystemFs } {
+        let image = example("sort.ff")?
+        let m = bare("sort.ff", "")?
+        let table = m.ram.block(image.symbols.get("data")?.to_u16(), 8)
+        assert [word.to_i16() for word in table] == [-32768, -111, -4, 0, 1, 6, 10, 32767]
+    }
+}
+
+test "the small device examples speak, count and light up" {
+    provide { std.sys.SystemFs } {
+        assert bare("upper.ff", "Hello, world!")?.serial.text() == "HELLO, WORLD!"
+        assert bare("greeting.ff", "")?.serial.text().trim() == "status: ready, 8x8"
+        assert bare("sector.ff", "")?.serial.text().trim() == "sector 15"
+        let clock = bare("metronome.ff", "")?
+        assert clock.serial.text().trim() == "...." && clock.timer.entries == 4
+        assert bare("lantern.ff", "")?.leds.last.energy.all { energy => energy is 0 | 13 }
+        assert bare("embers.ff", "")?.leds.last.energy.all { energy => energy is 0 | 4 | 8 | 12 }
+    }
+}
+
+test "rule 30 shows 24 generations in three frames" {
+    provide { std.sys.SystemFs } {
+        let m = boot_bare(example("rule30.ff")?.words())?
+        let row: u16 = 0b0001_0000
+        for frame in 1u64..=3 {
+            let rows: Vec<u16> = []
+            for _ in 0..8 {
+                rows.push(row)
+                let left = (row >> 1 | row << 7) & 0xff
+                let right = (row << 1 | row >> 7) & 0xff
+                row = left ^ (row | right)
+            }
+            while m.leds.frames < frame && m.step().is_some() {}
+            assert m.leds.last.picture() == lit(rows) && m.leds.last.unsafe_edges == 0
+        }
+    }
+}
+
+test "the spiral example draws 513 dots without a missed step" {
+    provide { std.sys.SystemFs } {
+        let paper: Vec<u32> = Vec.filled(32, 0)
+        let (x, y): (u64, u64) = (0, 0)
+        paper[0] = 0x8000_0000
+        for leg in 0u64..32 {
+            for _ in 0..31 - 2 * (leg / 2) {
+                match leg % 4 { 0 => x += 1, 1 => y += 1, 2 => x -= 1, _ => y -= 1 }
+                paper[y] |= 0x8000_0000 >> x.to_u32()
+            }
+        }
+        let p = bare("spiral.ff", "")?.plotter
+        assert p.paper == paper && p.marks == 513 && p.moves == 512 && p.missed == 0 && p.faults == 0
+    }
+}
+
+test "the word counter agrees with the host at any quantum" {
+    provide { std.sys.SystemFs } {
+        for (text, quantum) in [("", 1u16), ("one\ttwo\n \r\nthree\n", 3), ("café au lait", 19)] {
+            let words = text.split_whitespace().len()
+            let lines = text.split("\n").len() - 1
+            let m = guests(["wick/stream.wick", "wick/meter.wick"], quantum, text)?
+            assert os.outcome(m) == .Completed && m.serial.text() == "$lines $words ${text.len()}\n"
+            assert os.Task.of(m, 1).result == text.len() && os.Task.of(m, 2).result == text.len()
+        }
+    }
+}
+
+test "the system examples exchange messages, sleep and fail as they say" {
+    provide { std.sys.SystemFs } {
+        assert guests(["os/source.ff", "os/hex.ff"], 32, "Firefly")?.serial.text().trim_end() == "46697265666C79"
+        assert guests(["os/alarm.ff", "os/wait.ff"], 32, "")?.serial.text().trim_end() == "!"
+        assert guests(["os/wait.ff"], 32, "")?.serial.text().trim_end() == "?" && guests(["os/duet.ff"], 32, "")?.serial.text().trim_end() == "=*"
+        assert guests(["os/count.ff", "os/echo.ff"], 8, "Hello")?.serial.text().trim_end() == "Hel1lo"
+        assert os.outcome(guests(["os/bounds.ff"], 32, "")?) == .Failed && os.outcome(guests(["os/hex.ff"], 32, "")?) == .Deadlocked
+        let drive = bench_drive(["wick/slots.wick", "os/duet.ff", "os/bounds.ff"])?
+        let m = talk(drive, ["run slots", "run duet", "run bounds", "run duet"], .None)?
+        assert m.serial.text() == "slots 471.\n=*\nfault 5\n=*\n"
+    }
+}
+
+test "the bar chart lights eight heights and refuses anything else" {
+    provide { std.sys.SystemFs } {
+        let drive = bench_drive(["os/bars.ff"])?
+        for levels in ["01234568", "88001850", "00000000", "88888888"] {
+            let heights = [byte - '0' for byte in std.bytes.of_str(levels)]
+            let rows: Vec<u16> = []
+            for level in 0u8..8 {
+                let row: u16 = 0
+                for height in heights { row = row << 1 | isa.bit(height >= 8 - level) }
+                rows.push(row)
+            }
+            assert talk(drive, ["put levels $levels", "run bars"], .None)?.leds.last.picture() == lit(rows)
+        }
+        for levels in ["12", "00000009", "abcde123", "123456780"] {
+            let m = talk(drive, ["put levels $levels", "run bars"], .None)?
+            assert m.serial.text() == "exit 1\n" && m.leds.frames == 0
+        }
+    }
+}
+
+test "the colony follows rule 110 across boots" {
+    provide { std.sys.SystemFs } {
+        let drive = bench_drive(["os/colony.ff"])?
+        let rows: Vec<u16> = Vec.filled(8, 0)
+        rows[7] = 0b1000
+        for _ in 0..13 {
+            let last = rows[7]
+            let left = (last >> 1 | last << 7) & 0xff
+            let right = (last << 1 | last >> 7) & 0xff
+            rows.drop_front(1)
+            rows.push((last | right) ^ (left & last & right))
+            let m = talk(drive, ["run colony"], .None)?
+            drive = m.drive.restart()
+            assert m.leds.last.picture() == lit(rows) && load(drive, "cells")? == rows
+        }
+        assert talk(drive, ["put cells bad", "run colony", "cat cells"], .None)?.serial.text() == "exit 1\nbad\n"
+        drive.is_protected = true
+        assert talk(drive, ["run colony"], .None)?.serial.text() == "exit 65530\n"
+    }
+}
+
+priv fn evolve(rows: Vec<u16>) -> Vec<u16> {
+    let next: Vec<u16> = []
+    for y in 0u64..8 {
+        let row: u16 = 0
+        for x in 0u64..8 {
+            let count: u16 = 0
+            for dy in 0u64..3 {
+                for dx in 0u64..3 {
+                    if (dx, dy) != (1, 1) { count += rows[(y + dy + 7) % 8] >> ((16 - x - dx) % 8).to_u16() & 1 }
+                }
+            }
+            let is_alive = rows[y] >> (7 - x).to_u16() & 1 == 1
+            row = row << 1 | isa.bit(count == 3 || (count == 2 && is_alive))
+        }
+        next.push(row)
+    }
+    next
+}
+
+test "the Life example keeps to Conway's rules on a torus" {
+    provide { std.sys.SystemFs } {
+        let drive = store(board.Drive { media: volume.format() }, "glide", example("wick/life.wick")?.words())?
+        let first = talk(drive, ["run glide"], .None)?
+        assert first.leds.last.picture() == lit([64, 32, 224, 0, 0, 0, 0, 0])
+    }
+}
+
+test "the Life example computes the next generation of any cells" {
+    provide { std.sys.SystemFs } {
+        let program = example("wick/life.wick")?
+        verify.property(seed: 765, trials: 20) { mut t =>
+            let rows = random_rows(mut t)
+            let drive = save(board.Drive { media: volume.format() }, "life", rows)?
+            let m = os.boot([program.clone()], 32)?
+            m.drive = drive
+            m.run(22_000)
+            let next = evolve(rows)
+            os.outcome(m) == .Completed && m.leds.last.picture() == lit(next) && load(m.drive, "life")? == next
+        }
+        let wide = Vec.filled(8, 0u16)
+        wide[7] = 256
+        for (bad, code) in [(Vec.filled(1, 1u16), 1u16), (wide, 2)] {
+            let m = os.boot([program.clone()], 32)?
+            m.drive = save(board.Drive { media: volume.format() }, "life", bad)?
+            m.run(22_000)
+            assert os.Task.of(m, 1).result == code && m.leds.frames == 0 && load(m.drive, "life")? == bad
+        }
+    }
+}
+
+test "the ripple example pushes a new row every time" {
+    provide { std.sys.SystemFs } {
+        let drive = bench_drive(["wick/ripple.wick"])?
+        let rows: Vec<u16> = Vec.filled(8, 0)
+        for steps in [3u64, 5, 2] {
+            let m = talk(drive, Vec.filled(steps, "run ripple"), .None)?
+            for _ in 0..steps {
+                let newest = (5 * rows[7] + 1) % 256
+                rows.drop_front(1)
+                rows.push(newest)
+            }
+            assert m.leds.last.picture() == lit(rows) && m.leds.frames == steps
+            drive = m.drive.restart()
+        }
+    }
+}
+
+priv fn transform(samples: Vec<u16>) -> Vec<i64> {
+    let rows: Vec<(u64, i64)> = []
+    for mask in 0u16..8 {
+        let changes: u64 = 0
+        let sum: i64 = 0
+        for x in 0u16..8 {
+            let is_negative = (x & mask).popcount() % 2 == 1
+            let was_negative = x > 0 && (x - 1 & mask).popcount() % 2 == 1
+            if x > 0 && is_negative != was_negative { changes += 1 }
+            let centered = samples[x.to_u64()].to_i64() - 512
+            sum += if is_negative { -centered } else { centered }
+        }
+        rows.push((changes, sum))
+    }
+    rows.sort_by { a, b => a.0.cmp(b.0) }
+    [row.1 for row in rows]
+}
+
+test "the signal analyzer is a Walsh transform of eight samples" {
+    provide { std.sys.SystemFs } {
+        let drive = bench_drive(["wick/bands.wick"])?
+        assert talk(drive, ["run bands 1"], .None)?.serial.text() == "exit 2\n"
+        verify.property(seed: 1977, trials: 12) { mut t =>
+            let samples = [t.pick(1024).to_u16() for _ in 0..8]
+            let m = talk(save(drive, "wave", samples)?, ["run bands 1"], .None)?
+            let bands = transform(samples)
+            let rows: Vec<u16> = []
+            for y in 0i64..8 {
+                let row: u16 = 0
+                for band in bands { row = row << 1 | isa.bit((std.i64.abs(band) + 511) / 512 >= 8 - y) }
+                rows.push(row)
+            }
+            for band in bands { samples.push(band.to_u16()) }
+            m.leds.last.picture() == lit(rows) && load(m.drive, "wave")? == samples
+        }
+        for (words, code) in [(Vec.filled(1, 1u16), 2u64), (Vec.filled(9, 0u16), 2), (Vec.filled(8, 1024u16), 3)] {
+            assert talk(save(drive, "wave", words)?, ["run bands 1"], .None)?.serial.text() == "exit $code\n"
+        }
+    }
+}
+
+test "the scope example connects eight samples of the input" {
+    provide { std.sys.SystemFs } {
+        let drive = bench_drive(["wick/scope.wick"])?
+        for (interval, signal) in [(4u64, "17:400"), (16, "128:0,1023"), (31, "29:1000,700,500,300,10"), (512, "1792:15,998,766")] {
+            let m = talk(drive, ["run scope $interval"], .Some(board.Stimulus.parse(signal)?))?
+            let picture = m.leds.last
+            let columns = [[y for y in 0u64..8 if picture.energy[y * 8 + x] > 0] for x in 0u64..8]
+            assert m.leds.frames == 1 && (columns.all { column => !column.is_empty() })
+            for x in 1u64..8 { assert columns[x].any { y => columns[x - 1].contains(y) } }
+        }
+        assert talk(drive, ["run scope 513"], .None)?.serial.text() == "exit 1\n"
+    }
+}
+
+test "the calibration example finds the duty nearest to its target" {
+    provide { std.sys.SystemFs } {
+        let drive = bench_drive(["wick/settle.wick"])?
+        for target in [0u16, 1, 201, 512, 732, 999, 1023] {
+            let m = talk(drive, ["run settle $target"], .None)?
+            let curve = load(m.drive, "curve")?
+            let (duty, level) = (curve[1], curve[2])
+            assert curve[0] == target && std.i64.abs(level.to_i64() - target.to_i64()) <= 10 && m.analog.duty == duty
+            assert m.serial.text() == "PWM=${std.text.ascii_upper_str(isa.hex(duty)[2..].clone())} ADC=${std.text.ascii_upper_str(isa.hex(level)[1..].clone())}\n"
+            for i in 0..(curve.len() - 3) / 2 {
+                let (tried, seen) = (curve[3 + 2 * i].to_i64(), curve[4 + 2 * i].to_i64())
+                assert std.i64.abs(1023 * tried / 64 - seen) <= 2
+                assert std.i64.abs(seen - target.to_i64()) >= std.i64.abs(level.to_i64() - target.to_i64())
+            }
+        }
+        assert talk(drive, ["run settle 1024"], .None)?.serial.text() == "exit 1\n"
+    }
+}
+
+priv struct Drawing {
+    paper: Vec<u32> = Vec.filled(32, 0)
+    x: i64 = 0
+    y: i64 = 0
+    moves: i64 = 0
+}
+
+priv fn Drawing.line(mut d: Drawing, x: i64, y: i64, is_drawn: bool) {
+    let (dx, dy) = (x - d.x, y - d.y)
+    let (wide, high) = (std.i64.abs(dx), std.i64.abs(dy))
+    let length = std.num.max(1, std.num.max(wide, high))
+    for i in 0..=length {
+        let across = (2 * wide * i + length) / (2 * length)
+        let down = (2 * high * i + length) / (2 * length)
+        let row = (if dy < 0 { d.y - down } else { d.y + down }).to_u64()
+        let column = (if dx < 0 { d.x - across } else { d.x + across }).to_u32()
+        if is_drawn { d.paper[row] |= 0x8000_0000 >> column }
+    }
+    d.moves += wide + high
+    d.x = x
+    d.y = y
+}
+
+priv fn draw(path: str) -> Drawing fails { std.Malformed, std.Overflow } {
+    let marks = path.replace(" ", "").replace("\n", "").replace("\r", "")
+    let d = Drawing {}
+    for i in 0..marks.len() / 3 {
+        let x = std.num.parse_i64_radix(marks[3 * i + 1..3 * i + 2], 32)?
+        let y = std.num.parse_i64_radix(marks[3 * i + 2..3 * i + 3], 32)?
+        d.line(x, y, marks.byte(3 * i) == 'L')
+    }
+    d
+}
+
+test "the plotting example draws straight lines between any points" {
+    provide { std.sys.SystemFs } {
+        let drive = bench_drive(["wick/plot.wick"])?
+        assert talk(drive, ["run plot"], .None)?.serial.text() == "exit 65534\n"
+        let digits = "0123456789ABCDEFGHIJKLMNOPQRSTUV"
+        let paths: Vec<str> = [read_text("examples/sail.path")?, "L00 M11L11 M22 L33\r\nMVV LVV", "MGG LVO LGG LOV LGG L8V LGG L0O LGG L08"]
+        verify.property(seed: 31, trials: 6) { mut t =>
+            let path = if paths.is_empty() { "" } else { paths.pop()? }
+            while path.is_empty() || (path.len() < 40 && !path.contains(" ")) {
+                let (kind, x, y) = (t.pick(3), t.pick(32), t.pick(32))
+                path.push("${if kind == 0 { "M" } else { "L" }}${digits[x..x + 1]}${digits[y..y + 1]}")
+            }
+            let p = talk(save(drive, "path", letters(path))?, ["run plot"], .None)?.plotter
+            let d = draw(path)?
+            p.paper == d.paper && p.moves == d.moves.to_u64() && p.missed == 0 && p.faults == 0
+                && p.x.at == d.x.to_u16() && p.y.at == d.y.to_u16()
+        }
+        for (tail, code) in [("X55", 1u64), ("L", 2), ("M0", 2), ("L0W", 3), ("LaV", 3), ("M 4", 3)] {
+            let m = talk(save(drive, "path", letters("L44 L80 $tail"))?, ["run plot"], .None)?
+            assert m.serial.text() == "exit $code\n" && m.plotter.marks == 0
+        }
+    }
+}
+
+priv struct Document {
+    lines: Vec<str>
+    cursor: u64
+    output: str = ""
+}
+
+priv fn Document.edit(mut d: Document, command: str) {
+    match command {
+        "t" => d.cursor = 0,
+        "n" => d.cursor = std.num.min(d.cursor + 1, d.lines.len()),
+        "-" => if d.cursor < d.lines.len() { let _ = d.lines.remove(d.cursor) ?? "" },
+        "p" => {
+            for line in d.lines { d.output.push("$line\n") }
+            d.cursor = d.lines.len()
+        },
+        _ => {
+            d.lines.insert(d.cursor, command[1..].clone()) ?? {}
+            d.cursor += 1
+        },
+    }
+}
+
+test "the editor works like a list of lines" {
+    provide { std.sys.SystemFs } {
+        let empty = bench_drive(["wick/edit.wick"])?
+        let note = read_text("examples/note.txt")?
+        verify.property(seed: 2831, trials: 15) { mut t =>
+            let d = Document { lines: note.trim_end().split("\n"), cursor: 0 }
+            d.cursor = d.lines.len()
+            let choices: [str; 6] = ["n", "t", "-", "+hi", "p", "+"]
+            let commands: Vec<str> = [choices[t.pick(6)].clone() for _ in 0..1 + t.pick(8)]
+            for command in commands { d.edit(command) }
+            let script: Vec<str> = ["run edit", "note"]
+            script.append_move(move commands)
+            script.append_move(["x", "echo end"])
+            let m = talk(save(empty, "note", letters(note))?, script, .None)?
+            let saved = std.text.join(["$line\n" for line in d.lines], "")
+            m.serial.text() == "${d.output}end\n" && load(m.drive, "note")? == letters(saved)
+        }
+        let drive = save(empty, "note", letters(note))?
+        let long = std.text.join(Vec.filled(129, "x"), "")
+        for (script, answer) in [
+            ("note|t|-|+discard|q", ""), ("note|+truncated", ""), ("note|bad echo lost|echo ok", "exit 3\nok\n")
+            ("abcdefg echo lost|echo ok", "exit 1\nok\n"), ("note|+$long|echo safe", "exit 2\nsafe\n"),
+        ] {
+            let commands = "run edit|$script".split("|")
+            let m = talk(drive, commands, .None)?
+            assert m.serial.text() == answer && m.drive.media == drive.media
+        }
+    }
+}

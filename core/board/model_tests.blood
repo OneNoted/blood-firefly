@@ -1,0 +1,162 @@
+namespace board
+
+priv fn level_at(points: Vec<u16>, span: i64, cycle: i64) -> i64 {
+    let count = points.len().to_i64()
+    let from = points[(cycle / span % count).to_u64()].to_i64()
+    let to = points[((cycle / span + 1) % count).to_u64()].to_i64()
+    (2 * from * span + 2 * (to - from) * (cycle % span) + span) / (2 * span)
+}
+
+priv struct Bench {
+    duty: i64 = 0
+    active: i64 = 0
+    charge: i64 = 0
+    channel: i64 = 0
+    interval: i64 = 16
+    left: i64 = 0
+    start: i64 = 0
+    held: i64 = 0
+    total: i64 = 0
+    lost: i64 = 0
+    queue: Vec<i64> = []
+}
+
+priv fn Bench.write(mut b: Bench, address: u16, value: i64, cycle: i64) {
+    match address {
+        0xff80 => b.duty = value,
+        0xff84 => b.channel = value,
+        0xff85 => b.interval = value,
+        0xff86 => {
+            b.left = value
+            if value == 0 { return }
+            b = Bench { duty: b.duty, active: b.active, charge: b.charge, channel: b.channel, interval: b.interval, left: value, start: cycle }
+        },
+        _ => {},
+    }
+}
+
+priv fn Bench.pass(mut b: Bench, cycle: i64, external: i64) {
+    if cycle % 64 == 0 { b.active = b.duty }
+    let pin: i64 = if cycle % 64 < b.active { 1 } else { 0 }
+    b.charge += (pin * 1023 * 65536 - b.charge + 64) >> 7
+    if b.left == 0 { return }
+    let offset = (cycle - b.start) % b.interval
+    if offset == 0 {
+        let triangle = std.num.min(1023, 8 * (128 - std.i64.abs(128 - cycle % 256)))
+        b.held = [(b.charge + 32768) / 65536, external, pin * 1023, triangle][b.channel.to_u64()]
+    }
+    if offset != 3 { return }
+    if b.queue.len() == 16 { b.lost += 1 } else { b.queue.push(b.held) }
+    b.total += 1
+    if b.left != 65535 { b.left -= 1 }
+}
+
+priv const SAMPLER: str = """
+        lda r0, 0xff01
+        sta r0, 0xff80
+        lda r0, 0xff01
+        sta r0, 0xff84
+        lda r0, 0xff01
+        addi r0, 4
+        sta r0, 0xff85
+        li r0, -1
+        sta r0, 0xff86
+        lda r1, 0xff01
+    settle:
+        addi r1, -1
+        bne settle
+        lda r0, 0xff01
+        sta r0, 0xff80
+        li r1, 30
+    poll:
+        lda r2, 0xff88
+        addi r1, -1
+        bne poll
+        li r0, 0
+        sta r0, 0xff86
+        li r0, 5
+        sta r0, 0xff86
+    rest:
+        lda r2, 0xff86
+        cmpi r2, 0
+        bne rest
+        halt
+    """
+
+test "output, filter and converter follow their arithmetic on every cycle" {
+    verify.property(seed: 47, trials: 25) { mut t =>
+        let span = 1 + t.pick(60)
+        let points = [t.pick(1024).to_u16() for _ in 0..1 + t.pick(6)]
+        let m = power_on(SAMPLER)?
+        m.feed([t.pick(65).to_u8(), t.pick(4).to_u8(), t.pick(28).to_u8(), (20 + t.pick(100)).to_u8(), t.pick(65).to_u8()])?
+        m.play(Stimulus.parse("$span:${std.text.join(["$point" for point in points], ",")}")?)
+        let b = Bench {}
+        let is_same = true
+        while m.status == .Running && m.cycles < 4000 {
+            let cycle = m.cycles.to_i64()
+            let done = m.step() ?? break
+            if done.transfer is .Some(transfer) {
+                if transfer.direction == .Write { b.write(transfer.physical, transfer.value.to_i64(), cycle) }
+                else if transfer.physical == 0xff88 {
+                    let oldest = b.queue.get_cloned(0) ?? 65535
+                    is_same = is_same && transfer.value.to_i64() == oldest
+                    b.queue.drop_front(1)
+                }
+            }
+            b.pass(cycle, level_at(points, span.to_i64(), cycle))
+            let seen = registers(m, 0xff80)
+            is_same = is_same && [seen[0], seen[1], seen[3], seen[6], seen[7], seen[9], seen[10]]
+                == [b.duty.to_u16(), b.active.to_u16(), ((b.charge + 32768) / 65536).to_u16(), b.left.to_u16(), b.queue.len().to_u16(), b.lost.to_u16(), b.total.to_u16()]
+        }
+        is_same && m.status == .Halted && b.total == 5
+    }
+}
+
+priv struct Arm {
+    at: i64 = 0
+    rise: i64 = -100
+    fall: i64 = -100
+    turn: i64 = -100
+}
+
+priv fn Arm.pulse(mut a: Arm, old: u16, pins: u16, now: i64) -> u16 {
+    if (old ^ pins) & 2 != 0 { a.turn = now }
+    if old & 1 == 1 && pins & 1 == 0 { a.fall = now }
+    if old & 1 == 1 || pins & 1 == 0 { return 0 }
+    let error: u16 = if now - a.turn < 2 { 1 } else { 0 }
+    if now - a.rise < 6 || now - a.fall < 2 { error += 4 }
+    a.rise = now
+    if error != 0 { return error }
+    let next = if pins & 2 == 0 { a.at + 1 } else { a.at - 1 }
+    if next < 0 || next > 31 { return 16 }
+    a.at = next
+    0
+}
+
+test "random pulses move the pen as the timing rules say" {
+    verify.property(seed: 997, trials: 60) { mut t =>
+        let p = Plotter {}
+        let x = Arm {}
+        let y = Arm {}
+        let ink: Set<(i64, i64)> = []
+        let now: u64 = 0
+        let faults: u16 = 0
+        let steps: u64 = 0
+        for _ in 0..200 {
+            now += 1 + t.pick(5)
+            let pins = t.pick(32).to_u16()
+            if pins & 16 != 0 { let _ = ink.insert((x.at, y.at)) }
+            let left = x.pulse(p.pins, pins, now.to_i64())
+            let down = y.pulse(p.pins >> 2, pins >> 2, now.to_i64())
+            let rising = pins & ~p.pins
+            steps += (rising & 1).to_u64() + (rising >> 2 & 1).to_u64()
+            faults |= left | down << 1
+            if pins & 16 != 0 { let _ = ink.insert((x.at, y.at)) }
+            p.write(.Pins, pins, now)?
+        }
+        let dots: u64 = 0
+        for row in p.paper { dots += row.popcount().to_u64() }
+        p.x.at == x.at.to_u16() && p.y.at == y.at.to_u16() && p.faults == faults && p.moves + p.missed == steps
+            && p.marks == ink.len() && dots == ink.len()
+    }
+}
