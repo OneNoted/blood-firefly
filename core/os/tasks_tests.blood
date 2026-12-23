@@ -1,0 +1,188 @@
+namespace os
+
+test "the kernel gives every task its own stack and serves them in turn" {
+    let source = "svc 4\nsta r0, 100\naddi r0, 64\nsvc 1\nlda r0, 100\naddi r0, 96\nsvc 1\nlda r0, 100\nsvc 0"
+    let m = launch(Vec.filled(4, source), 16)?
+    assert m.ram.at(TABLE) == 0 && m.ram.at(TABLE + 10) == 0
+    m.run(1600)
+    assert outcome(m) == .Completed && m.serial.text() == "ABCDabcd"
+    for pid in 1u16..=4 {
+        let task = Task.of(m, pid)
+        assert task.state == .Exited && task.result == pid
+        assert task.dispatches == 4 && task.instructions == 9 && task.preemptions == 0
+        assert m.ram.at(window(pid) + 100) == pid && m.ram.at(record(pid) + 6) == PAGE
+    }
+}
+
+test "the timer preempts a loop without losing its flags" {
+    let slow = "li r0, 9\nagain: addi r0, -1\nbne again\nli r0, 83\nsvc 1\nsvc 0"
+    let m = launch([slow, "li r0, 70\nsvc 1\nsvc 0"], 2)?
+    m.run(1000)
+    assert outcome(m) == .Completed && m.serial.text() == "FS" && m.timer.entries == 10
+    let first = Task.of(m, 1)
+    assert first.preemptions == 10 && first.instructions == 22 && first.dispatches == 12
+    assert Task.of(m, 2).preemptions == 0
+}
+
+test "a fault ends only the task that caused it" {
+    let m = finish(["sta r0, 512", "li r0, 75\nsvc 1\nsvc 0", "halt"], 800)?
+    assert m.status == .Halted && m.serial.text() == "K" && outcome(m) == .Failed
+    assert Task.of(m, 1).state == .Fault && result(m, 1) == board.UserFault.Write.number()
+    assert Task.of(m, 2).state == .Exited && result(m, 3) == board.UserFault.Privileged.number()
+}
+
+test "input, time and unknown services answer in slices of any length" {
+    let m = launch(["svc 2\nsvc 1\nsvc 2\nmov r1, r0\nsvc 5\nmov r2, r0\nsvc 3\nsvc 255\nsvc 0"], 8)?
+    m.feed("X")?
+    m.run(50)
+    assert outcome(m) == .Unfinished
+    m.run(600)
+    assert outcome(m) == .Completed && m.serial.text() == "X" && result(m, 1) == FAILED
+    assert m.ram.at(TABLE + 1) == FAILED && m.ram.at(TABLE + 2) > 50
+}
+
+test "boot refuses too many tasks, long tasks and useless quanta" {
+    let tiny = asm.assemble("svc 0")?
+    for count in [0u64, 5] { assert refusal(try boot(Vec.filled(count, tiny.clone()), 5)) == "expected 1 to 4 tasks" }
+    for quantum in [0u16, 65534] { assert refusal(try boot([tiny.clone()], quantum)) == "expected a quantum of 1 to 65533 cycles" }
+    let long = asm.assemble(".fill 513, 0")?
+    assert refusal(try boot([tiny.clone(), long], 5)) == "task 2 does not have 1 to 512 words"
+}
+
+test "a memory image boots without the sources" {
+    let m = launch(["li r0, 2\nli r1, 42\nsvc 6\nsvc 0", "svc 7\nsvc 1\nsvc 0"], 5)?
+    let words = asm.parse_words(asm.format_image(m.ram.block(0, 4096)))?
+    assert words.len() == 4096 && words[TASK_QUANTUM] == 5 && words[board.USER_START] == 0x2000
+    let loaded = board.Machine.boot(words)?
+    loaded.run(800)
+    m.run(800)
+    assert outcome(loaded) == .Completed && loaded.serial.text() == "*"
+    assert loaded.report() == m.report() && task_table(loaded) == task_table(m)
+}
+
+test "a message wakes its receiver with the payload and the sender" {
+    let m = finish(["svc 7\nsvc 0", "li r0, 1\nli r1, -1\nsvc 6\nsvc 0"], 600)?
+    assert outcome(m) == .Completed && m.ram.at(TABLE + 1) == 2 && result(m, 1) == 0xffff
+    assert Task.of(m, 1).queued == 0 && Task.of(m, 1).dispatches == 2 && result(m, 2) == 0
+}
+
+test "a mailbox takes four messages, refuses the fifth and empties in order" {
+    let sender = """
+            li r1, 65
+        send:
+            li r0, 2
+            svc 6
+            addi r1, 1
+            cmpi r1, 70
+            bne send
+            svc 0
+        """
+    let receiver = """
+            li r2, 5
+        delay:
+            svc 3
+            addi r2, -1
+            bne delay
+            li r2, 4
+        next:
+            svc 7
+            svc 1
+            addi r2, -1
+            bne next
+            svc 8
+            or r0, r1
+            svc 0
+        """
+    let m = finish([sender, receiver], 2200)?
+    assert outcome(m) == .Completed && result(m, 1) == 0xfffe && m.serial.text() == "ABCD"
+    assert result(m, 2) == 0 && Task.of(m, 2).queued == 0
+}
+
+test "a mailbox wraps around with several senders" {
+    let producer = """
+            svc 4
+            mov r1, r0
+            li r2, 4
+        next:
+            li r0, 3
+            svc 6
+            cmpi r0, -2
+            beq next
+            addi r2, -1
+            bne next
+            svc 0
+        """
+    let receiver = """
+            li r3, 8
+        take:
+            svc 7
+            cmp r0, r1
+            bne fail
+            add r2, r0
+            addi r3, -1
+            bne take
+            mov r0, r2
+            svc 0
+        fail:
+            halt
+        """
+    let m = finish([producer.clone(), producer.clone(), receiver], 3000)?
+    assert outcome(m) == .Completed && result(m, 3) == 12
+}
+
+test "nobody can write to itself, a missing task or a dead one" {
+    for target in [0u16, 1, 2, 3, 4, 65535] {
+        let m = finish(["svc 0", "halt", "li r0, $target\nsvc 6\nsvc 0"], 600)?
+        assert result(m, 3) == FAILED && Task.of(m, 3).state == .Exited
+    }
+}
+
+test "tasks that all wait for messages are a deadlock" {
+    let m = finish(["svc 7", "li r0, 1\nsvc 9\nmov r3, r0\nsvc 7"], 1000)?
+    assert m.status == .Halted && m.ram.at(TASK_RESULT) == 2 && outcome(m) == .Deadlocked
+    assert Task.of(m, 1).state == .Receiving && Task.of(m, 2).state == .Receiving
+    assert m.ram.at(record(2) + 3) == TaskState.Receiving.index().to_u16()
+}
+
+test "a query sees another task's end and its accounting" {
+    let m = finish(["li r0, 123\nsvc 0", "li r0, 1\nsvc 9\nsvc 0"], 500)?
+    assert m.ram.block(record(2), 5).to_vec() == [TaskState.Exited.index().to_u16(), 123, 1, 2, 0]
+}
+
+test "a sleep idles in hardware and survives a clock that rolls over" {
+    for start in [0u64, 65430, 4294967190] {
+        let m = launch(["li r1, 123\nli r0, 300\nsvc 10\nsvc 0"], 8)?
+        m.cycles = start
+        m.run(200)
+        assert m.interrupts == .Waiting && Task.of(m, 1).state == .Sleeping && m.cycles == start + 200
+        m.run(500)
+        assert outcome(m) == .Completed && m.cycles >= start + 300 && m.cycles < start + 600
+        assert m.ram.at(TABLE + 1) == 123 && m.timer.entries == 1 && m.retired + 150 < m.cycles - start
+    }
+}
+
+test "a timed receive ends with a message or with nothing" {
+    let source = "li r0, 400\nli r1, 22\nsvc 11\nsvc 0"
+    let early = finish([source.clone(), "li r0, 1\nli r1, 21\nsvc 6\nsvc 0"], 600)?
+    assert outcome(early) == .Completed && result(early, 1) == 21
+    assert early.ram.at(TABLE + 1) == 2 && early.timer.entries == 0
+    let late = finish([source], 800)?
+    assert outcome(late) == .Completed && result(late, 1) == 0
+    assert late.ram.at(TABLE + 1) == 0 && late.timer.entries == 1
+}
+
+test "messages wait for a sleeper and a deadlock shows only after it woke" {
+    let m = finish(["li r0, 450\nsvc 10\nsvc 7\nsvc 0", "li r0, 1\nli r1, 99\nsvc 6\nsvc 7"], 300)?
+    assert Task.of(m, 1).queued == 1 && m.interrupts == .Waiting
+    m.run(800)
+    assert result(m, 1) == 99 && outcome(m) == .Deadlocked && Task.of(m, 2).state == .Receiving
+}
+
+test "the first deadline wakes first and zero cycles never sleep" {
+    let later = "li r0, 700\nsvc 10\nli r0, 76\nsvc 1\nsvc 0"
+    let earlier = "li r0, 160\nsvc 10\nli r0, 69\nsvc 1\nsvc 0"
+    let m = finish([later, earlier], 1300)?
+    assert outcome(m) == .Completed && m.serial.text() == "EL"
+    let now = finish(["li r1, 4\nsvc 11\nsvc 10\nsvc 0"], 500)?
+    assert now.timer.entries == 0 && now.ram.at(TABLE + 1) == 0 && result(now, 1) == 0
+}

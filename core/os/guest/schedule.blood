@@ -1,0 +1,153 @@
+namespace os
+
+priv const SCHEDULE: str = """
+    boot:
+        li r6, USER_START
+        li r0, alarm
+        sta r0, VECTOR
+        li r5, TABLE
+        li r1, 1
+        lda r2, COUNT
+        li r3, USER_START
+        li r4, PAGE
+    initialize:
+        st r4, r5, 6
+        st r3, r5, 10
+        st r4, r5, 11
+        li r0, READY
+        st r0, r5, STATE
+        st r1, r5, PID
+        addi r1, 1
+        add r3, r4
+        addi r5, STRIDE
+        addi r2, -1
+        bne initialize
+        sta r5, LIMIT
+
+    schedule:
+        li r0, 0
+        sta r0, NAP
+        li r3, 1
+        lda r4, COUNT
+    advance:
+        addi r5, STRIDE
+        lda r0, LIMIT
+        cmp r5, r0
+        bcc inspect
+        li r5, TABLE
+    inspect:
+        ld r0, r5, STATE
+        cmpi r0, READY
+        beq dispatch
+        cmpi r0, SLEEPING
+        beq deadline
+        cmpi r0, TIMED
+        beq deadline
+        cmpi r0, RECEIVING
+        bne skip
+        li r3, 2
+    skip:
+        addi r4, -1
+        bne advance
+        lda r0, NAP
+        cmpi r0, 0
+        bne idle
+        sta r3, RESULT
+        halt
+
+    dispatch:
+        lda r0, QUANTUM
+        addi r0, 2
+        sta r0, TIMER
+        enter r5
+        li r0, 0
+        sta r0, TIMER
+        ld r0, r5, CAUSE
+        cmpi r0, TRAP_CALL
+        beq syscall
+        cmpi r0, TRAP_TIMER
+        beq preempt
+        li r0, FAULT
+        ld r1, r5, DETAIL
+        jmp finish
+    preempt:
+        ld r0, r5, PREEMPTS
+        addi r0, 1
+        st r0, r5, PREEMPTS
+        jmp schedule
+
+    finish:
+        st r0, r5, STATE
+        st r1, r5, STATUS
+        lda r0, DYNAMIC
+        cmpi r0, 0
+        beq schedule
+        jmp task_end
+
+    clock32:
+        lda r1, EPOCH
+        lda r0, CLOCK
+        lda r2, EPOCH
+        cmp r1, r2
+        beq coherent
+        lda r0, CLOCK
+        mov r1, r2
+    coherent:
+        ret
+
+    deadline:
+        call clock32
+        ld r2, r5, WAKE_LO
+        sub r2, r0
+        ld r0, r5, WAKE_HI
+        sbc r0, r1
+        bmi wake
+        cmpi r2, 0
+        beq wake
+        lda r0, NAP
+        cmpi r0, 0
+        beq earlier
+        cmp r2, r0
+        bcs skip
+    earlier:
+        sta r2, NAP
+        jmp skip
+    wake:
+        li r0, READY
+        st r0, r5, STATE
+        jmp dispatch
+
+    idle:
+        cmpi r0, 4
+        bcc schedule
+        sta r0, TIMER
+        ei
+        wait
+        di
+        jmp schedule
+    alarm:
+        li r0, 0
+        sta r0, TIMER
+        iret
+
+    sleep:
+        li r3, SLEEPING
+        jmp delay
+    timeout:
+        li r3, TIMED
+        li r0, 0
+        st r0, r5, 1
+    delay:
+        call clock32
+        ld r2, r5, 0
+        cmpi r2, 0
+        bne arm
+        jmp success
+    arm:
+        add r0, r2
+        adci r1, 0
+        st r0, r5, WAKE_LO
+        st r1, r5, WAKE_HI
+        st r3, r5, STATE
+        jmp success
+    """

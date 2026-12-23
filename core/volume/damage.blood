@@ -1,0 +1,42 @@
+namespace volume
+
+@derive(Eq)
+pub enum Damage {
+    Size
+    NoCatalog
+    Ambiguous
+    Reserved
+    BadName
+    StraySlot(u16)
+    Duplicate(str)
+    TooLong(str)
+    Checksum(str)
+    Padding(str)
+    PieceLength(str)
+    MissingPiece(str)
+    PieceOwner
+    OrphanPiece
+    PiecePadding
+}
+
+impl std.Show for Damage {
+    fn show(d: Damage, mut out: str) {
+        out.push(match d {
+            .Size => "expected a disk image of 2048 bytes",
+            .NoCatalog => "no valid catalog",
+            .Ambiguous => "ambiguous catalog generations",
+            .Reserved => "reserved catalog words",
+            .BadName => "invalid file name",
+            .StraySlot(slot) => "nonempty unused slot $slot",
+            .Duplicate(name) => "duplicate name $name",
+            .TooLong(name) => "invalid length for $name",
+            .Checksum(name) => "data checksum for $name",
+            .Padding(name) => "data padding for $name",
+            .PieceLength(name) => "invalid extent length for $name",
+            .MissingPiece(name) => "missing extent for $name",
+            .PieceOwner => "invalid extent owner",
+            .OrphanPiece => "orphan extent",
+            .PiecePadding => "invalid extent padding",
+        })
+    }
+}

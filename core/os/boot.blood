@@ -1,0 +1,109 @@
+namespace os
+
+pub const DEFAULT_QUANTUM: u16 = 32
+priv const MAX_QUANTUM: u16 = 65533
+
+@derive(Copy, Eq)
+pub enum Outcome { Completed, Failed, Unfinished, Deadlocked }
+
+@derive(Copy)
+pub struct Task {
+    pub pid: u16
+    pub state: TaskState
+    pub result: u16
+    pub pc: u16
+    pub instructions: u16
+    pub dispatches: u16
+    pub preemptions: u16
+    pub queued: u16
+    pub is_running: bool
+}
+
+priv fn built_in(source: str) -> asm.Image {
+    let image = asm.assemble(source) ?? asm.Image {}
+    assert !image.cells.is_empty()
+    image
+}
+
+pub fn kernel() -> asm.Image { built_in(kernel_source()) }
+
+pub fn shell_programs() -> Vec<asm.Image> { [built_in(shell_source()), built_in(tools_source())] }
+
+pub fn boot(images: Vec<asm.Image>, quantum: u16) -> board.Machine fails { Error } { start(kernel(), images, quantum)? }
+
+pub fn start(kernel: asm.Image, images: Vec<asm.Image>, quantum: u16) -> board.Machine fails { Error } {
+    let count = images.len().to_u16()
+    if count == 0 || count > MAX_TASKS { fail .TaskCount }
+    if quantum == 0 || quantum > MAX_QUANTUM { fail .Quantum }
+    let m = board.Machine { drive: board.Drive { media: volume.format() } }
+    m.ram.put(0, kernel.words())
+    m.ram.set(TASK_COUNT, count)
+    m.ram.set(TASK_QUANTUM, quantum)
+    for i in 0..images.len() {
+        let words = images[i].words()
+        if words.is_empty() || words.len() > PAGE.to_u64() { fail .TaskSize { task: i + 1 } }
+        m.ram.put(window(i.to_u16() + 1), words)
+    }
+    m
+}
+
+pub fn window(pid: u16) -> u16 { board.USER_START + (pid - 1) * PAGE }
+
+pub fn record(pid: u16) -> u16 { TABLE + (pid - 1) * STRIDE }
+
+pub fn owner(address: u16) -> Option<u16> {
+    if address < TABLE || address >= TABLE + MAX_TASKS * STRIDE || (address - TABLE) % STRIDE != 0 { return .None }
+    .Some((address - TABLE) / STRIDE + 1)
+}
+
+pub fn running(m: board.Machine) -> Option<u16> { match m.user { .Some(user) => owner(user.context), .None => .None } }
+
+pub fn Task.of(m: board.Machine, pid: u16) -> Task {
+    let at = record(pid)
+    let field = [m.ram.at(at + i) for i in 0..STRIDE]
+    let task = Task {
+        pid, state: TaskState.at(field[16].to_u64()) ?? .Boot, result: field[18], pc: field[8], instructions: field[14]
+        dispatches: field[15], preemptions: field[19], queued: field[21], is_running: running(m) == .Some(pid)
+    }
+    if task.is_running && m.user is .Some(user) {
+        task.pc = m.cpu.pc
+        task.instructions = task.instructions.wrapping_add((m.retired - user.started).to_u16())
+    }
+    task
+}
+
+pub fn tasks(m: board.Machine) -> Vec<Task> {
+    let count = std.num.min(m.ram.at(TASK_COUNT), MAX_TASKS)
+    let listed = [Task.of(m, pid) for pid in 1..=count]
+    listed.retain { task => task.state != .Reaped }
+    listed
+}
+
+pub fn Task.describe(t: Task) -> str {
+    let state = if t.is_running { "running" } else { t.state.name() }
+    let head = "pid=${t.pid} $state pc=${isa.hex(t.pc)} result=${isa.hex(t.result)} instructions=${t.instructions}"
+    "$head dispatches=${t.dispatches} preemptions=${t.preemptions} queued=${t.queued}"
+}
+
+pub fn task_table(m: board.Machine) -> str { std.text.join([task.describe() for task in tasks(m)], "\n") }
+
+pub fn outcome(m: board.Machine) -> Outcome {
+    match m.status {
+        .Running | .NeedsInput => .Unfinished,
+        .Crashed(_) => .Failed,
+        .Halted => match m.ram.at(TASK_RESULT) {
+            1 => if (tasks(m).all { task => task.state == .Exited }) { .Completed } else { .Failed },
+            2 => .Deadlocked,
+            _ => .Failed,
+        },
+    }
+}
+
+pub fn boot_shell() -> board.Machine fails { Error } { boot(shell_programs(), DEFAULT_QUANTUM)? }
+
+pub fn reader(m: board.Machine) -> Option<u16> {
+    if m.status != .NeedsInput { return .None }
+    let pid = owner(m.cpu.r[5])?
+    let is_reading = m.ram.at(record(pid) + 12) == 1 && m.ram.at(record(pid) + 13) == Service.Get.index().to_u16()
+    if is_reading { .Some(pid) } else { .None }
+}

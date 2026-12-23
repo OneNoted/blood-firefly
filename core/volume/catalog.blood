@@ -1,0 +1,120 @@
+namespace volume
+
+pub const DISK_BYTES: u64 = 2048
+priv const MAGIC: u16 = 0xf516
+priv const SUM: u16 = 63
+
+pub struct Catalog {
+    pub copy: u16
+    pub generation: u16
+    pub is_degraded: bool
+    pub files: Vec<File>
+}
+
+pub fn seal(mut media: board.Memory, copy: u16) {
+    let start = copy * board.SECTOR_WORDS
+    media.set(start + SUM, 0u16.wrapping_sub(sum(media.block(start, SUM))))
+}
+
+pub fn format() -> board.Memory {
+    let media = board.Memory.blank(board.DISK_WORDS.to_u64())
+    for copy in 0u16..2 {
+        media.put(copy * board.SECTOR_WORDS, [MAGIC, 0u16.wrapping_sub(copy)])
+        seal(mut media, copy)
+    }
+    media
+}
+
+priv fn is_sealed(media: board.Memory, copy: u16) -> bool {
+    let sector = media.block(copy * board.SECTOR_WORDS, board.SECTOR_WORDS)
+    sector[0] == MAGIC && sum(sector) == 0
+}
+
+priv fn newest(media: board.Memory, is_first_good: bool, is_second_good: bool) -> u16 fails { Damage } {
+    if !is_first_good && !is_second_good { fail .NoCatalog }
+    if !is_second_good { return 0 }
+    if !is_first_good { return 1 }
+    match media.at(1).wrapping_sub(media.at(board.SECTOR_WORDS + 1)) {
+        1 => 0,
+        0xffff => 1,
+        _ => fail .Ambiguous,
+    }
+}
+
+priv fn read_copy(media: board.Memory, copy: u16) -> Vec<File> fails { Damage } {
+    for word in media.block(copy * board.SECTOR_WORDS + 58, 5) {
+        if word != 0 { fail .Reserved }
+    }
+    let files: Vec<File> = []
+    for slot in 0..SLOTS {
+        let .Some(file) = File.at(media, copy, slot)? else { continue }
+        if (files.any { other => other.name == file.name }) { fail .Duplicate(file.name) }
+        files.push(file)
+    }
+    files
+}
+
+pub fn Catalog.read(media: board.Memory) -> Catalog fails { Damage } {
+    let is_first_good = is_sealed(media, 0)
+    let is_second_good = is_sealed(media, 1)
+    let copy = newest(media, is_first_good, is_second_good)?
+    Catalog {
+        copy, generation: media.at(copy * board.SECTOR_WORDS + 1)
+        is_degraded: !is_first_good || !is_second_good, files: read_copy(media, copy)?
+    }
+}
+
+pub fn Catalog.find(c: Catalog, name: str) -> Option<File> {
+    for file in c.files {
+        if file.name == name { return .Some(file.clone()) }
+    }
+    .None
+}
+
+priv fn is_intact(media: board.Memory, copy: u16) -> bool {
+    is_sealed(media, copy) && (try read_copy(media, copy)).is_ok()
+}
+
+pub fn recover(media: board.Memory) -> board.Memory fails { Damage } {
+    let copy = newest(media, is_intact(media, 0), is_intact(media, 1))?
+    let start = copy * board.SECTOR_WORDS
+    let result = board.Memory.blank(board.DISK_WORDS.to_u64())
+    for file in read_copy(media, copy)? {
+        for sector in file.sectors {
+            let at = sector * board.SECTOR_WORDS
+            result.put(at, media.block(at, board.SECTOR_WORDS))
+        }
+    }
+    for other in 0u16..2 {
+        let at = other * board.SECTOR_WORDS
+        result.put(at, media.block(start, SUM))
+        result.set(at + 1, media.at(start + 1).wrapping_sub(other))
+        seal(mut result, other)
+    }
+    result
+}
+
+pub fn Catalog.describe(c: Catalog) -> str {
+    let state = if c.is_degraded { "degraded" } else { "ok" }
+    let slots: u64 = 0
+    for file in c.files { slots += file.sectors.len() }
+    let rows: Vec<str> = ["$state catalog=${c.copy} generation=${c.generation} files=${c.files.len()}/$SLOTS"]
+    if slots != c.files.len() { rows[0].push(" slots=$slots/$SLOTS") }
+    for file in c.files {
+        rows.push("slot=${file.slot} sector=${file.sectors[0]} words=${file.length} ${file.name}")
+    }
+    std.text.join(rows, "\n")
+}
+
+pub fn encode(media: board.Memory) -> Vec<u8> {
+    let bytes = std.bytes.Bytes.with_capacity(DISK_BYTES)
+    for word in media.block(0, board.DISK_WORDS) { bytes.push_u16_le(word) }
+    bytes.into_vec()
+}
+
+pub fn decode(bytes: [u8]) -> board.Memory fails { Damage } {
+    if bytes.len() != DISK_BYTES { fail .Size }
+    let media = board.Memory.blank(board.DISK_WORDS.to_u64())
+    for i in 0..board.DISK_WORDS { media.set(i, std.bytes.load_u16_le(bytes, 2 * i.to_u64())) }
+    media
+}

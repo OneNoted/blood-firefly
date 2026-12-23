@@ -1,0 +1,128 @@
+namespace os
+
+priv const CHAINS: str = """
+    begin_chain:
+        sta r4, CHAIN_HEAD
+        mov r0, r4
+        subi r0, ENTRIES
+        shri r0, 3
+        addw r0, PIECE_TAG
+        sta r0, CHAIN_TAG
+        ret
+
+    next_tail:
+        lda r0, CHAIN_HEAD
+        cmp r4, r0
+        bne tail_advance
+        li r4, ENTRIES-8
+    tail_advance:
+        lda r0, CHAIN_TAG
+    tail_search:
+        addi r4, 8
+        cmpi r4, LAST
+        beq tail_end
+        ld r1, r4, 0
+        cmp r1, r0
+        bne tail_search
+        cmpi r4, 0
+        ret
+    tail_end:
+        li r4, 0
+        ret
+
+    valid_owner:
+        subi r0, PIECE_TAG
+        cmpi r0, SLOTS
+        bcs chain_error
+        shli r0, 3
+        addw r0, ENTRIES
+        ld r1, r0, 0
+        cmpi r1, 33
+        bcc chain_error
+        cmpi r1, 126
+        bhi chain_error
+        ld r1, r0, 6
+        andi r1, 32767
+        cmpi r1, 64
+        bls chain_error
+        ld r0, r4, 1
+        ld r1, r4, 2
+        or r0, r1
+        ld r1, r4, 3
+        or r0, r1
+        ld r1, r4, 4
+        or r0, r1
+        ld r1, r4, 5
+        or r0, r1
+        ret
+    chain_error:
+        li r0, 1
+        cmpi r0, 0
+        ret
+
+    valid_chain:
+        push r7
+        push r4
+        mov r2, r0
+        addi r2, -64
+        call begin_chain
+    verify_tail:
+        call next_tail
+        beq chain_done
+        cmpi r2, 0
+        beq extra_tail
+        mov r3, r2
+        cmpi r3, 64
+        bls verify_size
+        li r3, 64
+    verify_size:
+        ld r0, r4, 6
+        andi r0, 32767
+        cmp r0, r3
+        bne chain_return
+        sub r2, r3
+        bra verify_tail
+    extra_tail:
+        li r2, 1
+    chain_done:
+        cmpi r2, 0
+    chain_return:
+        pop r4
+        pop r7
+        ret
+
+    read_chain:
+        call begin_chain
+    verify_piece:
+        call read_checked
+        call next_tail
+        bne verify_piece
+        lda r4, CHAIN_HEAD
+    read_piece:
+        call data_sector
+        li r1, 1
+        call sector_io
+        call copy_piece
+        call next_tail
+        bne read_piece
+        lda r4, CHAIN_HEAD
+        jmp file_length
+
+    discard_tails:
+        ld r0, r4, 6
+        andi r0, 32767
+        cmpi r0, 64
+        bls tails_done
+        push r7
+        call begin_chain
+    drop_next:
+        call next_tail
+        beq drop_done
+        call clear_entry
+        bra drop_next
+    drop_done:
+        lda r4, CHAIN_HEAD
+        pop r7
+    tails_done:
+        ret
+    """

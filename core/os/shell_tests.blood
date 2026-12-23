@@ -1,0 +1,153 @@
+namespace os
+
+test "the shell reads words, spaces and a last line without its end" {
+    assert answers(blank(), "\n  echo   hello, world!\r\necho\nsum 1  20 300\nsum 0")? == "hello, world!\n\n321\n0\n"
+}
+
+test "numbers that do not fit and commands that are not clear get a question mark" {
+    let m = session(blank(), "sum 65535\nsum 65536\nsum 65535 1\nsum x\nsum\nech\nps x\nexit\necho ignored")?
+    assert m.serial.text() == "65535\n?\n?\n?\n?\n?\n?\n" && m.serial.waiting() > 0
+}
+
+test "lines can be corrected, and a line that is too long is dropped whole" {
+    let long = std.text.join(Vec.filled(61, "a"), "")
+    assert answers(blank(), "echo $long\necho bad\\x\necho ok")? == "line rejected\nbad\\x\nok\n"
+    assert answers(blank(), "echp\x08o\tx\né\necho after\n")? == "x\nline rejected\nafter\n"
+}
+
+test "a second task answers for processes, time and the display" {
+    let m = session(blank(), "ps\nled\ntime\nexit\n")?
+    let text = m.serial.text()
+    assert text.starts_with("pid state turns ins\n1 recv ") && text.contains("\n2 ready ")
+    assert m.leds.frames == 1 && m.leds.unsafe_edges == 0 && Task.of(m, 2).instructions > 100
+    assert m.ram.at(record(2) + 6) == PAGE
+}
+
+test "both programs fit below their stacks" {
+    for image in shell_programs() { assert image.size() <= 432 }
+}
+
+test "input in pieces gives the same run as input at once" {
+    let m = boot_shell()?
+    m.attach_input()
+    for part in ["ec", "ho one\nsu", "m 15 ", "27"] {
+        m.feed(part)?
+        m.run(10000)
+        assert m.status == .NeedsInput
+    }
+    assert m.serial.text() == "one\n"
+    m.end_input()
+    m.run(10000)
+    let whole = session(blank(), "echo one\nsum 15 27")?
+    assert m.serial.text() == "one\n42\n" && m.report() == whole.report() && task_table(m) == task_table(whole)
+}
+
+test "the kernel knows which task waits for a key" {
+    let m = boot_shell()?
+    m.drive = installed(blank(), "read", "svc 2\nsvc 1\nsvc 2\nli r0, 0\nsvc 0")?
+    m.attach_input()
+    let readers: Vec<u16> = []
+    for text in ["", "run read\n", "a", "\n"] {
+        m.feed(text)?
+        m.run(20000)
+        readers.push(reader(m) ?? 0)
+    }
+    assert readers == [1, 3, 3, 1] && m.serial.text() == "a"
+    m.end_input()
+    m.run(5000)
+    assert outcome(m) == .Completed && reader(m).is_none()
+}
+
+test "files are written, listed, read and removed through messages" {
+    let first = session(blank(), "put msg hello, two words\nput empty\nls\ncat msg\ncat empty")?
+    assert first.serial.text() == "msg 16\nempty 0\nhello, two words\n\n" && read_catalog(first.drive)?.files.len() == 2
+    let second = session(first.drive, "put msg   ok\ncat msg\nrm msg\nls\ncat msg\nrm msg")?
+    assert second.serial.text() == "  ok\nempty 0\nmissing\nmissing\n"
+    assert read_catalog(second.drive)?.generation == 4 && second.drive.writes == 3
+}
+
+test "a malformed file command leaves the next line alone" {
+    let m = session(blank(), "put\ncat\nrm\ncat a b\nput toolong value\nls extra\nrm a b\nput Name ok\ncat name\ncat Name")?
+    assert m.serial.text() == "?\n?\n?\n?\n?\n?\n?\nmissing\nok\n" && m.drive.writes == 2
+}
+
+test "full and protected disks say so and still read" {
+    let m = session(full(), "put Z x\nput A loaded\ncat A")?
+    assert m.serial.text() == "full\nloaded\n"
+    m.drive.is_protected = true
+    let locked = session(m.drive, "rm A\nput A x\ncat A")?
+    assert locked.serial.text() == "read only\nread only\nloaded\n" && locked.drive.writes == 0
+}
+
+test "the longest line and the longest file fit" {
+    let text = std.text.join(Vec.filled(57, "X"), "")
+    assert answers(blank(), "put z $text\ncat z")? == "$text\n"
+    let m = on_disk(blank(), [put_call("sixsix", 64, 65)])?
+    let output = std.text.join(Vec.filled(64, "A"), "")
+    assert answers(m.drive, "cat sixsix\nls")? == "$output\nsixsix 64\n"
+}
+
+test "programs run again and again, fail and leave the shell alive" {
+    let drive = installed(blank(), "check", "li r0, 0xffff\nsvc 0")?
+    drive = installed(drive, "bad", "sta r0, 512")?
+    drive = installed(drive, "show", "li r0, data\nsvc 13\nsvc 0\ndata: .fill 8, 0x55")?
+    drive.is_protected = true
+    let m = session(drive, "run check\nrun bad\nrun show\nrun check\necho alive")?
+    assert m.serial.text() == "exit 65535\nfault 5\nexit 65535\nalive\n"
+    assert m.leds.frames == 1 && m.leds.unsafe_edges == 0 && m.drive.writes == 0
+    assert tasks(m).len() == 2 && count(m) == 3
+}
+
+test "a file that is no program starts no child" {
+    let m = session(blank(), "put a\nput b hi\nput c abcdef\nrun\nrun a\nrun b\nrun c\nrun d\nrun c extra")?
+    assert m.serial.text() == "?\nnot code\nnot code\nnot code\nmissing\n?\n" && count(m) == 2
+    let drive = installed(blank(), "abc", "svc 0")?
+    drive.media.set(129, 2)
+    drive.media.bump(73, 1)
+    volume.seal(mut drive.media, 1)
+    let bad = session(drive, "run abc")?
+    assert bad.serial.text() == "not code\n" && count(bad) == 2
+}
+
+test "a program writes to the disk that the shell uses" {
+    let sender = "li r0, key\nli r1, msg\nli r2, 4\nsvc 16\nsvc 0\nkey: .asciz \"mail\"\nmsg: .ascii \"sent\""
+    let m = session(installed(blank(), "sender", sender)?, "run sender\ncat mail\nrm sender\nrun sender")?
+    assert m.serial.text() == "exit 4\nsent\nmissing\n" && m.drive.writes == 3
+    assert read_catalog(m.drive)?.files[0].name == "mail"
+}
+
+test "messages from a program are not taken for the end of a command" {
+    let delay = """
+        li r0, 1
+        li r1, 0
+        svc 6
+        li r0, 2
+        svc 6
+        li r0, 3000
+        svc 10
+        li r0, 76
+        svc 1
+        svc 0
+        """
+    let m = session(installed(blank(), "delay", delay)?, "run delay\necho ater\nsum 2 3")?
+    assert m.serial.text() == "Later\n5\n" && Task.of(m, 2).queued == 0
+    let sender = "li r4, 4\nsend: li r0, 2\nli r1, 0\nsvc 6\naddi r4, -1\nbne send\nli r0, 0\nsvc 0"
+    let drive = installed(blank(), "sender", sender)?
+    for text in ["run sender", "run sender\nrun sender\nexit"] {
+        let quiet = session(drive, text)?
+        assert quiet.serial.text() == "" && Task.of(quiet, 2).queued == 0
+    }
+}
+
+test "a program from the shell can have a child in the fourth window" {
+    let m = session(installed(blank(), "parent", parent("addi r0, 1\nsvc 0", "svc 19\nsvc 0"))?, "run parent\nrun parent")?
+    assert m.serial.text() == "exit 42\nexit 42\n" && count(m) == 4 && tasks(m).len() == 2
+}
+
+test "a program takes one decimal word and may fill its whole file" {
+    let m = session(fragmented(), "run x 41\nrun x 65535\nrun x 65536\nrun x 1x\nrun x 1 2\nrun x")?
+    assert m.serial.text() == "exit 42\n?\n?\n?\nexit 1\n" && count(m) == 3 && tasks(m).len() == 2
+    let large = installed(blank(), "large", "lda r0, 445\nlda r1, 511\nadd r0, r1\nsvc 0\n.org 445\n.word 1234")?
+    let whole = session(large, "run large\nls")?
+    assert whole.serial.text() == "exit 1234\nlarge 448\n" && whole.drive.reads == 9
+}

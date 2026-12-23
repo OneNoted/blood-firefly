@@ -1,0 +1,43 @@
+namespace os
+
+pub enum Error {
+    TaskCount
+    Quantum
+    TaskSize { task: u64 }
+    Damaged(volume.Damage)
+    FileName
+    FileSize
+    Missing(str)
+    Exists(str)
+    NotAProgram(str)
+    ProgramSize
+    DiskFull
+    Protected
+    Unfinished
+    Refused(u16)
+    OddLength
+    WideWord { index: u64 }
+}
+
+impl std.Show for Error {
+    fn show(e: Error, mut out: str) {
+        out.push(match e {
+            .TaskCount => "expected 1 to $MAX_TASKS tasks",
+            .Quantum => "expected a quantum of 1 to $MAX_QUANTUM cycles",
+            .TaskSize { task } => "task $task does not have 1 to $PAGE words",
+            .Damaged(damage) => "$damage",
+            .FileName => "expected a file name of 1 to 6 visible ASCII characters",
+            .FileSize => "a file holds at most ${volume.FILE_WORDS} words",
+            .Missing(name) => "no file named $name",
+            .Exists(name) => "$name already exists, use --replace",
+            .NotAProgram(name) => "$name is not a program",
+            .ProgramSize => "a program has 1 to ${volume.PROGRAM_WORDS} words",
+            .DiskFull => "disk full",
+            .Protected => "disk write protected",
+            .Unfinished => "the file transfer did not finish",
+            .Refused(code) => "the kernel refused the transfer with ${isa.hex(code)}",
+            .OddLength => "words need an even number of bytes",
+            .WideWord { index } => "word $index does not fit a byte, use --words",
+        })
+    }
+}

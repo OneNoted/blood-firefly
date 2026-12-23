@@ -1,0 +1,205 @@
+namespace os
+
+priv const MOUNT: str = """
+    sector_io:
+        sta r0, SELECT
+        sta r1, COMMAND
+        nop
+        nop
+        nop
+        ret
+
+    copy_words:
+        cmpi r2, 0
+        beq copied
+    copy_next:
+        ld r3, r0, 0
+        st r3, r1, 0
+        addi r0, 1
+        addi r1, 1
+        addi r2, -1
+        bne copy_next
+    copied:
+        ret
+
+    sum_words:
+        li r1, 0
+        cmpi r2, 0
+        beq summed
+    sum_next:
+        ld r3, r0, 0
+        add r1, r3
+        addi r0, 1
+        addi r2, -1
+        bne sum_next
+    summed:
+        ret
+
+    header_ok:
+        lda r0, STAGE
+        cmpi r0, CATALOG_MAGIC
+        bne header_bad
+        li r0, STAGE
+        li r2, 64
+        push r7
+        call sum_words
+        pop r7
+        cmpi r1, 0
+        bne header_bad
+        li r0, 1
+        ret
+    header_bad:
+        li r0, 0
+        ret
+
+    cache_sector:
+        li r0, STAGE
+        li r1, CATALOG
+        li r2, 64
+        jmp copy_words
+
+    mount:
+        lda r0, ACTIVE
+        cmpi r0, 0
+        bne mounted
+        push r7
+        li r1, 1
+        call sector_io
+        call header_ok
+        mov r4, r0
+        cmpi r4, 0
+        beq load_second
+        call cache_sector
+    load_second:
+        li r0, 1
+        li r1, 1
+        call sector_io
+        call header_ok
+        cmpi r0, 0
+        beq check_first
+        cmpi r4, 0
+        beq use_second
+        lda r0, STAGE+1
+        lda r1, CATALOG+1
+        sub r0, r1
+        cmpi r0, -1
+        beq check_first
+        cmpi r0, 1
+        bne mount_error
+    use_second:
+        call cache_sector
+        li r4, 2
+    check_first:
+        cmpi r4, 0
+        beq mount_error
+        push r4
+        call validate_catalog
+        pop r4
+        cmpi r0, 0
+        beq mount_error
+        sta r4, ACTIVE
+        pop r7
+    mounted:
+        ret
+    mount_error:
+        pop r7
+    damaged:
+        li r0, -5
+        jmp respond
+
+    same_name:
+        push r4
+        li r2, 6
+    next_letter:
+        ld r3, r0, 0
+        ld r4, r1, 0
+        cmp r3, r4
+        bne compared
+        addi r0, 1
+        addi r1, 1
+        addi r2, -1
+        bne next_letter
+    compared:
+        pop r4
+        ret
+
+    validate_catalog:
+        push r7
+        li r4, LAST
+    reserved:
+        ld r0, r4, 0
+        cmpi r0, 0
+        bne invalid_catalog
+        addi r4, 1
+        cmpi r4, CATALOG+63
+        bcc reserved
+        li r4, ENTRIES
+    validate_entry:
+        ld r0, r4, 0
+        cmpi r0, PIECE_TAG
+        bcc named_entry
+        call valid_owner
+        bne invalid_catalog
+        bra entry_ok
+    named_entry:
+        ld r0, r4, 6
+        andi r0, 32767
+        cmpi r0, FILE_WORDS
+        bhi invalid_catalog
+        cmpi r0, 64
+        bls check_name
+        call valid_chain
+        bne invalid_catalog
+    check_name:
+        mov r0, r4
+        li r1, 6
+        li r2, 0
+    validate_letter:
+        ld r3, r0, 0
+        cmpi r3, 0
+        beq padding
+        cmpi r2, 0
+        bne invalid_catalog
+        cmpi r3, 33
+        bcc invalid_catalog
+        cmpi r3, 126
+        bhi invalid_catalog
+        bra letter_ok
+    padding:
+        li r2, 1
+    letter_ok:
+        addi r0, 1
+        addi r1, -1
+        bne validate_letter
+        ld r0, r4, 0
+        cmpi r0, 0
+        bne unique
+        ld r0, r4, 6
+        ld r1, r4, 7
+        or r0, r1
+        bne invalid_catalog
+        bra entry_ok
+    unique:
+        li r0, ENTRIES
+    earlier_entry:
+        cmp r0, r4
+        beq entry_ok
+        push r0
+        mov r1, r4
+        call same_name
+        pop r0
+        beq invalid_catalog
+        addi r0, 8
+        bra earlier_entry
+    entry_ok:
+        addi r4, 8
+        cmpi r4, LAST
+        bcc validate_entry
+        li r0, 1
+        pop r7
+        ret
+    invalid_catalog:
+        li r0, 0
+        pop r7
+        ret
+    """

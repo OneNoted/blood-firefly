@@ -1,0 +1,58 @@
+namespace os
+
+priv const REQUESTS: str = """
+    .equ PROCESSES, 1
+    .equ TIME, 2
+    .equ DISPLAY, 3
+    .equ LIST, 4
+    .equ CAT, 5
+    .equ SAVE, 6
+    .equ REMOVE, 7
+    .equ RUN, 8
+    """
+
+priv const LIBRARY: str = """
+    puts:
+        mov r1, r0
+    length:
+        ld r2, r1, 0
+        cmpi r2, 0
+        beq print
+        addi r1, 1
+        bra length
+    print:
+        sub r1, r0
+        svc WRITE
+        ret
+
+    decimal:
+        mov r1, r0
+        li r2, powers
+        li r3, 0
+    place:
+        ld r4, r2, 0
+        li r0, 48
+    subtract:
+        cmp r1, r4
+        bcc digit
+        sub r1, r4
+        addi r0, 1
+        bra subtract
+    digit:
+        cmpi r0, 48
+        bne emit_digit
+        cmpi r4, 1
+        beq emit_digit
+        cmpi r3, 0
+        beq advance
+    emit_digit:
+        svc PUT
+        li r3, 1
+    advance:
+        addi r2, 1
+        cmpi r4, 1
+        bne place
+        ret
+
+    powers: .word 10000, 1000, 100, 10, 1
+    """

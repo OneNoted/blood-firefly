@@ -1,0 +1,95 @@
+namespace os
+
+priv const KEY: u16 = 16
+priv const TRANSFER_CYCLES: u64 = 20_000
+
+@derive(Copy, Eq)
+pub enum Encoding { Bytes, Words }
+
+pub fn read_catalog(drive: board.Drive) -> volume.Catalog fails { Error } {
+    volume.Catalog.read(drive.media) catch { damage => fail .Damaged(damage) }
+}
+
+priv fn transfer(drive: board.Drive, name: str, service: Service, words: [u16], size: u16) -> board.Machine fails { Error } {
+    if !volume.is_file_name(name) { fail .FileName }
+    let buffer = PAGE - volume.FILE_WORDS
+    let task = built_in("li r0, $KEY\nli r1, $buffer\nli r2, $size\nsvc ${service.index()}\nsvc 0")
+    let m = boot([task], DEFAULT_QUANTUM)?
+    m.drive = drive.restart()
+    let key = [byte.to_u16() for byte in std.bytes.of_str(name)]
+    m.ram.put(board.USER_START + KEY, key)
+    m.ram.put(board.USER_START + buffer, words)
+    m.run(TRANSFER_CYCLES)
+    if outcome(m) != .Completed { fail .Unfinished }
+    let result = Task.of(m, 1).result
+    if result == 65534 { fail .Missing(name.clone()) }
+    if result == 65533 { fail .DiskFull }
+    if result == 65530 { fail .Protected }
+    if result > volume.FILE_WORDS { fail .Refused(result) }
+    if service != .ReadLong && result != size { fail .Unfinished }
+    m
+}
+
+pub fn export_file(drive: board.Drive, name: str) -> Vec<u16> fails { Error } {
+    let _ = read_catalog(drive)?
+    let m = transfer(drive, name, .ReadLong, [], volume.FILE_WORDS)?
+    m.ram.block(window(2) - volume.FILE_WORDS, Task.of(m, 1).result).to_vec()
+}
+
+priv fn write_file(drive: board.Drive, name: str, words: [u16]) -> board.Drive fails { Error } {
+    if words.len() > volume.FILE_WORDS.to_u64() { fail .FileSize }
+    let size = words.len().to_u16()
+    let m = transfer(drive, name, if size <= board.SECTOR_WORDS { .PutFile } else { .PutLong }, words, size)?
+    m.drive
+}
+
+pub fn import_file(drive: board.Drive, name: str, words: [u16], replaces: bool) -> board.Drive fails { Error } {
+    if !replaces && read_catalog(drive)?.find(name).is_some() { fail .Exists(name.clone()) }
+    write_file(drive, name, words)?
+}
+
+pub fn read_program(drive: board.Drive, name: str) -> Vec<u16> fails { Error } {
+    let file = read_catalog(drive)?.find(name) ?? fail .Missing(name.clone())
+    file.program(drive.media) ?? fail .NotAProgram(name.clone())
+}
+
+pub fn install(drive: board.Drive, name: str, words: [u16]) -> board.Drive fails { Error } {
+    if words.is_empty() || words.len() > volume.PROGRAM_WORDS.to_u64() { fail .ProgramSize }
+    if read_catalog(drive)?.find(name).is_some() { let _ = read_program(drive, name)? }
+    let payload: Vec<u16> = [volume.PROGRAM_MAGIC, words.len().to_u16()]
+    for word in words { payload.push(word) }
+    write_file(drive, name, payload)?
+}
+
+pub fn decode_payload(bytes: [u8], encoding: Encoding) -> Vec<u16> fails { Error } {
+    let words = if encoding == .Bytes { [byte.to_u16() for byte in bytes] } else {
+        if bytes.len() % 2 != 0 { fail .OddLength }
+        [std.bytes.load_u16_le(bytes, 2 * i) for i in 0..bytes.len() / 2]
+    }
+    if words.len() > volume.FILE_WORDS.to_u64() { fail .FileSize }
+    words
+}
+
+pub fn encode_payload(words: [u16], encoding: Encoding) -> Vec<u8> fails { Error } {
+    let bytes = std.bytes.Bytes.new()
+    for i in 0..words.len() {
+        if encoding == .Words { bytes.push_u16_le(words[i]) }
+        else if words[i] > 0xff { fail .WideWord { index: i } }
+        else { bytes.push_byte(words[i].to_u8()) }
+    }
+    bytes.into_vec()
+}
+
+pub fn dump(name: str, words: [u16]) -> str {
+    let rows: Vec<str> = ["$name words=${words.len()}"]
+    let at: u64 = 0
+    while at < words.len() {
+        let row = words[at..std.num.min(at + 8, words.len())]
+        let text = std.text.join([board.glyph(word) for word in row], "")
+        let line = "${isa.hex(at.to_u16())}  "
+        std.text.push_pad_end(mut line, asm.format_words(row), 39, std.text.Char(' '))
+        rows.push("$line  |$text|")
+        at += 8
+    }
+    std.text.join(rows, "\n")
+}

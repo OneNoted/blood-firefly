@@ -1,0 +1,113 @@
+namespace os
+
+test "a full disk of any words comes back the same" {
+    let words = [(i * 331 + 12345).to_u16() for i in 0u64..448]
+    let drive = import_file(blank(), "a,;\"$$!", words, false)?
+    assert drive.writes == 8 && drive.reads == 2 && slots(read_catalog(drive)?) == 7
+    drive.is_protected = true
+    assert export_file(drive, "a,;\"$$!")? == words
+    assert refusal(try import_file(drive, "a,;\"$$!", [], true)) == "disk write protected"
+}
+
+test "an import replaces a file only when told to" {
+    let words = export_file(fragmented(), "x")?
+    assert words.len() == 130 && words[0] == volume.PROGRAM_MAGIC && words[129] == 129
+    assert refusal(try import_file(fragmented(), "x", [], false)) == "x already exists, use --replace"
+    let drive = import_file(fragmented(), "x", [], true)?
+    assert drive.writes == 2 && slots(read_catalog(drive)?) == 1 && export_file(drive, "x")?.is_empty()
+    assert refusal(try export_file(drive, "other")) == "no file named other"
+}
+
+test "bytes become one word each, or two make a word" {
+    let bytes: Vec<u8> = [0, 255, 195, 165, 10, 13]
+    assert decode_payload(bytes, .Bytes)? == [0, 255, 195, 165, 10, 13]
+    assert decode_payload(bytes, .Words)? == [0xff00, 0xa5c3, 0x0d0a]
+    for encoding in [Encoding.Bytes, .Words] { assert encode_payload(decode_payload(bytes, encoding)?, encoding)? == bytes }
+    assert refusal(try decode_payload("abc", .Words)) == "words need an even number of bytes"
+    assert refusal(try encode_payload([0, 256], .Bytes)) == "word 1 does not fit a byte, use --words"
+    for encoding in [Encoding.Bytes, .Words] { assert (try decode_payload(Vec.filled(898, 0u8), encoding)).is_err() }
+}
+
+test "bad names and long files are refused before the machine starts" {
+    for name in ["", "a b", "abcdefg", "å"] { assert refusal(try import_file(blank(), name, [1], false)).contains("1 to 6") }
+    assert refusal(try import_file(blank(), "x", Vec.filled(449, 1u16), false)) == "a file holds at most 448 words"
+}
+
+test "a program is installed through the kernel and read back word for word" {
+    let words = asm.assemble("li r0, 0xffff\nsvc 0\n.fill 59, 0xeabc")?.words()
+    let drive = install(blank(), "hello!", words)?
+    assert drive.writes == 2 && drive.media.block(128, 2).to_vec() == [volume.PROGRAM_MAGIC, 62]
+    assert read_program(drive, "hello!")? == words
+    let large = asm.assemble("li r0, 7\nsvc 0\n.fill 443, 65535")?.words()
+    let full = install(blank(), "large", large)?
+    assert read_program(full, "large")? == large && full.writes == 8 && read_catalog(full)?.generation == 1
+    assert refusal(try install(full, "other", [0x0100])) == "disk full"
+}
+
+test "a program replaces a program and never a plain file" {
+    let first = install(sample(), "a,;\"$$!", [0x0100])?
+    let second = install(first, "a,;\"$$!", [0x2000, 91, 0x0100])?
+    assert read_program(second, "a,;\"$$!")? == [0x2000, 91, 0x0100]
+    let c = read_catalog(second)?
+    assert c.generation == 2 && c.files.len() == 2 && c.files[0].name == "a" && c.files[1].sectors == [5]
+    assert second.media.at(128) == 0x1234
+    assert refusal(try install(second, "a", [0x0100])) == "a is not a program"
+    for words in [Vec.new<u16>(), Vec.filled(447, 1u16)] {
+        assert refusal(try install(blank(), "a", words)) == "a program has 1 to 446 words"
+    }
+}
+
+test "a dump shows words and their characters" {
+    let words = [byte.to_u16() for byte in std.bytes.of_str("Fireflies~")]
+    words.push(0xf000)
+    assert dump("note", words) == """
+        note words=11
+        0000  0046 0069 0072 0065 0066 006c 0069 0065  |Fireflie|
+        0008  0073 007e f000                           |s~.|
+        """
+}
+
+test "a program starts from scattered pieces with an argument" {
+    let m = on_disk(fragmented(), [launch_call("x", 41)])?
+    assert result(m, 1) == 2 && result(m, 2) == 42 && m.drive.reads == 5
+    let page = m.ram.block(window(2), PAGE)
+    assert page[..2].to_vec() == [0x3001, 0x0100]
+    for i in 2u16..PAGE { assert page[i.to_u64()] == (if i < 128 { i + 2 } else { 0 }) }
+}
+
+test "a damaged program takes no window" {
+    for index in [512u16, 195, 769, 771] {
+        let drive = fragmented()
+        drive.media.bump(index, 1)
+        let m = on_disk(drive, [launch_call("x", 17)])?
+        assert result(m, 1) == 0xfffb && count(m) == 1 && Task.of(m, 2).state == .Boot
+        assert m.cpu.at(isa.STACK) == board.USER_START
+    }
+    let drive = fragmented()
+    drive.media.set(513, 127)
+    drive.media.bump(33, 0xffff)
+    volume.seal(mut drive.media, 0)
+    let m = on_disk(drive, [launch_call("x", 17)])?
+    assert result(m, 1) == 0xfff9 && count(m) == 1
+    let crowded = on_disk(fragmented(), [launch_call("x", 7), "svc 0", "svc 0", "svc 0"])?
+    assert result(crowded, 1) == 0xfffd && count(crowded) == 4
+    for pid in 2u16..=4 { assert result(crowded, pid) == 0 && crowded.ram.at(window(pid)) == 0x0100 }
+}
+
+test "a file in pieces is found, checked and recovered as one" {
+    let c = read_catalog(fragmented())?
+    assert c.files.len() == 1 && c.describe().contains("slots=3/7")
+    assert c.files[0].name == "x" && c.files[0].length == 130 && c.files[0].sectors == [8, 3, 12]
+    let words = read_program(fragmented(), "x")?
+    assert words.len() == 128 && words[0] == 0x3001 && words[1] == 0x0100 && words[127] == 129
+    let drive = fragmented()
+    drive.media.set(128, 1234)
+    let rebuilt = volume.recover(drive.media)?
+    assert rebuilt.at(128) == 0 && rebuilt.at(192) == 64 && rebuilt.at(769) == 129
+    for index in [512u16, 575, 192, 255, 768, 770] {
+        let damaged = fragmented()
+        damaged.media.bump(index, 1)
+        assert (try read_catalog(damaged)).is_err()
+        assert volume.Catalog.read(volume.recover(damaged.media)?)?.files.is_empty()
+    }
+}

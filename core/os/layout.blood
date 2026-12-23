@@ -1,0 +1,74 @@
+namespace os
+
+pub const PAGE: u16 = 512
+pub const MAX_TASKS: u16 = 4
+pub const TASK_COUNT: u16 = 0x5f0
+pub const TASK_QUANTUM: u16 = 0x5f1
+pub const TASK_RESULT: u16 = 0x5f2
+pub const TABLE: u16 = 0x600
+pub const STRIDE: u16 = 32
+pub const FAILED: u16 = 0xffff
+
+@derive(Copy, Eq, std.Name, std.Variants, std.arena.Ordinal)
+pub enum TaskState { Boot, Ready, Exited, Fault, Receiving, Sleeping, Timed, Joining, Reaped }
+
+@derive(Copy, Eq, std.Name, std.Variants, std.arena.Ordinal)
+pub enum Service {
+    Exit, Put, Get, Yield, Pid, Ticks, Send, Recv, Poll, Query, Sleep, Timed, Write, Scan, ReadFile, FileSlot, PutFile
+    RemoveFile, Spawn, Join, ReadLong, PutLong, Launch, Pwm, Sample, Stroke, Pen
+}
+
+priv const KERNEL_MEMORY: [(str, u16); 21] = [
+    ("COUNT", TASK_COUNT), ("QUANTUM", TASK_QUANTUM), ("RESULT", TASK_RESULT), ("LIMIT", 0x5f3), ("NAP", 0x5f4)
+    ("TABLE", TABLE), ("STRIDE", STRIDE), ("CATALOG", 0x680), ("ENTRIES", 0x682), ("LAST", 0x6ba), ("ACTIVE", 0x6c0)
+    ("KEY", 0x6c1), ("BUFFER", 0x6c7), ("OWNERS", 0x6c8), ("DYNAMIC", 0x6cc), ("CHAIN_HEAD", 0x6cd), ("CHAIN_TAG", 0x6ce)
+    ("PENDING_WORDS", 0x6cf), ("NEXT_SLOT", 0x6d0), ("USER_START", board.USER_START), ("PAGE", PAGE),
+]
+priv const TASK_RECORD: [(str, u16); 12] = [
+    ("CAUSE", 12), ("DETAIL", 13), ("STATE", 16), ("PID", 17), ("STATUS", 18), ("PREEMPTS", 19), ("HEAD", 20), ("DEPTH", 21)
+    ("INBOX", 22), ("WAKE_LO", 30), ("WAKE_HI", 31), ("TRAP_CALL", 1),
+]
+priv const LIMITS: [(str, u16); 7] = [
+    ("TRAP_TIMER", 2), ("CAPACITY", 4096), ("CATALOG_MAGIC", 0xf516), ("PROGRAM_MAGIC", volume.PROGRAM_MAGIC)
+    ("PIECE_TAG", volume.PIECE_TAG), ("SLOTS", volume.SLOTS), ("FILE_WORDS", volume.FILE_WORDS),
+]
+priv const PORTS: [(str, board.Port); 23] = [
+    ("SERIAL", .Serial(.Status)), ("DATA", .Serial(.Data)), ("SENT", .Serial(.Sent)), ("TIMER", .Timer(.Period))
+    ("VECTOR", .Timer(.Vector)), ("CLOCK", .Timer(.Ticks)), ("EPOCH", .Timer(.Epoch)), ("LED_ROW", .Leds(.Row))
+    ("LED_SHIFT", .Leds(.Shift)), ("LED_LATCH", .Leds(.Latch)), ("LED_CAPTURE", .Leds(.Capture)), ("SELECT", .Drive(.Select))
+    ("COMMAND", .Drive(.Command)), ("DISK_STATUS", .Drive(.Status)), ("STAGE", .Sector(0)), ("PWM_DUTY", .Analog(.Duty))
+    ("ADC_INPUT", .Analog(.Channel)), ("ADC_INTERVAL", .Analog(.Interval)), ("ADC_TRIGGER", .Analog(.Trigger))
+    ("ADC_DATA", .Analog(.Data)), ("PLOT_PINS", .Plotter(.Pins)), ("PLOT_POSITION", .Plotter(.Position))
+    ("PLOT_FAULTS", .Plotter(.Faults)),
+]
+
+priv fn define(mut text: std.text.Builder, name: str, value: u16) { text.push_line(".equ $name, $value") }
+
+pub fn kernel_source() -> str {
+    let text = std.text.Builder.new()
+    for (name, address) in KERNEL_MEMORY { define(mut text, name, address) }
+    for (name, offset) in TASK_RECORD { define(mut text, name, offset) }
+    for (name, value) in LIMITS { define(mut text, name, value) }
+    for (name, port) in PORTS { define(mut text, name, port.address()) }
+    for state in TaskState.values() { define(mut text, std.text.ascii_upper_str(state.name()), state.index().to_u16()) }
+    for part in [SCHEDULE, SERVICES, DRIVERS, MOUNT, FILES, CHAINS, UPDATE, PROCESS] {
+        text.push_str("\n")
+        text.push_line(part)
+    }
+    text.finish()
+}
+
+priv fn guest_program(body: str) -> str {
+    let text = std.text.Builder.new()
+    for service in Service.values() { define(mut text, std.text.ascii_upper_str(service.name()), service.index().to_u16()) }
+    define(mut text, "FILE_WORDS", volume.FILE_WORDS)
+    for part in [REQUESTS, body.clone(), LIBRARY] {
+        text.push_str("\n")
+        text.push_line(part)
+    }
+    text.finish()
+}
+
+pub fn shell_source() -> str { guest_program(SHELL) }
+
+pub fn tools_source() -> str { guest_program(TOOLS) }

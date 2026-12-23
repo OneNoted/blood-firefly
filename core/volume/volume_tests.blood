@@ -1,0 +1,86 @@
+namespace volume
+
+priv fn sample() -> board.Memory {
+    let media = format()
+    media.set(2, 97)
+    media.put(8, [2, 0x0202])
+    media.put(128, [0x1234, 0xefce])
+    seal(mut media, 0)
+    media
+}
+
+priv fn damage(media: board.Memory) -> Option<Damage> {
+    let _ = Catalog.read(media) catch { d => return .Some(d) }
+    .None
+}
+
+test "images are little-endian words and generation 0 follows 65535" {
+    let bytes = encode(sample())
+    assert bytes.len() == 2048 && bytes[..2].to_vec() == [0x16, 0xf5] && bytes[256..258].to_vec() == [0x34, 0x12]
+    let media = decode(bytes)?
+    let c = Catalog.read(media)?
+    assert c.copy == 0 && c.generation == 0 && !c.is_degraded && c.files.len() == 1
+    let file = c.find("a").get()?
+    assert file.sectors == [2] && file.length == 2 && file.read(media) == [0x1234, 0xefce]
+    assert c.describe() == "ok catalog=0 generation=0 files=1/7\nslot=0 sector=2 words=2 a"
+    assert (try decode(bytes[..2047])).is_err()
+}
+
+test "sealed but malformed entries and duplicate names are refused" {
+    for index in [3u16, 5, 6, 8, 24, 58, 62] {
+        let media = sample()
+        media.set(index, 0x100)
+        seal(mut media, 0)
+        assert damage(media).is_some()
+    }
+    let twins = sample()
+    twins.set(10, 97)
+    seal(mut twins, 0)
+    assert damage(twins) == .Some(.Duplicate("a"))
+    let stray = sample()
+    stray.set(16, 1)
+    seal(mut stray, 0)
+    assert damage(stray) == .Some(.StraySlot(1))
+}
+
+test "a file needs its checksum and zero padding" {
+    let media = sample()
+    media.set(129, 0)
+    assert damage(media) == .Some(.Checksum("a"))
+    let padded = sample()
+    padded.set(130, 9)
+    assert damage(padded) == .Some(.Padding("a"))
+    let repaired = recover(media)?
+    let c = Catalog.read(repaired)?
+    assert c.files.is_empty() && !c.is_degraded && repaired.at(128) == 0 && media.at(128) == 0x1234
+}
+
+test "one sound catalog is enough, but two without an order are not" {
+    let media = sample()
+    media.set(64, 0)
+    assert Catalog.read(media)?.is_degraded
+    let repaired = recover(media)?
+    let c = Catalog.read(repaired)?
+    assert c.files[0].name == "a" && repaired.at(129) == 0xefce && !c.is_degraded
+    media.set(0, 0)
+    assert damage(media) == .Some(.NoCatalog)
+    let ambiguous = sample()
+    ambiguous.set(65, 3)
+    seal(mut ambiguous, 1)
+    assert damage(ambiguous) == .Some(.Ambiguous)
+}
+
+test "a program is a file with a header that knows its length" {
+    let media = sample()
+    let file = Catalog.read(media)?.files[0].clone()
+    assert file.program(media).is_none()
+    media.put(8, [3, PROGRAM_MAGIC.wrapping_add(8)])
+    media.put(128, [PROGRAM_MAGIC, 1, 7])
+    seal(mut media, 0)
+    assert Catalog.read(media)?.files[0].program(media) == .Some([7])
+}
+
+test "file names are 1 to 6 visible characters" {
+    for name in ["a", "ABCDEF", "~!/x"] { assert is_file_name(name) }
+    for name in ["", "no way", "abcdefg", "å", "\n"] { assert !is_file_name(name) }
+}

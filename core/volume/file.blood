@@ -1,0 +1,117 @@
+namespace volume
+
+pub const FILE_WORDS: u16 = 448
+pub const SLOTS: u16 = 7
+pub const NAME_WORDS: u16 = 6
+pub const PIECE_TAG: u16 = 0x100
+pub const PROGRAM_MAGIC: u16 = 0xf1a0
+pub const PROGRAM_WORDS: u16 = FILE_WORDS - 2
+priv const ENTRY_WORDS: u16 = 8
+
+pub struct File {
+    pub name: str
+    pub slot: u16
+    pub sectors: Vec<u16>
+    pub length: u16
+}
+
+priv struct Entry {
+    at: u16
+    slot: u16
+    bank: u16
+    length: u16
+    sum: u16
+}
+
+pub fn is_file_name(name: str) -> bool {
+    !name.is_empty() && name.len() <= NAME_WORDS.to_u64() && name.skip_bytes(0, { c => c > ' ' && c <= '~' }) == name.len()
+}
+
+pub fn sum(words: [u16]) -> u16 {
+    let total: u16 = 0
+    for word in words { total = total.wrapping_add(word) }
+    total
+}
+
+priv fn Entry.at(media: board.Memory, copy: u16, slot: u16) -> Entry {
+    let at = copy * board.SECTOR_WORDS + 2 + slot * ENTRY_WORDS
+    let extent = media.at(at + 6)
+    Entry { at, slot, bank: extent >> 15, length: extent & 0x7fff, sum: media.at(at + 7) }
+}
+
+priv fn Entry.sector(e: Entry) -> u16 { 2 + e.slot * 2 + e.bank }
+
+priv fn Entry.name(e: Entry, media: board.Memory) -> str fails { Damage } {
+    let words = media.block(e.at, NAME_WORDS)
+    let length: u64 = 0
+    while length < words.len() && words[length] != 0 { length += 1 }
+    for word in words[length..] {
+        if word != 0 { fail .BadName }
+    }
+    let bytes = [if word > 0xff { 0 } else { word.to_u8() } for word in words[..length]]
+    let name = std.text.from_utf8(bytes) ?? fail .BadName
+    if length > 0 && !is_file_name(name) { fail .BadName }
+    name
+}
+
+priv fn Entry.piece(e: Entry, media: board.Memory, count: u16, name: str) -> u16 fails { Damage } {
+    let sector = e.sector()
+    let words = media.block(sector * board.SECTOR_WORDS, board.SECTOR_WORDS)
+    if sum(words[..count.to_u64()]) != e.sum { fail .Checksum(name.clone()) }
+    for word in words[count.to_u64()..] {
+        if word != 0 { fail .Padding(name.clone()) }
+    }
+    sector
+}
+
+priv fn Entry.check_piece(e: Entry, media: board.Memory, copy: u16) fails { Damage } {
+    let owner = media.at(e.at) - PIECE_TAG
+    if owner >= SLOTS { fail .PieceOwner }
+    let first = media.at(Entry.at(media, copy, owner).at)
+    if first <= ' ' || first > '~' { fail .OrphanPiece }
+    for word in media.block(e.at + 1, 5) {
+        if word != 0 { fail .PiecePadding }
+    }
+}
+
+pub fn File.at(media: board.Memory, copy: u16, slot: u16) -> Option<File> fails { Damage } {
+    let head = Entry.at(media, copy, slot)
+    if media.at(head.at) >= PIECE_TAG {
+        head.check_piece(media, copy)?
+        return .None
+    }
+    let name = head.name(media)?
+    if name.is_empty() {
+        if head.bank != 0 || head.length != 0 || head.sum != 0 { fail .StraySlot(slot) }
+        return .None
+    }
+    if head.length > FILE_WORDS { fail .TooLong(name) }
+    let count = std.num.min(head.length, board.SECTOR_WORDS)
+    let sectors: Vec<u16> = [head.piece(media, count, name)?]
+    let remaining = head.length - count
+    for other in 0..SLOTS {
+        let piece = Entry.at(media, copy, other)
+        if media.at(piece.at) != PIECE_TAG + slot { continue }
+        let count = std.num.min(remaining, board.SECTOR_WORDS)
+        if count == 0 || piece.length != count { fail .PieceLength(name) }
+        sectors.push(piece.piece(media, count, name)?)
+        remaining -= count
+    }
+    if remaining > 0 { fail .MissingPiece(name) }
+    .Some(File { name, slot, sectors, length: head.length })
+}
+
+pub fn File.read(file: File, media: board.Memory) -> Vec<u16> {
+    let words: Vec<u16> = []
+    for sector in file.sectors {
+        for word in media.block(sector * board.SECTOR_WORDS, board.SECTOR_WORDS) { words.push(word) }
+    }
+    words.truncate(file.length.to_u64())
+    words
+}
+
+pub fn File.program(file: File, media: board.Memory) -> Option<Vec<u16>> {
+    let words = file.read(media)
+    if words.len() < 3 || words[0] != PROGRAM_MAGIC || words[1] + 2 != file.length { return .None }
+    .Some(words[2..].to_vec())
+}

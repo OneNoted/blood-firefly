@@ -1,0 +1,153 @@
+namespace os
+
+priv const SERVICES: str = """
+    syscall:
+        ld r0, r5, DETAIL
+        cmpi r0, 26
+        bhi failure
+        li r1, services
+        add r1, r0
+        ld r0, r1, 0
+        jr r0
+    services:
+        .word exit, putc, getc, success, getpid, ticks
+        .word send, receive, receive, query, sleep, receive
+        .word write, scan, file_read, file_slot, file_put, file_remove
+        .word spawn, join, long_read, long_put, launch_file, pwm, sample
+        .word plot_path, read_position
+
+    exit:
+        li r0, EXITED
+        ld r1, r5, 0
+        jmp finish
+    putc:
+        lda r0, SERIAL
+        andi r0, 2
+        beq failure
+        ld r0, r5, 0
+        sta r0, DATA
+        jmp success
+    getc:
+        lda r0, DATA
+        jmp respond
+    getpid:
+        ld r0, r5, PID
+        jmp respond
+    ticks:
+        lda r0, CLOCK
+        jmp respond
+    failure:
+        li r0, -1
+        jmp respond
+    success:
+        li r0, 0
+    respond:
+        st r0, r5, 0
+        jmp schedule
+
+    lookup:
+        ld r2, r5, 0
+        cmpi r2, 1
+        bcc invalid_pid
+        lda r0, COUNT
+        cmp r2, r0
+        bhi invalid_pid
+        addi r2, -1
+        muli r2, STRIDE
+        addw r2, TABLE
+        ld r0, r2, STATE
+        cmpi r0, REAPED
+        beq invalid_pid
+        ret
+    invalid_pid:
+        jmp failure
+
+    query:
+        call lookup
+        ld r0, r2, STATE
+        st r0, r5, 0
+        ld r0, r2, STATUS
+        st r0, r5, 1
+        ld r0, r2, 15
+        st r0, r5, 2
+        ld r0, r2, 14
+        st r0, r5, 3
+        ld r0, r2, DEPTH
+        st r0, r5, 4
+        jmp schedule
+
+    send:
+        call lookup
+        cmp r2, r5
+        beq invalid_pid
+        ld r0, r2, STATE
+        cmpi r0, RECEIVING
+        beq deliver
+        cmpi r0, TIMED
+        beq deliver
+        cmpi r0, JOINING
+        beq enqueue
+        cmpi r0, SLEEPING
+        beq enqueue
+        cmpi r0, READY
+        bne invalid_pid
+    enqueue:
+        ld r1, r2, DEPTH
+        cmpi r1, 4
+        bcs full
+        ld r3, r2, HEAD
+        add r3, r1
+        andi r3, 3
+        shli r3, 1
+        add r3, r2
+        ld r4, r5, 1
+        st r4, r3, INBOX
+        ld r4, r5, PID
+        st r4, r3, INBOX+1
+        addi r1, 1
+        st r1, r2, DEPTH
+        jmp success
+    full:
+        li r0, -2
+        jmp respond
+    deliver:
+        ld r0, r5, 1
+        st r0, r2, 0
+        ld r0, r5, PID
+        st r0, r2, 1
+        li r0, READY
+        st r0, r2, STATE
+        jmp success
+
+    receive:
+        ld r2, r5, DEPTH
+        cmpi r2, 0
+        bne dequeue
+        ld r0, r5, DETAIL
+        cmpi r0, 8
+        beq empty
+        cmpi r0, 11
+        bne block
+        jmp timeout
+    block:
+        li r0, RECEIVING
+        st r0, r5, STATE
+        jmp schedule
+    empty:
+        st r2, r5, 1
+        jmp success
+    dequeue:
+        ld r3, r5, HEAD
+        mov r4, r3
+        shli r4, 1
+        add r4, r5
+        ld r0, r4, INBOX
+        ld r1, r4, INBOX+1
+        st r1, r5, 1
+        addi r3, 1
+        andi r3, 3
+        st r3, r5, HEAD
+        addi r2, -1
+        st r2, r5, DEPTH
+        jmp respond
+    """

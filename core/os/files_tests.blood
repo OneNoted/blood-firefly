@@ -1,0 +1,199 @@
+namespace os
+
+test "several readers mount the disk once and get names and words at the page's end" {
+    let drive = sample()
+    drive.is_protected = true
+    let m = on_disk(drive, [read_call("a", 510, 2), list_call(0, 505), list_call(1, 420), read_call("b", 50, 5)])?
+    assert [result(m, pid) for pid in 1u16..=4] == [2, 2, 0xfffe, 0xfffe]
+    assert m.ram.block(window(1) + 510, 2).to_vec() == [0x1234, 0xefce]
+    assert m.ram.block(window(2) + 505, 7).to_vec() == [97, 0, 0, 0, 0, 0, 0]
+    assert m.drive.reads == 3 && m.drive.writes == 0
+}
+
+test "short buffers, bad names and bad spans never touch file data" {
+    let m = on_disk(sample(), [read_call("a", 511, 1), read_call("a", 511, 2), list_call(0, 506), list_call(7, 0)])?
+    assert [result(m, pid) for pid in 1u16..=4] == [0xfffc, FAILED, FAILED, FAILED]
+    assert m.ram.at(window(1) + 511) == 0 && m.drive.reads == 2
+    let bad = on_disk(sample(), [
+        read_call("", 0, 2), read_call("hello !", 0, 2), read_call("abcdefg", 0, 2)
+        "li r0, 511\nsvc 14\nsvc 0\n.org 511\n.word 97",
+    ])?
+    assert [result(bad, pid) for pid in 1u16..=4] == Vec.filled(4, FAILED) && bad.drive.reads == 0
+}
+
+test "a damaged file is refused before its first word is copied" {
+    for index in [129u16, 191] {
+        let drive = sample()
+        drive.media.set(index, 8)
+        let m = on_disk(drive, [read_call("a", 100, 2)])?
+        assert result(m, 1) == 0xfffb && m.ram.at(window(1) + 100) == 0 && m.drive.reads == 3
+    }
+}
+
+test "the newer catalog wins, and the older one when the newer is damaged" {
+    let drive = sample()
+    drive.media.put(114, [65, 66, 67, 68, 69, 70, 0x8000, 0])
+    drive.media.set(65, 1)
+    volume.seal(mut drive.media, 1)
+    let m = on_disk(drive, [read_call("ABCDEF", 512, 0), list_call(6, 505)])?
+    assert result(m, 1) == 0 && result(m, 2) == 0 && m.drive.selected == 15 && m.ram.at(window(2) + 510) == 70
+    drive.media.set(0, 0)
+    assert result(on_disk(drive, [list_call(6, 505)])?, 1) == 0
+    drive.media.set(64, 0)
+    assert result(on_disk(drive, [list_call(6, 505)])?, 1) == 0xfffb
+}
+
+test "the kernel refuses the same damaged catalogs as the host" {
+    for index in [65u16, 8, 4, 10, 58] {
+        let drive = sample()
+        drive.media.set(index, 97)
+        volume.seal(mut drive.media, index / 64)
+        assert (try read_catalog(drive)).is_err()
+        let m = on_disk(drive, [list_call(0, 505)])?
+        assert result(m, 1) == 0xfffb && m.ram.at(window(1) + 505) == 0
+    }
+    for index in [2u16, 3, 8, 32, 42, 43, 48] {
+        let drive = fragmented()
+        drive.media.bump(index, 1)
+        volume.seal(mut drive.media, 0)
+        assert (try read_catalog(drive)).is_err()
+        let m = on_disk(drive, [long_read(130)])?
+        assert result(m, 1) == 0xfffb && m.drive.reads == 2 && m.cpu.at(isa.STACK) == board.USER_START
+    }
+}
+
+test "writes of several tasks happen one after another" {
+    let m = on_disk(blank(), [
+        put_call("meter", 64, 65535), put_call("x", 0, 7), put_call("meter", 3, 0xabcd), read_call("meter", 440, 64),
+    ])?
+    assert [result(m, pid) for pid in 1u16..=4] == [64, 0, 3, 3] && m.drive.writes == 6
+    let c = read_catalog(m.drive)?
+    assert c.generation == 3 && c.copy == 1 && c.files.len() == 2 && c.files[1].length == 0
+    assert c.files[0].name == "meter" && c.files[0].sectors == [3] && c.files[0].length == 3
+    let words: Vec<u16> = Vec.filled(64, 0)
+    for i in 0u64..3 { words[i] = 0xabcd }
+    assert m.ram.block(window(4) + 440, 64).to_vec() == words && m.drive.media.block(192, 64).to_vec() == words
+    assert m.drive.media.block(128, 64).to_vec() == Vec.filled(64, 0xffffu16)
+}
+
+test "a power cut during a write leaves the last published file" {
+    let m = launch([put_call("a", 3, 19)], 32)?
+    m.drive = sample()
+    let cuts: u64 = 0
+    while m.status == .Running && m.cycles < 8000 {
+        m.run(1)
+        let is_last_cycle = m.drive.moving is .Some(moving) && moving.command == .Write && moving.remaining == 1
+        if !is_last_cycle { continue }
+        let cut = m.drive.restart()
+        let c = read_catalog(cut)?
+        assert c.generation == 0 && c.files[0].sectors == [2] && cut.media.at(128) == 0x1234
+        assert cut.media.at(192) == (if cuts == 0 { 0 } else { 19 })
+        assert result(on_disk(cut, [read_call("a", 80, 3)])?, 1) == 2
+        cuts += 1
+    }
+    assert cuts == 2 && outcome(m) == .Completed
+    let c = read_catalog(m.drive)?
+    assert c.generation == 1 && c.files[0].sectors == [3] && c.files[0].length == 3 && m.drive.media.at(194) == 19
+}
+
+test "a full disk replaces its own files and reuses a freed slot" {
+    let m = on_disk(full(), [put_call("new", 1, 1), put_call("G", 64, 4444), remove_call("C"), put_call("new", 1, 2)])?
+    assert [result(m, pid) for pid in 1u16..=4] == [0xfffd, 64, 0, 1] && m.drive.writes == 5
+    let c = read_catalog(m.drive)?
+    assert c.files[2].name == "new" && c.files[2].sectors == [6] && c.files[6].sectors == [15]
+    assert m.drive.media.at(1023) == 4444
+    let gone = on_disk(m.drive, [read_call("C", 10, 4), remove_call("C")])?
+    assert result(gone, 1) == 0xfffe && result(gone, 2) == 0xfffe && gone.drive.writes == 0
+}
+
+test "protected media and impossible spans stay untouched" {
+    let drive = sample()
+    drive.is_protected = true
+    let m = on_disk(drive, [put_call("a", 10, 4), remove_call("a")])?
+    assert result(m, 1) == 0xfffa && result(m, 2) == 0xfffa && m.drive.writes == 0
+    let bad = on_disk(sample(), [
+        put_call("a", 65, 0), put_call("a", 65535, 123), call(.PutFile, "key", "-1", "1", "key: .asciz \"a\""), remove_call(""),
+    ])?
+    assert [result(bad, pid) for pid in 1u16..=4] == Vec.filled(4, FAILED)
+    assert bad.drive.writes == 0 && bad.drive.reads == 0
+}
+
+test "a removal follows generation 65535 and repairs the other catalog" {
+    let drive = sample()
+    drive.media.set(1, 65535)
+    drive.media.set(64, 0)
+    volume.seal(mut drive.media, 0)
+    let m = on_disk(drive, [remove_call("a")])?
+    let c = read_catalog(m.drive)?
+    assert c.files.is_empty() && !c.is_degraded && c.generation == 0 && c.copy == 1
+    assert m.drive.writes == 1 && m.drive.media.at(128) == 0x1234
+}
+
+test "a file in pieces is checked whole and then read in slot order" {
+    let m = on_disk(fragmented(), [long_read(448)])?
+    assert result(m, 1) == 130 && m.drive.reads == 8 && m.ram.at(TABLE + 6) == PAGE
+    let copy = m.ram.block(window(1) + 64, 131)
+    assert copy[0] == volume.PROGRAM_MAGIC && copy[1] == 128 && copy[130] == 0xeeee
+    for i in 4u64..130 { assert copy[i] == i }
+    for index in [512u16, 195, 769, 771] {
+        let drive = fragmented()
+        drive.media.bump(index, 1)
+        let bad = on_disk(drive, [long_read(130)])?
+        assert result(bad, 1) == 0xfffb && bad.cpu.at(isa.STACK) == board.USER_START
+        assert bad.ram.block(window(1) + 64, 130).to_vec() == Vec.filled(130, 0xeeeeu16)
+    }
+}
+
+test "short calls refuse long files and the slots of later pieces stay hidden" {
+    let m = on_disk(fragmented(), [long_read(129), long_read(449), read_call("x", 300, 64), list_call(0, 204)])?
+    assert [result(m, pid) for pid in 1u16..=4] == [0xfffc, FAILED, 0xfffc, 0xfffe] && m.drive.reads == 2
+    assert answers(fragmented(), "ls\ncat x")? == "x 130\nshort\n"
+}
+
+test "removing or shortening a file frees all its pieces at once" {
+    let removed = on_disk(fragmented(), [remove_call("x")])?
+    assert result(removed, 1) == 0 && slots(read_catalog(removed.drive)?) == 0 && removed.drive.writes == 1
+    let short = on_disk(fragmented(), [put_call("x", 1, 123)])?
+    let c = read_catalog(short.drive)?
+    assert slots(c) == 1 && c.files[0].length == 1 && c.files[0].sectors == [9] && short.drive.media.at(576) == 123
+    assert volume.File.at(short.drive.media, 0, 3)?.get()?.length == 130
+}
+
+test "a long write publishes one catalog at every length" {
+    let drive = blank()
+    let generation: u16 = 0
+    for size in [65u16, 128, 129, 447, 448, 193, 64, 0] {
+        generation += 1
+        let m = on_disk(drive, [long_write("x", size, generation)])?
+        let c = read_catalog(m.drive)?
+        let used = std.num.max(1, (size.to_u64() + 63) / 64)
+        assert result(m, 1) == size && c.generation == generation && slots(c) == used && m.drive.writes == used + 1
+        assert c.files[0].read(m.drive.media) == Vec.filled(size.to_u64(), generation)
+        drive = m.drive.restart()
+    }
+}
+
+test "a long write needs all its slots before it starts" {
+    let m = on_disk(full(), [long_write("A", 65, 1), long_write("H", 130, 2), long_write("B", 449, 7)])?
+    assert [result(m, pid) for pid in 1u16..=3] == [0xfffd, 0xfffd, FAILED]
+    assert m.drive.writes == 0 && m.drive.media == full().media
+    let grown = on_disk(fragmented(), [long_write("x", 448, 0xffff)])?
+    assert result(grown, 1) == 448 && slots(read_catalog(grown.drive)?) == 7
+    assert volume.File.at(grown.drive.media, 0, 3)?.get()?.length == 130
+    assert grown.drive.media.at(192) == 64 && grown.drive.media.at(128) == 0xffff
+}
+
+test "a power cut in any part of a long write leaves the whole old file" {
+    let m = launch([long_write("x", 256, 27)], 32)?
+    m.drive = fragmented()
+    let cuts: u64 = 0
+    while m.status == .Running && m.cycles < 14000 {
+        m.run(1)
+        let is_last_cycle = m.drive.moving is .Some(moving) && moving.command == .Write && moving.remaining == 1
+        if !is_last_cycle { continue }
+        let old = read_program(m.drive.restart(), "x")?
+        assert old.len() == 128 && old[127] == 129
+        cuts += 1
+    }
+    assert cuts == 5 && m.status == .Halted && read_catalog(m.drive)?.files[0].length == 256
+}
