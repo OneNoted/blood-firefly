@@ -86,7 +86,7 @@ pub fn run_shell(commands: Vec<str>, bench: Bench) -> u8 needs { std.sys.Fs, std
 priv fn converse(mut m: board.Machine) needs { std.sys.Stdio } fails { Failure } {
     let is_terminal = std.sys.Stdio.is_tty(0)
     let frames = m.leds.frames
-    let marks = m.plotter.marks
+    let moves = m.plotter.moves
     let unheard: u64 = 0
     m.attach_input()
     while true {
@@ -99,9 +99,9 @@ priv fn converse(mut m: board.Machine) needs { std.sys.Stdio } fails { Failure }
             continue
         }
         if m.leds.frames != frames { text.push("${m.panel()}\n") }
-        if m.plotter.marks != marks { text.push("${m.plotter.sheet()}\n") }
+        if m.plotter.moves != moves { text.push("${m.plotter.sheet()}\n") }
         frames = m.leds.frames
-        marks = m.plotter.marks
+        moves = m.plotter.moves
         let is_asking = m.status == .NeedsInput
         if is_asking && is_terminal { text.push(prompt(m)) }
         put(text)?
