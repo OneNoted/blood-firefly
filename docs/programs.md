@@ -6,7 +6,7 @@
 firefly run examples/snake.ff --cycles 40000 --input sd
 ```
 
-[Snake](../examples/snake.ff) runs on the bare machine, without the kernel. It is made for [the page](https://onenoted.github.io/blood-firefly/), where the keys arrive while it runs. On the command line all input waits at the port from the start and the snake takes one key per move.
+[Snake](../examples/snake.ff) runs on the bare machine, without the kernel. It is made for [the page](https://onenoted.github.io/blood-firefly/), where the keys arrive while it runs. On the command line all input waits at the port from the start, the snake takes one key per move, and the run ends with status 3 because the game never does.
 
 The keys `w`, `a`, `s` and `d` steer. A key that points straight back is ignored. The dim light is food. Every meal sends a star to the serial port and makes the snake one light longer. The edges are joined. When the snake bites itself it fades from its tail, the line ends and a new game begins.
 
@@ -48,7 +48,7 @@ A test in `cli/examples_tests.blood` computes the generations separately and com
 ## A face to start from
 
 ```sh
-firefly os --cycles 90000 examples/wick/wink.wick
+firefly os examples/wick/wink.wick
 ```
 
 [Wink](../examples/wick/wink.wick) prints a word and shows two pictures in turn, with `sleep` between them. Every 1 in its two buffers is a light. It takes 50 words, so there is room to change it into something else.

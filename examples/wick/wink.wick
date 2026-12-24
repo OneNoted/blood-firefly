@@ -22,7 +22,7 @@ buffer shut[8] = [
 
 fn main() -> u16 {
     print("hello\n");
-    for turn in 0..5 {
+    for turn in 0..4 {
         scan(open);
         sleep(16000);
         scan(shut);

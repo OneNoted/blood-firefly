@@ -42,8 +42,8 @@ $ firefly shell 'echo hello' 'sum 20 22' ps
 hello
 42
 pid state turns ins
-1 recv 46 1057
-2 ready 24 420
+1 recv 46 1056
+2 ready 24 415
 ```
 
 Start two programs that pass words to each other. The second one counts lines, words and bytes, and after its answer comes a line about each program.

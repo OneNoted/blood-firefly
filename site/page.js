@@ -23,7 +23,10 @@ let building = 0;
 let isVisible = true;
 let heard = "";
 
-const [firefly] = await Promise.all([openFirefly(fetch("firefly.wasm")), read(DISKS.boat)]);
+const [firefly] = await Promise.all([openFirefly(fetch("firefly.wasm")), read(DISKS.boat)]).catch((problem) => {
+  $("state").textContent = "The computer did not load. Reload the page to try again.";
+  throw problem;
+});
 const computer = new Computer(firefly);
 const lights = new Lights($("lights"));
 const memory = new Memory($("ram"), $("word"));
@@ -127,19 +130,26 @@ function addressOf(line) {
   return row && row.address + computer.base;
 }
 
-function toggleStop(line) {
-  if (shown !== 0) return;
+function lineWithCode(from) {
+  const code = computer.program.rows.filter((row) => row.line >= from && !row.text.startsWith(".word"));
+  const lines = code.map((row) => row.line);
+  return lines.length ? Math.min(...lines) : null;
+}
+
+function toggleStop(from) {
+  const line = lineWithCode(from);
+  if (shown !== 0 || !line) return;
   if (stops.has(line)) stops.delete(line);
-  else if (addressOf(line) !== undefined) stops.set(line, addressOf(line));
+  else stops.set(line, addressOf(line));
   computer.breakpoints = new Set(stops.values());
   listing.mark(new Set(stops.keys()), null);
   nameStop();
 }
 
 function nameStop() {
-  const line = listing.caretLine;
-  $("stop").textContent = stops.has(line) ? `Don’t stop at line ${line}` : `Stop at line ${line}`;
-  $("stop").disabled = !stops.has(line) && addressOf(line) === undefined;
+  const line = lineWithCode(listing.caretLine);
+  $("stop").disabled = !line;
+  $("stop").textContent = stops.has(line) ? `Don’t stop at line ${line}` : `Stop at line ${line ?? listing.caretLine}`;
 }
 
 function label() {

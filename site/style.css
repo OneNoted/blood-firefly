@@ -78,7 +78,6 @@ kbd, code { font: 0.95em var(--mono); }
 .manual dd { margin: 0; }
 
 .machine {
-  --cap: 36px;
   grid-area: machine; position: relative; z-index: 2; display: grid; gap: 11px 18px; padding: 20px 24px 22px;
   grid-template: "screen lights ram" 138px "registers registers registers" auto "keys keys deck" auto / minmax(0, 1fr) 138px 208px;
   background: var(--soot); color: var(--straw); border-radius: 18px 18px 46px 46px;
@@ -130,15 +129,15 @@ kbd, code { font: 0.95em var(--mono); }
 .registers dd { font: 0.8125rem var(--mono); }
 .registers .wide dd { width: 15ch; white-space: nowrap; overflow: hidden; }
 
-.keys { grid-area: keys; display: grid; gap: 4px 5px; justify-content: start; }
-.keys .row { display: flex; gap: 5px; }
+.keys { --gap: 5px; grid-area: keys; display: grid; gap: 4px; }
+.keys .row { display: flex; gap: var(--gap); }
 .cap {
-  width: var(--cap); height: 30px; padding: 0; border: 0; border-radius: 6px 6px 8px 8px; background: var(--straw); color: var(--soot);
+  flex: 1 1 0; min-width: 0; height: 30px; padding: 0; border: 0; border-radius: 6px 6px 8px 8px; background: var(--straw); color: var(--soot);
   box-shadow: inset 0 -4px 0 #cfb36c; font-size: 1.0625rem; line-height: 1; padding-bottom: 4px; user-select: none; -webkit-user-select: none;
 }
 .cap.return, .cap.del, .cap.shift { background: var(--rose); box-shadow: inset 0 -4px 0 #c56f62; font-size: 0.875rem; }
-.cap.return { width: calc(2 * var(--cap) + 5px); }
-.cap.space { width: calc(7 * var(--cap) + 30px); }
+.cap.return { flex: 2 1 var(--gap); }
+.cap.space { flex: 7 1 calc(6 * var(--gap)); }
 .cap.wanted { background: var(--sheet); box-shadow: inset 0 -4px 0 #d9cdbb; }
 .cap:hover { filter: brightness(1.06); }
 .cap:active, .cap.pressed { translate: 0 2px; box-shadow: none; }
@@ -249,7 +248,7 @@ footer { margin-top: 72px; padding-block: 24px 40px; }
   .listing { grid-area: listing; grid-template-rows: auto 420px auto; margin-top: 20px; }
   .sheet { justify-self: center; margin-right: 0; }
   .machine::after { right: auto; left: 50%; width: min(calc(var(--paper) + 44px), 100% - 40px); translate: -50% 0; }
-  .machine { --cap: calc((min(100vw, 560px) - 98px) / 11); gap: 12px 14px; padding: 24px 18px 22px; border-radius: 14px 14px 34px 34px; justify-content: center;
+  .machine { gap: 12px 14px; padding: 24px 18px 22px; border-radius: 14px 14px 34px 34px; justify-content: center;
     grid-template: "screen screen" 118px "lights ram" 132px "registers registers" auto "keys keys" auto "deck deck" auto / 132px minmax(0, 1fr); }
   .machine::before { border-radius: 8px 8px 28px 28px; }
   .lights { width: 132px; height: 132px; margin: 0; }
@@ -258,11 +257,8 @@ footer { margin-top: 72px; padding-block: 24px 40px; }
   .ram ul { left: 113px; height: 108px; }
   .registers { flex-wrap: wrap; justify-content: start; display: grid; grid-template-columns: repeat(4, 1fr); }
   .registers .wide { grid-column: span 3; }
-  .keys { justify-content: center; }
-  .keys, .keys .row { gap: 4px; }
+  .keys { --gap: 4px; }
   .cap { height: 38px; }
-  .cap.return { width: calc(2 * var(--cap) + 4px); }
-  .cap.space { width: calc(7 * var(--cap) + 24px); }
   .tape { grid-template-columns: repeat(4, 1fr); }
   .tape button { height: 42px; }
   .state { grid-template-columns: 1fr auto; }

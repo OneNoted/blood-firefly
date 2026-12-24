@@ -163,7 +163,7 @@
   <section class="facts">
     <h2>No such computer was ever built</h2>
     <div class="columns">
-      <p>Firefly is an invented machine, small enough to understand completely. It has 8 registers, 4,096 words of memory and a disk of 2 KB. One instruction takes one cycle. The same program with the same keys always does the same thing, cycle for cycle.</p>
+      <p>Firefly is an invented machine, small enough to understand completely. It has 8 registers, 4,096 words of memory and a disk of 2&nbsp;KB. One instruction takes one cycle. The same program with the same keys always does the same thing, cycle for cycle.</p>
       <p>What you see above is not a drawing of a computer. The shell is a program that runs on the simulated processor, and so is the operating system below it, which shares the processor between up to four programs and keeps them out of each other’s memory.</p>
     </div>
     <ul class="tries">
@@ -306,7 +306,8 @@ firefly-linux-x86_64.tar.gz | tar xz</b>
 <b>$ firefly/firefly shell 'echo hello' 'sum 20 22'</b>
 hello
 42</pre>
-      <pre tabindex="0" aria-label="Build from source"><b>$ curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+      <pre tabindex="0" aria-label="Build from source"><b>$ curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/\
+tools/install/install.sh
 $ sh install.sh &amp;&amp; export PATH="$HOME/.blood/bin:$PATH"
 $ git clone https://github.com/OneNoted/blood-firefly
 $ cd blood-firefly &amp;&amp; blood pkg update
