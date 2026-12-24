@@ -3,7 +3,7 @@ namespace wick
 @derive(Copy, Eq)
 pub enum Argument { Word, Buffer, Quote, FileName }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.FromName)
 pub enum Builtin {
     Put, Get, Yield, Pid, Ticks, Send, Recv, Poll, State, Sleep, Timed, Print, Write, Scan, ReadFile, ListFile, PutFile
     RemoveFile, Spawn, Join, Launch, Pwm, Sample, Stroke, Pen
@@ -13,38 +13,6 @@ pub enum Builtin {
 pub struct Span {
     pub argument: u64
     pub limit: u16
-}
-
-pub fn Builtin.named(name: str) -> Option<Builtin> {
-    let found: Builtin = match name {
-        "put" => .Put,
-        "get" => .Get,
-        "yield" => .Yield,
-        "pid" => .Pid,
-        "ticks" => .Ticks,
-        "send" => .Send,
-        "recv" => .Recv,
-        "poll" => .Poll,
-        "state" => .State,
-        "sleep" => .Sleep,
-        "timed" => .Timed,
-        "print" => .Print,
-        "write" => .Write,
-        "scan" => .Scan,
-        "read_file" => .ReadFile,
-        "list_file" => .ListFile,
-        "put_file" => .PutFile,
-        "remove_file" => .RemoveFile,
-        "spawn" => .Spawn,
-        "join" => .Join,
-        "launch" => .Launch,
-        "pwm" => .Pwm,
-        "sample" => .Sample,
-        "stroke" => .Stroke,
-        "pen" => .Pen,
-        _ => return .None,
-    }
-    .Some(found)
 }
 
 pub fn Builtin.service(b: Builtin) -> os.Service {

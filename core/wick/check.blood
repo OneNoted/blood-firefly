@@ -32,7 +32,7 @@ pub fn analyze(move m: Module) -> Tree fails { Error } {
 }
 
 priv fn is_reserved(name: str) -> bool {
-    Type.scalar_named(name).is_some() || Builtin.named(name).is_some() || name == "void" || name == "len"
+    Type.scalar_named(name).is_some() || Builtin.from_name(name).is_some() || name == "void" || name == "len"
 }
 
 priv fn Name.scalar(name: Name) -> Type fails { Error } {
@@ -308,7 +308,7 @@ priv fn Checker.call(mut c: Checker, at: Position, name: str, arguments: Vec<Exp
         return fold_conversion(at, ty, inner)
     }
     if name == "main" { fail at.bad("cannot call main") }
-    if Builtin.named(name) is .Some(builtin) {
+    if Builtin.from_name(name) is .Some(builtin) {
         let slots = builtin.parameters()
         expect_count(at, name, slots.len(), arguments)?
         let values: Vec<Value> = []
@@ -334,5 +334,5 @@ priv fn Checker.call(mut c: Checker, at: Position, name: str, arguments: Vec<Exp
 }
 
 priv fn expect_count(at: Position, name: str, count: u64, arguments: Vec<Expression>) fails { Error } {
-    if arguments.len() != count { fail at.bad("$name expects $count arguments") }
+    if arguments.len() != count { fail at.bad("$name expects $count ${if count == 1 { "argument" } else { "arguments" }}") }
 }

@@ -115,7 +115,7 @@ priv fn split_list(body: str) -> Vec<str> fails { Error } {
 
 priv fn split_operands(body: str, name: str, count: u64) -> Vec<str> fails { Error } {
     let operands = split_list(body)?
-    if operands.len() != count { fail bad("$name expects $count operands") }
+    if operands.len() != count { fail bad("$name expects $count ${if count == 1 { "operand" } else { "operands" }}") }
     operands
 }
 
