@@ -1,10 +1,10 @@
 # The Firefly shell
 
 ```sh
-mise run run -- shell help 'echo hello from RAM' 'sum 20 21 1' ps time led exit
+firefly shell help 'echo hello from RAM' 'sum 20 21 1' ps time led exit
 ```
 
-With no command arguments, `mise run run -- shell` opens a live terminal. Type `help` to see the commands and `exit` to finish. You can also pipe a script into standard input. A terminal shows `firefly>` while PID 1 waits for input. When a child reads the port, the prompt shows its PID, for example `pid 3>` in the [line editor](editor.md). A pipe receives only the guest output. Both modes use a 100000-cycle budget.
+With no command arguments, `firefly shell` opens a live terminal. Type `help` to see the commands and `exit` to finish. You can also pipe a script into standard input. A terminal shows `firefly>` while PID 1 waits for input. When a child reads the port, the prompt shows its PID, for example `pid 3>` in the [line editor](editor.md). A pipe receives only the guest output. Both modes use a 100000-cycle budget.
 
 When the supervisor reads an empty attached port, the machine pauses before the load retires. The CLI flushes output and waits for input. Feeding bytes resumes the same instruction. EOF detaches the port, so the read returns ffff. Time spent typing costs no simulated cycles. The port accepts up to 4,096 bytes per refill.
 
@@ -30,9 +30,9 @@ The shell accepts 63 printable ASCII characters per line. A tab becomes a space.
 PID 2 handles `ps`, `time`, `led` and file commands. It waits for a request from the shell, performs the service, then replies. You can see this relationship in the process listing. The last display capture appears after the terminal transcript. Inspect the guest programs and launch them with an explicit quantum as follows.
 
 ```sh
-mise run run -- app shell > reader.ff
-mise run run -- app tools > service.ff
-mise run run -- os 12000 --quantum 16 --input ps reader.ff service.ff
+firefly guest shell > reader.ff
+firefly guest tools > service.ff
+firefly os --cycles 12000 --quantum 16 --input ps reader.ff service.ff
 ```
 
 The shell uses logical words 432–495 for its line and leaves 16 words at the top of its page for the stack. The service task uses words 432–495 for command arguments and file data, with a private stack above that. Neither can address the other's memory.
@@ -40,10 +40,10 @@ The shell uses logical words 432–495 for its line and leaves 16 words at the t
 ## Working with files
 
 ```sh
-mise run run -- disk new notes.img
-mise run run -- shell --disk notes.img 'put note first light' 'put count 42' ls
-mise run run -- shell --ro notes.img 'cat note' 'rm count'
-mise run run -- shell --disk notes.img 'rm count' ls
+firefly disk new notes.img
+firefly shell --disk notes.img 'put note first light' 'put count 42' ls
+firefly shell --ro notes.img 'cat note' 'rm count'
+firefly shell --disk notes.img 'rm count' ls
 ```
 
 The first session lists `note 11` and `count 2`. The second prints `first light` followed by `read only`. The third removes `count`. Without a path, any files last for the current session only. [Disk images](storage.md) describes writeback and recovery.
@@ -55,11 +55,11 @@ A request starts with a command number. For `put`, `cat`, `rm` and `run`, PID 1 
 ## Launching applications
 
 ```sh
-mise run run -- disk new apps.img
-mise run run -- disk install apps.img meter examples/os/signal.ff
-mise run run -- disk install apps.img duet examples/os/duet.ff
-mise run run -- disk install apps.img bounds examples/os/bounds.ff
-mise run run -- shell --ro apps.img 'run meter' 'run bounds' 'run duet' ps
+firefly disk new apps.img
+firefly disk install apps.img meter examples/os/signal.ff
+firefly disk install apps.img duet examples/os/duet.ff
+firefly disk install apps.img bounds examples/os/bounds.ff
+firefly shell --ro apps.img 'run meter' 'run bounds' 'run duet' ps
 ```
 
 The display program prints `ready` and scans a bitmap. The bounds test attempts to store beyond its private page, so the shell reports `fault 5`. The duet starts another child in the fourth window and prints `=*`. After the parent collects the children, `ps` shows the two original shell tasks.

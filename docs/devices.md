@@ -14,7 +14,7 @@ Firefly routes loads and stores above RAM to individual devices. Instruction fet
 Each direction holds 4,096 bytes. The CLI preloads a UTF-8 argument and prints transmitted bytes before the final CPU state. Only printable ASCII and line feed are displayed directly. Other bytes are shown as `\xNN`. A full transmit buffer faults on further writes. Library callers can use `feed` and `drain` between time slices to supply more input and recover the exact output bytes.
 
 ```sh
-mise run run -- run examples/upper.ff 250 'Hello, world!'
+firefly run examples/upper.ff --cycles 250 --input 'Hello, world!'
 ```
 
 The [uppercase loop](../examples/upper.ff) polls the receiver and transforms ASCII letters with unsigned comparisons. Transmission takes effect immediately on each successful store. There is no host terminal, baud-rate delay or automatic echo.
@@ -37,7 +37,7 @@ A cycle can retire an instruction, enter an interrupt or pass in a wait state. T
 Use `ei` and `di` to enable and disable delivery. The CPU boots masked. The `wait` instruction advances the PC and then sleeps until interrupt entry, so it faults if interrupts are masked. The handler shares all general registers with interrupted code. Save any scratch registers you want to preserve. Acknowledge before `iret` or the timer can fire again immediately. Return restores the saved PC and flags and enables interrupts. Nested enable and return outside an interrupt are faults.
 
 ```sh
-mise run run -- run examples/metronome.ff 100
+firefly run examples/metronome.ff --cycles 100
 ```
 
 The [metronome](../examples/metronome.ff) waits for four interrupts, printing a period on each beat. Its 12-cycle interval leaves enough time to return from the handler and test the loop counter.
@@ -58,27 +58,27 @@ Readback counters expose their low 16 bits. A row mask with multiple bits or bit
 A row is driven from the start of the selecting store cycle to the start of the next row change. Blanking stops illumination. Changing the shift register alone does not affect output. Changing latched data while enabled, or switching directly between active rows, counts as an unsafe edge. The simulator measures the driven values exactly, without trying to estimate analog ghosting.
 
 ```sh
-mise run run -- panel examples/lantern.ff 250
-mise run run -- panel examples/embers.ff 400
+firefly run examples/lantern.ff --cycles 250
+firefly run examples/embers.ff --cycles 400
 ```
 
 The [lantern](../examples/lantern.ff) uses an interrupt every 20 cycles. It blanks the previous row, acknowledges, fetches and latches new data, then selects the next row. Each row is active for 13 cycles. A ninth interrupt blanks the last row and captures the image.
 
 The [embers](../examples/embers.ff) example uses bit planes. Each pass selects every row for four cycles. The low plane runs once and the high plane twice, so individual LEDs are on for 0, 4, 8 or 12 cycles. Vary either plane to change brightness.
 
-The `panel` command displays the last capture or, before the first capture, the current exposure. The brightest character represents the longest row dwell. All rows use that same scale to reveal uneven timing. The header reports the frame number, total interval including blank cycles, unsafe edges in the interval and dwell for each row. The library stores exact pixel on-times in `Frame.energy`, in row-major order. Capturing starts a fresh interval and keeps just the previous frame.
+`run` prints the last capture. The debugger's `panel` command shows the current exposure until there is one. The brightest character represents the longest row dwell. All rows use that same scale to reveal uneven timing. The header reports the frame number, total interval including blank cycles, unsafe edges in the interval and dwell for each row. The library stores exact pixel on-times in `Frame.energy`, in row-major order. Capturing starts a fresh interval and keeps just the previous frame.
 
 ## Logic analyzer
 
 ```sh
-mise run run -- wave examples/rule30.ff 500 > rule30.vcd
+firefly wave examples/rule30.ff --cycles 500 > rule30.vcd
 ```
 
 Open the file in a Value Change Dump viewer or inspect it as text. The command accepts 1–4096 cycles, writes VCD to standard output and reports the final state on standard error. Each nominal nanosecond represents one simulated cycle. Timestamp zero holds initial values. Changes appear immediately after each step with a closing timestamp one tick after the final step. The difference between row selection and blanking timestamps gives dwell in cycles.
 
 The ten signals cover the active row, shift byte, latch byte, captured frame count, timer pending, interrupt handler active, CPU waiting, consumed input count, output count and most recent output byte. The counters distinguish consecutive writes of identical bytes.
 
-[Rule 30](../examples/rule30.ff) starts with one lit cell on a circular row. Each cell's next value is its left neighbor XOR the OR of itself and its right neighbor. Duplicating the byte in both halves of a word makes a 16-bit rotate act as two circular 8-bit shifts. The guest computes the next generation while the current row is lit. The VCD preserves all 24 generations across three frames. The independent Python check in `tests/hardware.py` reconstructs them from row and column transitions and compares them with a truth table.
+[Rule 30](../examples/rule30.ff) starts with one lit cell on a circular row. Each cell's next value is its left neighbor XOR the OR of itself and its right neighbor. Duplicating the byte in both halves of a word makes a 16-bit rotate act as two circular 8-bit shifts. The guest computes the next generation while the current row is lit. The VCD preserves all 24 generations across three frames. A test in `cli/examples_tests.blood` computes them separately and compares every frame.
 
 ## Sector controller
 
@@ -96,7 +96,7 @@ The block device has 16 sectors of 64 words each, for 2,048 bytes of media. It t
 Invalid sector numbers and commands fault. A write command against protected media or a controller write during a transfer also faults. The CPU never fetches code from the staging buffer. User tasks must use kernel services.
 
 ```sh
-mise run run -- debug examples/sector.ff 'watch 0xff31' go drive go drive 'block 15' clear go uart
+firefly debug examples/sector.ff 'watch 0xff31' go drive go drive 'block 15' clear go uart
 ```
 
 [The sector test](../examples/sector.ff) writes a string to sector 15, clears its first staged word, reads the sector and transmits the recovered data. Watch the command register to distinguish submission from completion. The debugger's `drive` command reports controller status and `block N` dumps a sector without starting a transfer.

@@ -1,11 +1,11 @@
 # Debugger
 
 ```sh
-mise run run -- debug examples/sort.ff 'break shift' go 'watch data+1' go regs 'mem data 8'
-mise run run -- debug examples/metronome.ff 'break beat' go mark 'trace 5' uart restore go uart
+firefly debug examples/sort.ff 'break shift' go 'watch data+1' go regs 'mem data 8'
+firefly debug examples/metronome.ff 'break beat' go mark 'trace 5' uart restore go uart
 ```
 
-Each quoted argument is one debugger command. Without commands the debugger prints the initial location. The insertion sort first stops before comparing the insertion pointer. The watch then catches the old first element being copied over the second, before the pointer moves left. In the timer example the checkpoint lets you replay the first interrupt.
+Each quoted argument is one debugger command. Without commands the debugger reads them from standard input. The insertion sort first stops before comparing the insertion pointer. The watch then catches the old first element being copied over the second, before the pointer moves left. In the timer example the checkpoint lets you replay the first interrupt.
 
 | Command | Effect |
 | --- | --- |
@@ -37,16 +37,16 @@ Use decimal or 0x-prefixed addresses, labels or simple expressions such as `data
 
 The session keeps one breakpoint and one watch. Setting another of the same kind replaces it. Continuing from a breakpoint allows the stopped instruction to execute once. The plain `watch ADDRESS` form compares values, so writing an unchanged word does not stop execution. Restoring recovers RAM, CPU state, serial queues, timer, display and complete disk state, while retaining the current breakpoint and watch settings.
 
-Each invocation accepts up to 64 command arguments and 100000 steps total, including replays. A guest fault returns status 1 if the session ends on it. A deliberate pause or budget boundary in the debugger is a successful inspection.
+Each invocation runs at most 100000 steps in total, including replays. A guest fault returns status 1 if the session ends on it. A deliberate pause or budget boundary in the debugger is a successful inspection.
 
 ## Reverse execution
 
 Start recording before the part you want to examine. A reverse stop restores the entire machine to the start of the selected cycle. In this example the first word of the sort table still holds `000a` when `last write` stops. One step later it holds `ff91`.
 
 ```sh
-mise run run -- debug examples/sort.ff record 'go 120' history 'last write data' 'mem data 2' step 'mem data 2' 'past 3'
-mise run run -- debug-os examples/os/bounds.ff -- record go 'last fault 5' 'regs 1'
-mise run run -- debug-os --input abc examples/wick/stream.wick examples/wick/meter.wick -- record 'break 2:@15' go 'previous 2' 'previous 2' 'locals 2'
+firefly debug examples/sort.ff record 'go 120' history 'last write data' 'mem data 2' step 'mem data 2' 'past 3'
+firefly debug-os examples/os/bounds.ff -- record go 'last fault 5' 'regs 1'
+firefly debug-os --input abc examples/wick/stream.wick examples/wick/meter.wick -- record 'break 2:@15' go 'previous 2' 'previous 2' 'locals 2'
 ```
 
 | Command | Effect |
@@ -71,9 +71,9 @@ A forward watch reports the result of a transfer. A reverse search reports the r
 While a task is executing a Wick line, `previous PID` skips the rest of that visit, then finds the earliest retained instruction of the preceding visit. A backward jump begins a new visit even within one line. The search follows calls and skips compiler setup, teardown, runtime helpers and other tasks. If the task is suspended, the search starts with its most recent executed line. A PID address belongs to the current process instance. To reenter a collected application, use `last file` with [registered symbols](debug.md#following-an-installed-program).
 
 ```sh
-mise run run -- disk new reverse.img
-mise run run -- disk install reverse.img bands examples/wick/bands.wick
-mise run run -- debug-shell --disk reverse.img --signal 128:0,1023 --symbols bands examples/wick/bands.wick 'feed run bands 32' record 'go 30000' history modules 'last file bands @33' 'buffer 3:record' 'previous 3' 'locals 3' 'last write 0xff31' drive step drive 'go 10' drive 'back 8' drive
+firefly disk new reverse.img
+firefly disk install reverse.img bands examples/wick/bands.wick
+firefly debug-shell --disk reverse.img --signal 128:0,1023 --symbols bands examples/wick/bands.wick 'feed run bands 32' record 'go 30000' history modules 'last file bands @33' 'buffer 3:record' 'previous 3' 'locals 3' 'last write 0xff31' drive step drive 'go 10' drive 'back 8' drive
 ```
 
 Here the program has finished, its page has been collected and the shell has stopped. The file lookup brings back the process just before the display call. The preceding line shows the saved record length. Searching for the final command to the disk controller and stepping forward shows a write with three cycles remaining. After ten more cycles that transfer has committed. Going back eight leaves one cycle on the controller. All writes stay in the debugger's copy of the drive.
@@ -86,21 +86,21 @@ Restoring a manual mark starts fresh history at that snapshot if recording is ac
 
 ## Live sessions
 
-Append `-i` to a bare, OS or shell debug command. The debugger runs any earlier command arguments and continues from that exact machine state. A terminal shows a `debug>` prompt. A pipe receives only command output. Use `help` for the command list and `quit` or end of input to stop.
+Leave out the commands of a bare, OS or shell debug session to type them, or add `-i` to go on after those given. With `debug-os`, put `-i` before the double dash. The debugger runs any earlier command arguments and continues from that exact machine state. A terminal shows a `debug>` prompt. A pipe receives only command output. Use `help` for the command list and `quit` or end of input to stop.
 
 ```sh
-mise run run -- debug examples/sort.ff 'break shift' go -i
-mise run run -- debug-shell attach -i
+firefly debug examples/sort.ff 'break shift' go -i
+firefly debug-shell attach -i
 ```
 
 `attach` makes a read from an empty serial queue stall until you provide more input. At the second prompt, try `go`, `line sum 2 3`, `go` and `uart`. The guest waits for another command after printing 5. Use `eof` and `go` to let the shell finish. Guest input goes through `feed TEXT` or `line TEXT`. The debugger does not automatically forward its own command stream.
 
-Input accepts LF, CR or CRLF and a final line without a terminator. Up to 256 additional commands can be read, with a 1024-byte line limit and 64 KiB total. Errors print on standard error. The session continues after malformed input or a command error. A pipe with any such error ends with status 2. Run `vcd` or `pbm` as the final command argument in a separate scripted invocation to keep the export stream clean.
+Input accepts LF or CRLF and a final line without a terminator, with at most 1024 bytes per line. Errors print on standard error. The session continues after malformed input or a command error. A pipe with any such error ends with status 2. Run `vcd` or `pbm` as the final command argument in a separate scripted invocation to keep the export stream clean.
 
 ## Following Wick source
 
 ```sh
-mise run run -- debug-os --input abc examples/wick/stream.wick examples/wick/meter.wick -- 'break 2:@15' go clear mark 'into 2' 'stack 2' 'locals 2 1' 'finish 2' restore 'next 2' 'source 2'
+firefly debug-os --input abc examples/wick/stream.wick examples/wick/meter.wick -- 'break 2:@15' go clear mark 'into 2' 'stack 2' 'locals 2 1' 'finish 2' restore 'next 2' 'source 2'
 ```
 
 This stops at the first call of `decimal`. After entering the function you can inspect its caller and step out. Replaying with `next` steps over the same call.
@@ -126,14 +126,14 @@ Typed symbols come from boot-time Wick tasks or verified Wick source registered 
 Use `buffer 1:readings[2] 3` to see the three words beginning at index two. Columns show the index, hexadecimal and decimal representations and the printable ASCII character, using a dot for other values. `mem` and `watch` also accept checked indexed addresses. A request using brackets must fit in the declared buffer. A plain assembly address or expression is checked against the whole task window.
 
 ```sh
-mise run run -- debug-os --signal 128:0,1023 examples/wick/scope.wick -- 'break 1:@9' go 'buffers 1' 'buffer 1:readings[2] 3'
+firefly debug-os --signal 128:0,1023 examples/wick/scope.wick -- 'break 1:@9' go 'buffers 1' 'buffer 1:readings[2] 3'
 ```
 
 ## Debugging the operating system
 
 ```sh
-mise run run -- debug-os --quantum 3 examples/os/count.ff examples/os/bounds.ff -- 'catch fault' go 'regs 2' tasks clear go tasks
-mise run run -- debug-shell 'line sum 2 3' 'break 1:sum' go regs tasks clear 'catch call' go 'regs 1'
+firefly debug-os --quantum 3 examples/os/count.ff examples/os/bounds.ff -- 'catch fault' go 'regs 2' tasks clear go tasks
+firefly debug-shell 'line sum 2 3' 'break 1:sum' go regs tasks clear 'catch call' go 'regs 1'
 ```
 
 For `debug-os`, put the files before a standalone `--` and the debugger commands after it. Use the same `--input` and `--quantum` options as `os`. Both debugging modes accept [disk options](storage.md#keeping-a-volume-across-boots) and never write back to the host image. The `debug-shell` form boots the two built-in user programs with an empty serial queue. Supply input before execution with `line TEXT`, which appends a newline, or `feed TEXT`.
@@ -151,9 +151,9 @@ A child [spawned from memory](kernel.md#starting-and-joining-tasks) has no sourc
 ## Following an installed program
 
 ```sh
-mise run run -- disk new samples.img
-mise run run -- disk install samples.img settle examples/wick/settle.wick
-mise run run -- debug-shell --disk samples.img --symbols settle examples/wick/settle.wick 'feed run settle 732' 'break-file settle @67' 'go 40000' modules 'stack 3' 'locals 3 1' 'buffer 3:readings'
+firefly disk new samples.img
+firefly disk install samples.img settle examples/wick/settle.wick
+firefly debug-shell --disk samples.img --symbols settle examples/wick/settle.wick 'feed run settle 732' 'break-file settle @67' 'go 40000' modules 'stack 3' 'locals 3 1' 'buffer 3:readings'
 ```
 
 The [calibration program](lab.md#find-an-operating-point) has stopped inside `average`. The top frame accumulates samples. In its caller, the target is 732 and the first trial duty is 32. To watch the first computed mean appear in the trial log, repeat the session with `-i` appended. Type `clear`, then `watch write 3:curve[4]` and `go`.
@@ -165,7 +165,7 @@ Supply one `--symbols NAME FILE` option per installed application before the com
 ## Following a file update
 
 ```sh
-mise run run -- debug-os examples/os/boots.ff -- 'catch call 16' go 'watch write 0xff31' go drive go drive clear go uart
+firefly debug-os examples/os/boots.ff -- 'catch call 16' go 'watch write 0xff31' go drive go drive clear go uart
 ```
 
 The first stop follows the guest file write request. Each of the next two stops catches the command store, once for the new data and once for the new directory. At both stops three cycles of the controller transfer remain. Use `catch call N` to select service 0–255 or `catch fault N` for one [fault code](isa.md#protected-execution) in 1–5.
@@ -175,8 +175,8 @@ The access forms of `watch` report the value actually transferred and the PC of 
 ## Capturing a waveform after a trigger
 
 ```sh
-mise run run -- debug-os examples/os/boots.ff -- 'catch call 16' go 'vcd 2000' > write.vcd
-mise run run -- debug examples/metronome.ff 'break beat' go 'vcd 32' > handler.vcd
+firefly debug-os examples/os/boots.ff -- 'catch call 16' go 'vcd 2000' > write.vcd
+firefly debug examples/metronome.ff 'break beat' go 'vcd 32' > handler.vcd
 ```
 
 As the last command, `vcd N` sends the preceding debugger output and final state to standard error. Standard output contains only a Value Change Dump. The capture advances from the current state for up to 4096 cycles or until the machine stops. It ignores breakpoints, watches and catch conditions during the interval. The requested interval must fit in the remaining debugger budget.
@@ -202,9 +202,9 @@ In the first capture, look for a write of 2 to ff31. The controller's remaining 
 ## Accounting for execution time
 
 ```sh
-mise run run -- debug examples/metronome.ff 'profile 100'
-mise run run -- debug-os --quantum 3 examples/os/duet.ff -- 'profile 6000' tasks uart
-mise run run -- debug-os examples/os/boots.ff -- 'catch call 16' go mark 'profile 2000' restore 'vcd 2000' > write.vcd
+firefly debug examples/metronome.ff 'profile 100'
+firefly debug-os --quantum 3 examples/os/duet.ff -- 'profile 6000' tasks uart
+firefly debug-os examples/os/boots.ff -- 'catch call 16' go mark 'profile 2000' restore 'vcd 2000' > write.vcd
 ```
 
 `profile N` advances up to N cycles from the current state, ignoring breakpoints and watches during that interval. It stops early when the board stops. The requested interval must fit in the remaining debugger budget. The last example profiles a guest file write and then replays the same interval for waveform export.

@@ -5,10 +5,10 @@ Wick compiles a typed source file into a Firefly task. The result runs on the [g
 ## Follow two processes
 
 ```sh
-mise run run -- os 20000 --input 'one two three' examples/wick/stream.wick examples/wick/meter.wick
-mise run run -- check examples/wick/meter.wick
-mise run run -- compile examples/wick/meter.wick > meter.ff
-mise run run -- os 20000 --input 'one two three' examples/wick/stream.wick meter.ff
+firefly os --cycles 20000 --input 'one two three' examples/wick/stream.wick examples/wick/meter.wick
+firefly check examples/wick/meter.wick
+firefly compile examples/wick/meter.wick > meter.ff
+firefly os --cycles 20000 --input 'one two three' examples/wick/stream.wick meter.ff
 ```
 
 [Stream](../examples/wick/stream.wick) sends bytes to PID 2 and closes the stream with a word of 65535. It yields and retries on a full mailbox. [Meter](../examples/wick/meter.wick) prints newline, word and byte counts. Both commands print `0 3 13` and both tasks return 13. Meter recognizes ASCII space and byte values 9 through 13 as separators. A non-ASCII input character may contribute several UTF-8 bytes.
@@ -18,15 +18,15 @@ mise run run -- os 20000 --input 'one two three' examples/wick/stream.wick meter
 ## Install a process inspector
 
 ```sh
-mise run run -- disk new tools.img
-mise run run -- disk install tools.img slots examples/wick/slots.wick
-mise run run -- shell --ro tools.img 'run slots'
+firefly disk new tools.img
+firefly disk install tools.img slots examples/wick/slots.wick
+firefly shell --ro tools.img 'run slots'
 ```
 
 [Slots](../examples/wick/slots.wick) queries PIDs 1 through 4 at runtime. Expect `slots 471.` when launched from the shell. The shell is receiving (4), its service is joining (7), the inspector itself is ready (1), and the last slot is unused. Compare a boot with only the inspector.
 
 ```sh
-mise run run -- os 3000 examples/wick/slots.wick
+firefly os --cycles 3000 examples/wick/slots.wick
 ```
 
 ## Write a task
@@ -165,8 +165,8 @@ The compiler selects the extended read and write calls for buffers above 64 word
 ## Inspect the compiler output
 
 ```sh
-mise run run -- list examples/wick/slots.wick
-mise run run -- debug-os --input abc examples/wick/stream.wick examples/wick/meter.wick -- 'break 2:decimal' go 'regs 2' clear go uart
+firefly list examples/wick/slots.wick
+firefly debug-os --input abc examples/wick/stream.wick examples/wick/meter.wick -- 'break 2:decimal' go 'regs 2' clear go uart
 ```
 
 The [debugger](debug.md#following-wick-source) stops in PID 2 at the start of `decimal`. To inspect caller locals, use `stack 2` and `locals 2 1`. Append `-i` to enter the debugger at the end of a command list. Listings and debug positions show original source lines. Shared runtime instructions are marked `[runtime]` in listings. Assembly exported by `compile` retains function names. Reassembling the text assigns assembly line numbers.

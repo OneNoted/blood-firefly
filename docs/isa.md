@@ -78,7 +78,7 @@ Every trap writes back the user bank and restores the suspended supervisor immed
 
 A timer or fault trap takes one cycle and retires no user instruction. Timer delivery in user mode is automatic, regardless of the supervisor mask. Only the supervisor can halt, mask interrupts, sleep, return from interrupts or enter user mode. Only a user can issue `svc`. Invalid supervisor operations stop the machine.
 
-[The monitor example](../examples/monitor.ff) launches the same user context twice, prints a byte on each trap and halts. Run it with `mise run run -- run examples/monitor.ff`.
+[The monitor example](../examples/monitor.ff) launches the same user context twice, prints a byte on each trap and halts. Run it with `firefly run examples/monitor.ff`.
 
 ## Text data
 

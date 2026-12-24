@@ -3,9 +3,9 @@
 [Edit](../examples/wick/edit.wick) is a small line editor. Install it once, then start a shell.
 
 ```sh
-mise run run -- disk new log.img
-mise run run -- disk install log.img edit examples/wick/edit.wick
-mise run run -- shell --disk log.img
+firefly disk new log.img
+firefly disk install log.img edit examples/wick/edit.wick
+firefly shell --disk log.img
 ```
 
 At `firefly>` type `run edit`. At `pid 3>` type a file name, for example `log`. Use one through six visible ASCII characters with no spaces. A missing file opens as an empty document. Type `+At anchor`, `+Fog`, `t`, `n`, `+Low tide`, `p` and `x` on separate lines. The inserted line should appear between the first two. The shell resumes after `x`. Use `exit` to finish the session and publish the disk image.
@@ -27,8 +27,8 @@ The cursor starts at the end. Use `t` after `p` to return to the first line. An 
 Try the same operations as a single script, then [export](storage.md#moving-files) the result. The final `x` may end with EOF. The name and every insertion need a line terminator.
 
 ```sh
-mise run run -- shell --disk log.img 'run edit' diary '+At anchor' '+Fog' t n '+Low tide' p x
-mise run run -- disk export log.img diary diary.txt
+firefly shell --disk log.img 'run edit' diary '+At anchor' '+Fog' t n '+Low tide' p x
+firefly disk export log.img diary diary.txt
 ```
 
 ## How it fits

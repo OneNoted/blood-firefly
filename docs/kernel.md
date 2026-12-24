@@ -1,8 +1,8 @@
 # The guest kernel
 
 ```sh
-mise run run -- os 2000 --quantum 8 --input Hello examples/os/count.ff examples/os/echo.ff
-mise run run -- kernel
+firefly os --cycles 2000 --quantum 8 --input Hello examples/os/count.ff examples/os/echo.ff
+firefly guest kernel
 ```
 
 The first command launches two guests on one CPU. The counter computes for several quanta before printing its PID while the other task echoes input. The output is `Hel1lo`. The table that follows shows user instruction counts, completed dispatches and timer preemptions. The second command prints the assembly source of the supervisor that runs this experiment.
@@ -55,7 +55,7 @@ Each task owns a FIFO of four two-word messages in supervisor memory. The kernel
 State values are 1 for ready, 2 for exited, 3 for faulted and 4 for waiting on a receive. Sending to a waiting task writes the payload and sender directly into its saved registers, then makes the task ready. A full queue leaves all existing messages intact. Senders can retry on their next turn. Receiving from an empty queue with no runnable task or pending deadline produces a deadlock report and CLI status 4.
 
 ```sh
-mise run run -- os 5000 --input Firefly examples/os/source.ff examples/os/hex.ff
+firefly os --cycles 5000 --input Firefly examples/os/source.ff examples/os/hex.ff
 ```
 
 [The reader](../examples/os/source.ff) sends each input byte, including the end marker ffff, to PID 2. [The formatter](../examples/os/hex.ff) blocks for input, emits two hexadecimal digits for each byte and exits with the count. The expected output is `46697265666C79`. Run the formatter alone to inspect a blocked task.
@@ -69,8 +69,8 @@ Deadlines use a pair of words, including the high cycle counter at ff17. The gue
 If every live task is blocked and at least one deadline exists, the scheduler uses the shortest remaining interval it observed to arm the timer and executes `wait`. For intervals shorter than four cycles it immediately rescans. An interrupt handler stops the timer and returns control to the scheduler.
 
 ```sh
-mise run run -- os 1800 examples/os/alarm.ff examples/os/wait.ff
-mise run run -- os 1200 examples/os/wait.ff
+firefly os --cycles 1800 examples/os/alarm.ff examples/os/wait.ff
+firefly os --cycles 1200 examples/os/wait.ff
 ```
 
 With a sender the receiver prints `!`. Alone it times out and prints `?`.
@@ -78,13 +78,13 @@ With a sender the receiver prints `!`. Alone it times out and prints `?`.
 ## Portable boot images
 
 ```sh
-mise run run -- pack --quantum 7 examples/os/source.ff examples/os/hex.ff > boot.hex
-mise run run -- load boot.hex 10000 Firefly
+firefly pack --quantum 7 examples/os/source.ff examples/os/hex.ff > boot.hex
+firefly run boot.hex --cycles 10000 --input Firefly
 ```
 
-`pack` writes all 4,096 words of initial RAM in address order, 16 per line. The first words are the instructions printed by `kernel` after assembly. Task records are still zero. The loaded machine initializes them during boot. The input string, device state and CPU registers are outside the file. A boot image restarts a system from PC zero.
+`pack` writes all 4,096 words of initial RAM in address order, 16 per line. The first words are the instructions printed by `guest kernel` after assembly. Task records are still zero. The loaded machine initializes them during boot. The input string, device state and CPU registers are outside the file. A boot image restarts a system from PC zero.
 
-`load` also accepts the space-separated output of `asm`. Each word has one to four hexadecimal digits. Separate words with spaces, tabs or line breaks. A short image is zero-filled. Files are limited to 64 KiB. The loader treats every image as a bare machine and reports the processor's exit status. Use `os` to see per-task results and detect guest deadlock as a separate status.
+`run` takes any file whose name ends in `.hex` as an image, also the space-separated output of `asm`. Each word has one to four hexadecimal digits. Separate words with spaces, tabs or line breaks. A short image is zero-filled. Files are limited to 64 KiB. It treats every image as a bare machine and reports the processor's exit status. Use `os` to see per-task results and detect guest deadlock as a separate status.
 
 ## Bulk device calls
 
@@ -93,7 +93,7 @@ mise run run -- load boot.hex 10000 Firefly
 `svc 13` scans eight consecutive row patterns starting at r0 and captures the resulting display. It returns zero or ffff. The driver blanks before switching rows and holds each row for four cycles. Both calls run in the supervisor with interrupts masked. This simplifies atomic writes but a long transfer can delay other tasks. The longest possible transfer is one 512-word page.
 
 ```sh
-mise run run -- os 500 examples/os/signal.ff
+firefly os --cycles 500 examples/os/signal.ff
 ```
 
 [The signal task](../examples/os/signal.ff) sends a line and displays a strength meter without accessing any device register directly.
@@ -114,7 +114,7 @@ The driver checks the entire span and all words first. An invalid request return
 
 ## File services
 
-A fresh boot includes a formatted, volatile [volume](storage.md). The first valid file request loads both catalog sectors through the [disk controller](devices.md#sector-controller). The guest chooses the newer generation, validates names and lengths and caches the chosen catalog in supervisor RAM. Later calls share the cache. To see the seven-slot scan on an empty volume, run `mise run run -- os 5000 examples/os/directory.ff`.
+A fresh boot includes a formatted, volatile [volume](storage.md). The first valid file request loads both catalog sectors through the [disk controller](devices.md#sector-controller). The guest chooses the newer generation, validates names and lengths and caches the chosen catalog in supervisor RAM. Later calls share the cache. To see the seven-slot scan on an empty volume, run `firefly os --cycles 5000 examples/os/directory.ff`.
 
 | Call | Inputs | Success in r0 |
 | --- | --- | --- |
@@ -137,7 +137,7 @@ Writing replaces a whole file. Creation takes the lowest free slot. A replacemen
 Each call runs to completion in the supervisor. There is no implicit lock across multiple calls. Two tasks performing a read followed by a write can observe the same initial value. Use IPC to assign a single task responsibility for updating shared application state.
 
 ```sh
-mise run run -- debug-os examples/os/boots.ff -- 'watch 0xff36' go drive go drive go tasks uart
+firefly debug-os examples/os/boots.ff -- 'watch 0xff36' go drive go drive go tasks uart
 ```
 
 [The counter](../examples/os/boots.ff) reads a single word, adds one, writes the updated value and prints four hexadecimal digits. The first watch stop shows a completed data write to sector 2. At the second stop the directory write to sector 1 has made this value visible on a new boot.
@@ -145,8 +145,8 @@ mise run run -- debug-os examples/os/boots.ff -- 'watch 0xff36' go drive go driv
 ## Starting and joining tasks
 
 ```sh
-mise run run -- os 8000 examples/os/duet.ff
-mise run run -- debug-os examples/os/duet.ff -- 'catch call' go go clear 'break 2:4' go tasks 'regs 2' clear go uart
+firefly os --cycles 8000 examples/os/duet.ff
+firefly debug-os examples/os/duet.ff -- 'catch call' go go clear 'break 2:4' go tasks 'regs 2' clear go uart
 ```
 
 [The duet](../examples/os/duet.ff) starts a child with the number 21. The child prints `=` and exits with twice its argument. Its parent collects 42 and prints that value as an ASCII character. The combined output is `=*`. The debugger stops after the child has printed, while its parent is blocked in a join.
