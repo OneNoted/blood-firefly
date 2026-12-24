@@ -1,0 +1,201 @@
+.equ WAITING, 0xff00
+.equ SERIAL, 0xff01
+.equ CLOCK, 0xff14
+.equ ROW, 0xff20
+.equ SHIFT, 0xff21
+.equ LATCH, 0xff22
+.equ FRAME, 0xff23
+.equ FRAMES_PER_MOVE, 10
+
+new_game:
+    li r1, board
+    li r2, 8
+    li r0, 0
+wipe:
+    st r0, r1, 0
+    addi r1, 1
+    addi r2, -1
+    bne wipe
+    sta r0, first
+    sta r0, last
+    li r0, 1
+    sta r0, heading
+    li r0, 0x30
+    sta r0, head
+    sta r0, trail
+    call find_cell
+    st r2, r1, 0
+    li r0, 0x35
+    sta r0, food
+    li r0, 2
+    sta r0, growth
+
+move:
+    call read_key
+    lda r0, growth
+    addi r0, -1
+    bmi follow
+    sta r0, growth
+    bra step
+follow:
+    call drop_tail
+step:
+    lda r0, head
+    lda r1, heading
+    add r0, r1
+    andi r0, 0x77
+    sta r0, head
+    call find_cell
+    ld r3, r1, 0
+    mov r4, r3
+    and r4, r2
+    bne lost
+    or r3, r2
+    st r3, r1, 0
+    lda r4, first
+    addi r4, 1
+    andi r4, 63
+    sta r4, first
+    addw r4, trail
+    st r0, r4, 0
+    lda r1, food
+    cmp r0, r1
+    bne wait
+    li r0, 42
+    sta r0, SERIAL
+    li r0, 1
+    sta r0, growth
+    call place_food
+wait:
+    li r5, FRAMES_PER_MOVE
+again:
+    call show
+    addi r5, -1
+    bne again
+    bra move
+
+lost:
+    li r0, 10
+    sta r0, SERIAL
+fade:
+    call drop_tail
+    call show
+    call show
+    lda r0, first
+    lda r1, last
+    cmp r0, r1
+    bne fade
+    jmp new_game
+
+read_key:
+    lda r0, WAITING
+    andi r0, 1
+    beq keep
+    lda r0, SERIAL
+    li r1, keys
+next_key:
+    ld r2, r1, 0
+    cmpi r2, 0
+    beq keep
+    addi r1, 2
+    cmp r2, r0
+    bne next_key
+    ld r2, r1, -1
+    lda r3, heading
+    add r3, r2
+    andi r3, 0x77
+    beq keep
+    sta r2, heading
+keep:
+    ret
+
+place_food:
+    push r7
+    lda r0, CLOCK
+try_cell:
+    ori r0, 0x88
+    addi r0, 1
+    andi r0, 0x77
+    call find_cell
+    ld r3, r1, 0
+    and r3, r2
+    bne try_cell
+    sta r0, food
+    pop r7
+    ret
+
+drop_tail:
+    push r7
+    lda r4, last
+    addw r4, trail
+    ld r0, r4, 0
+    call find_cell
+    ld r3, r1, 0
+    xor r3, r2
+    st r3, r1, 0
+    lda r4, last
+    addi r4, 1
+    andi r4, 63
+    sta r4, last
+    pop r7
+    ret
+
+find_cell:
+    mov r1, r0
+    shri r1, 4
+    addw r1, board
+    mov r3, r0
+    andi r3, 7
+    li r2, 0x80
+    shr r2, r3
+    ret
+
+show:
+    push r7
+    call toggle_food
+    call scan
+    call toggle_food
+    call scan
+    call scan
+    li r0, 1
+    sta r0, FRAME
+    pop r7
+    ret
+
+toggle_food:
+    push r7
+    lda r0, food
+    call find_cell
+    ld r3, r1, 0
+    xor r3, r2
+    st r3, r1, 0
+    pop r7
+    ret
+
+scan:
+    li r1, board
+    li r2, 1
+    li r4, 1
+row:
+    ld r0, r1, 0
+    sta r0, SHIFT
+    sta r4, LATCH
+    sta r2, ROW
+    addi r1, 1
+    shli r2, 1
+    li r0, 0
+    sta r0, ROW
+    cmpi r2, 256
+    bne row
+    ret
+
+keys:
+    .word 119, 0x70, 97, 0x07, 115, 0x10, 100, 0x01, 0
+first: .word 0
+last: .word 0
+heading: .word 0
+head: .word 0
+food: .word 0
+growth: .word 0
+board: .fill 8, 0
+trail: .fill 64, 0

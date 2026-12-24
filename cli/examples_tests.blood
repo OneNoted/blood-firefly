@@ -1,11 +1,11 @@
 namespace firefly
 
-priv const EXAMPLES: [str; 34] = [
+priv const EXAMPLES: [str; 36] = [
     "charge.ff", "divmod.ff", "embers.ff", "greeting.ff", "lantern.ff", "metronome.ff", "monitor.ff", "rule30.ff", "sector.ff"
-    "sort.ff", "spiral.ff", "upper.ff", "os/alarm.ff", "os/bars.ff", "os/boots.ff", "os/bounds.ff", "os/colony.ff", "os/count.ff"
+    "snake.ff", "sort.ff", "spiral.ff", "upper.ff", "os/alarm.ff", "os/bars.ff", "os/boots.ff", "os/bounds.ff", "os/colony.ff", "os/count.ff"
     "os/directory.ff", "os/duet.ff", "os/echo.ff", "os/hex.ff", "os/signal.ff", "os/source.ff", "os/wait.ff", "wick/bands.wick"
     "wick/edit.wick", "wick/life.wick", "wick/meter.wick", "wick/plot.wick", "wick/ripple.wick", "wick/scope.wick"
-    "wick/settle.wick", "wick/stream.wick",
+    "wick/settle.wick", "wick/stream.wick", "wick/wink.wick",
 ]
 
 priv fn example(name: str) -> asm.Image needs { std.sys.Fs } fails { Failure } { read_image("examples/$name")? }
@@ -129,6 +129,47 @@ test "rule 30 shows 24 generations in three frames" {
             while m.leds.frames < frame && m.step().is_some() {}
             assert m.leds.last.picture() == lit(rows) && m.leds.last.unsafe_edges == 0
         }
+    }
+}
+
+priv fn word_of(m: board.Machine, image: asm.Image, label: str) -> u16 fails { std.NotFound } {
+    m.ram.at(image.symbols.get(label)?.to_u16())
+}
+
+test "the snake example keeps body, lights and food together" {
+    provide { std.sys.SystemFs } {
+        let image = example("snake.ff")?
+        let next_move = image.symbols.get("move")?.to_u16()
+        let trail = image.symbols.get("trail")?.to_u16()
+        let board_rows = image.symbols.get("board")?.to_u16()
+        let longest: u16 = 0
+        for seed in 0u64..6 {
+            let m = board.Machine.boot(image.words())?
+            for turn in 0u64..20 {
+                feed(mut m, ["w", "a", "s", "d", ""][(turn * 7 + seed * turn + seed) % 5])?
+                while m.step().is_some() && m.cpu.pc != next_move {}
+                let (first, last) = (word_of(m, image, "first")?, word_of(m, image, "last")?)
+                let length = (first - last & 63) + 1
+                let rows = Vec.filled(8, 0u16)
+                for i in 0..length {
+                    let cell = m.ram.at(trail + (last + i & 63))
+                    rows[(cell >> 4).to_u64()] = rows[(cell >> 4).to_u64()] ^ 0x80 >> (cell & 7)
+                }
+                assert rows == m.ram.block(board_rows, 8)
+                let food = word_of(m, image, "food")?
+                assert rows[(food >> 4).to_u64()] & 0x80 >> (food & 7) == 0
+                longest = std.num.max(longest, length)
+            }
+        }
+        assert longest >= 4
+    }
+}
+
+test "the winking example greets and leaves its eyes open" {
+    provide { std.sys.SystemFs } {
+        let m = guests(["wick/wink.wick"], 32, "")?
+        assert m.serial.text() == "hello\n" && m.leds.frames >= 2
+        assert m.leds.last.picture().starts_with("  @@@@  \n @    @ \n")
     }
 }
 
