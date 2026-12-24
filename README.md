@@ -6,7 +6,7 @@ A 16-bit computer that exists only as software: a simulator with its own assembl
 
 [![The Firefly computer: a plotter has drawn a sailboat on a sheet of paper, below it a screen, a panel of lights, a map of all memory and a keyboard, beside it the source of the drawing program](site/computer.webp)](https://onenoted.github.io/blood-firefly/)
 
-On the page you draw on the paper with your pointer, and a program on the simulated processor steps two motors until the pen has copied you. Hold Rewind and the ink goes back into the pen. Snake, the Game of Life, a line editor and an empty program to start from are one click away, all with their source.
+On the page you draw on the paper with your pointer, and a program on the simulated processor steps two motors until the pen has copied you. Hold Rewind and the ink goes back into the pen. Snake, the Game of Life, a line editor and a small program to change are one click away, all with their source.
 
 ## What you can do
 

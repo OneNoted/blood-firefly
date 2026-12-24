@@ -14,6 +14,7 @@ const KERNEL_REGIONS = [["kernel", 0, 0x800], ["shell", 0x800, 0xa00], ["tools",
 
 const $ = (id) => document.getElementById(id);
 const isCalm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const isNarrow = matchMedia("(max-width: 759px)");
 const texts = new Map();
 let disk = DISKS.boat;
 let files = [];
@@ -22,6 +23,7 @@ let stops = new Map();
 let building = 0;
 let isVisible = true;
 let heard = "";
+let choice = 0;
 
 const [firefly] = await Promise.all([openFirefly(fetch("firefly.wasm")), read(DISKS.boat)]).catch((problem) => {
   $("state").textContent = "The computer did not load. Reload the page to try again.";
@@ -30,7 +32,11 @@ const [firefly] = await Promise.all([openFirefly(fetch("firefly.wasm")), read(DI
 const computer = new Computer(firefly);
 const lights = new Lights($("lights"));
 const memory = new Memory($("ram"), $("word"));
-const paper = new Paper($("paper"), (path) => computer.say(`put path ${path}`, "run plot"));
+const paper = new Paper($("paper"), (path) => {
+  const stroke = paper.pencil.at(-1);
+  ask(`put path ${path}`, "run plot");
+  if (!paper.pencil.length) paper.pencil = [stroke];
+});
 const listing = new Listing(
   { source: $("source"), paint: $("paint"), gutter: $("gutter"), scroller: $("scroller") },
   () => {
@@ -51,12 +57,25 @@ const registers = Array.from({ length: 8 }, (_, index) => {
 
 async function read({ files: wanted }) {
   await Promise.all(wanted.map(async ({ source }) => {
-    if (!texts.has(source)) texts.set(source, await (await fetch(source)).text());
+    if (texts.has(source)) return;
+    const answer = await fetch(source);
+    if (!answer.ok) throw new Error(`${source} did not load`);
+    texts.set(source, await answer.text());
   }));
 }
 
 async function insert(name) {
-  await read(DISKS[name]);
+  const turn = choice += 1;
+  try {
+    await read(DISKS[name]);
+  } catch {
+    if (turn === choice) {
+      $("built").textContent = "This disk did not load. Check your connection and choose it again.";
+      $("built").classList.add("wrong");
+    }
+    return false;
+  }
+  if (turn !== choice) return false;
   disk = DISKS[name];
   files = disk.files.map((file) => ({ ...file, text: texts.get(file.source) }));
   shown = 0;
@@ -71,6 +90,13 @@ async function insert(name) {
   keys.light(disk.files[0].bare ? ["w", "a", "s", "d", ...Object.values(STEER), ...Object.keys(STEER)] : []);
   boot(disk.script);
   open(0);
+  $("computer").classList.toggle("bare", computer.isBare);
+  return true;
+}
+
+function ask(...lines) {
+  if (computer.isOver) boot([]);
+  computer.say(...lines);
 }
 
 function boot(script) {
@@ -197,7 +223,7 @@ function state() {
   const { frame } = computer;
   if (computer.isRewinding) return computer.moments.length ? "Running backwards" : "That is where it began";
   if (frame.stop === "Crashed") return `Crashed: ${frame.report.split(" pc=")[0]}`;
-  if (frame.stop === "Halted") return "Halted";
+  if (frame.stop === "Halted") return "Halted. Press Again";
   if (computer.stoppedAt) return `Stopped at line ${computer.stoppedAt}`;
   if (!computer.isRunning) return "Paused";
   if (computer.isWaiting) return computer.script.length ? "Typing" : "Waiting for you to type";
@@ -277,15 +303,18 @@ function loop(now) {
 
 for (const button of document.querySelectorAll("button[data-disk]")) {
   button.addEventListener("click", async (event) => {
-    await insert(button.dataset.disk);
+    if (!await insert(button.dataset.disk)) return;
     if (event.detail) $("typed").focus({ preventScroll: true });
+    if (isNarrow.matches && button.dataset.disk !== "boat") {
+      $("machine").scrollIntoView({ behavior: isCalm ? "auto" : "smooth", block: "nearest" });
+    }
   });
 }
 for (const button of document.querySelectorAll("[data-type]")) {
   button.addEventListener("click", async () => {
-    if (button.dataset.on && disk !== DISKS[button.dataset.on]) await insert(button.dataset.on);
+    if (disk !== DISKS[button.dataset.on] && !await insert(button.dataset.on)) return;
     hush();
-    computer.say(...button.dataset.type.split("|"));
+    ask(...button.dataset.type.split("|"));
     $("computer").scrollIntoView({ behavior: isCalm ? "auto" : "smooth", block: "start" });
   });
 }

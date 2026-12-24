@@ -13,7 +13,7 @@ console.log(program.words, frame.stop, frame.registers[0]);
 
 It prints `5 Halted 42`.
 
-A machine is a `Uint8Array` of 5 to 10 KB that goes into every call and comes back changed. The library keeps nothing between calls. To go back in time, keep an earlier `machine.snapshot()`.
+A machine is a `Uint8Array` of 5 to 10 KB that goes into every call and comes back changed. The library keeps nothing between calls and refuses bytes that are no machine or a damaged one. To go back in time, keep an earlier `machine.snapshot()`.
 
 ## Start a machine
 

@@ -138,7 +138,7 @@ kbd, code { font: 0.95em var(--mono); }
 .cap.return, .cap.del, .cap.shift { background: var(--rose); box-shadow: inset 0 -4px 0 #c56f62; font-size: 0.875rem; }
 .cap.return { flex: 2 1 var(--gap); }
 .cap.space { flex: 7 1 calc(6 * var(--gap)); }
-.cap.wanted { background: var(--sheet); box-shadow: inset 0 -4px 0 #d9cdbb; }
+.cap.wanted { touch-action: none; background: var(--sheet); box-shadow: inset 0 -4px 0 #d9cdbb; }
 .cap:hover { filter: brightness(1.06); }
 .cap:active, .cap.pressed { translate: 0 2px; box-shadow: none; }
 
@@ -251,6 +251,7 @@ footer { margin-top: 72px; padding-block: 24px 40px; }
   .machine { gap: 12px 14px; padding: 24px 18px 22px; border-radius: 14px 14px 34px 34px; justify-content: center;
     grid-template: "screen screen" 118px "lights ram" 132px "registers registers" auto "keys keys" auto "deck deck" auto / 132px minmax(0, 1fr); }
   .machine::before { border-radius: 8px 8px 28px 28px; }
+  .bare .machine { grid-template-rows: 44px 132px; }
   .lights { width: 132px; height: 132px; margin: 0; }
   .ram { margin: 0; }
   .ram canvas { width: 108px; height: 108px; }
@@ -270,5 +271,9 @@ footer { margin-top: 72px; padding-block: 24px 40px; }
 @media (max-width: 420px) {
   .top nav a:nth-child(3) { display: none; }
   .cap { font-size: 1rem; }
-  .cap.del, .cap.shift { font-size: 0.75rem; }
+  .disks { gap: 4px; }
+  .disks button { padding-inline: 5px; font-size: 0.9375rem; }
+  .cap.del, .cap.shift { font-size: 0.6875rem; letter-spacing: -0.02em; }
+  .ram ul { left: 111px; font-size: 0.8125rem; }
+  .ram li { padding-left: 4px; }
 }

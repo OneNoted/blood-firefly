@@ -29,13 +29,18 @@ export class Keys {
       onKey(this.isShifted && key.length === 1 ? key.toUpperCase() : key);
       this.shift(false);
     };
+    let isPressed = false;
     cap.addEventListener("pointerdown", (event) => {
+      isPressed = event.pointerType !== "touch" || cap.classList.contains("wanted");
+      if (!isPressed) return;
       event.preventDefault();
       cap.releasePointerCapture?.(event.pointerId);
       press();
     });
+    cap.addEventListener("mousedown", (event) => event.preventDefault());
     cap.addEventListener("click", (event) => {
-      if (event.detail === 0) press();
+      if (event.detail === 0 || !isPressed) press();
+      isPressed = false;
     });
     this.caps.set(key, [...(this.caps.get(key) ?? []), cap]);
     return cap;
