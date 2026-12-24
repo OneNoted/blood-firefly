@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Firefly: a 16-bit computer to program in your browser</title>
+<meta name="description" content="Draw on the paper and a pen plotter copies you. Play Snake, use the shell, change the source, and run the processor backwards. Nothing to install.">
+<link rel="canonical" href="https://onenoted.github.io/blood-firefly/">
+<meta name="theme-color" content="#ee9a8c">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Firefly">
+<meta property="og:title" content="Firefly: a 16-bit computer to program in your browser">
+<meta property="og:description" content="Draw on the paper and a pen plotter copies you. Play Snake, use the shell, change the source, and run the processor backwards. Nothing to install.">
+<meta property="og:url" content="https://onenoted.github.io/blood-firefly/">
+<meta property="og:image" content="https://onenoted.github.io/blood-firefly/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A dark computer with yellow keys, a glowing light panel and a sheet of paper on which its plotter has drawn a sailboat">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="touch.png">
+<link rel="stylesheet" href="style.css">
+<link rel="preload" href="engraved.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="engraved-narrow.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="firefly.wasm" as="fetch" crossorigin>
+<noscript><style>.desk > .sheet, .desk > .machine, .desk > .program { display: none !important; }</style></noscript>
+<script type="module" src="page.js"></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://onenoted.github.io/blood-firefly/#app",
+      "name": "Firefly",
+      "description": "A simulated 16-bit computer with its own instruction set, assembler, small language, operating system, pen plotter and a debugger that runs backwards.",
+      "url": "https://onenoted.github.io/blood-firefly/",
+      "image": "https://onenoted.github.io/blood-firefly/card.png",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Any with a web browser; Linux and macOS for the command line",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "name": "Firefly",
+      "codeRepository": "https://github.com/OneNoted/blood-firefly",
+      "programmingLanguage": "Blood",
+      "runtimePlatform": "WebAssembly",
+      "targetProduct": { "@id": "https://onenoted.github.io/blood-firefly/#app" }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<header class="top">
+  <a class="name" href="./"><img src="icon.svg" width="34" height="34" alt="">Firefly</a>
+  <nav aria-label="Page">
+    <a href="#card">Reference card</a>
+    <a href="#install">Install</a>
+    <a href="https://github.com/OneNoted/blood-firefly/tree/main/docs">Guides</a>
+    <a href="https://github.com/OneNoted/blood-firefly">Source</a>
+  </nav>
+</header>
+<main>
+  <section class="desk" id="computer" aria-label="The computer">
+    <div class="words">
+      <h1>A 16-bit computer you can program in this page</h1>
+      <p>Draw on its paper and the pen copies you. Type on its keys. Change the program and it starts again. Hold Rewind and the ink goes back into the pen.</p>
+    </div>
+
+    <div class="sheet open" id="sheet">
+      <canvas id="paper" role="img" aria-label="The sheet in the pen plotter. Draw on it with the pointer, or type put path and run plot in the shell."></canvas>
+      <div class="rail" aria-hidden="true"><b></b></div>
+      <div class="tear" data-disk="boat"><span>Draw on this sheet</span><button id="fresh" type="button">Fresh sheet</button></div>
+      <div class="manual" data-disk="snake" hidden>
+        <h2>Snake</h2>
+        <p>Steer with the arrow keys or with W A S D. The dim light is food. You can leave on one side and come back on the other, but do not bite yourself.</p>
+        <p>There is no operating system here. The program lights one row at a time and reads the keys between two pictures.</p>
+      </div>
+      <div class="manual" data-disk="glider" hidden>
+        <h2>Glider</h2>
+        <p>Conway’s Game of Life on 8 by 8 lights. Every run loads the last picture from the disk, computes one generation, saves it and shows it.</p>
+        <p>Type <kbd>run glide</kbd> for the next one. Type <kbd>rm life</kbd> to start over.</p>
+      </div>
+      <div class="manual" data-disk="notes" hidden>
+        <h2>Notes</h2>
+        <p>A line editor that lives in 512 words. Type one of these and press Return.</p>
+        <dl>
+          <dt><kbd>+text</kbd></dt><dd>add a line</dd>
+          <dt><kbd>t</kbd></dt><dd>go to the top</dd>
+          <dt><kbd>n</kbd></dt><dd>go to the next line</dd>
+          <dt><kbd>-</kbd></dt><dd>delete a line</dd>
+          <dt><kbd>p</kbd></dt><dd>print it all</dd>
+          <dt><kbd>x</kbd></dt><dd>save and leave</dd>
+        </dl>
+      </div>
+      <div class="manual" data-disk="own" hidden>
+        <h2>Your own program</h2>
+        <p>The program beside the machine shows two faces in turn. Each 1 is a light. Change some, or write something new.</p>
+        <p>A program can print, read keys, light the panel, move the pen, keep files and send messages to other programs. It has 512 words to live in.</p>
+      </div>
+    </div>
+
+    <div class="machine">
+      <div class="screen" id="screen">
+        <pre id="text" aria-hidden="true"> </pre>
+        <input id="typed" type="text" maxlength="63" inputmode="none" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Type to the computer and press Return">
+      </div>
+      <p id="heard" class="heard" role="status"></p>
+      <div class="lights" id="lights" role="img" aria-label="Light panel, 8 by 8"></div>
+      <div class="ram">
+        <canvas id="ram" role="img" aria-label="Every word of memory as a dot. A word that changes lights up."></canvas>
+        <ul id="regions" aria-label="Who lives where in memory"></ul>
+        <p id="word">4,096 words of memory</p>
+      </div>
+      <dl class="registers" id="registers">
+        <div class="wide"><dt>next</dt><dd id="next"></dd></div>
+        <div><dt>pc</dt><dd id="pc">0000</dd></div>
+      </dl>
+      <div class="keys" id="keys" role="group" aria-label="Keyboard"></div>
+      <div class="deck">
+        <p class="state"><span id="state" role="status">Starting</span> <span>cycle <b id="cycle">0</b></span></p>
+        <div class="tape">
+          <button id="rewind" type="button" title="Hold to run backwards">Rewind</button>
+          <button id="back" type="button" title="One cycle back">Back</button>
+          <button id="step" type="button" title="One cycle forward">Step</button>
+          <button id="run" type="button" class="main">Pause</button>
+        </div>
+        <label class="clock"><output id="clock" for="speed">20,000 cycles a second</output>
+          <input id="speed" type="range" aria-label="Clock" min="0" max="12" step="1" value="8"></label>
+      </div>
+    </div>
+
+    <div class="program">
+      <div class="disks" role="group" aria-label="Disks">
+        <button type="button" data-disk="boat" aria-pressed="true">Sailboat</button>
+        <button type="button" data-disk="snake" aria-pressed="false">Snake</button>
+        <button type="button" data-disk="glider" aria-pressed="false">Glider</button>
+        <button type="button" data-disk="notes" aria-pressed="false">Notes</button>
+        <button type="button" data-disk="own" aria-pressed="false">Your own</button>
+      </div>
+      <div class="listing">
+        <div class="head"><div id="tabs" class="tabs" role="group" aria-label="Files on the disk"><button type="button" aria-pressed="true">plot.wick</button></div>
+          <button id="stop" type="button">Stop at line 1</button></div>
+        <div class="scroller" id="scroller">
+          <div class="gutter" id="gutter" aria-hidden="true"></div>
+          <div class="page">
+            <pre id="paint" aria-hidden="true"></pre>
+            <textarea id="source" aria-label="Source of plot.wick" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off">{{plot.wick}}
+</textarea>
+          </div>
+        </div>
+        <p id="built" class="built" role="status">293 words of machine code, 5 of 7 places on the disk</p>
+      </div>
+    </div>
+  </section>
+  <noscript>
+    <p class="without">The computer needs JavaScript to run here. This is what it looks like. The rest of the page works without it.</p>
+    <img class="without" src="computer.webp" width="1600" height="1010" alt="The Firefly computer: a sheet of paper with a sailboat drawn by its pen plotter, a screen, a panel of lights, a map of its memory, a keyboard and the source of the running program">
+  </noscript>
+
+  <section class="facts">
+    <h2>No such computer was ever built</h2>
+    <div class="columns">
+      <p>Firefly is an invented machine, small enough to understand completely. It has 8 registers, 4,096 words of memory and a disk of 2 KB. One instruction takes one cycle. The same program with the same keys always does the same thing, cycle for cycle.</p>
+      <p>What you see above is not a drawing of a computer. The shell is a program that runs on the simulated processor, and so is the operating system below it, which shares the processor between up to four programs and keeps them out of each other’s memory.</p>
+    </div>
+    <ul class="tries">
+      <li><button type="button" data-on="boat" data-type="put path M14L33L55L73L94M5AL69L7AL89L9A|run plot">Add two gulls</button> The page types a list of strokes and starts the plotter program. Your own drawings are typed the same way.</li>
+      <li><button type="button" data-on="boat" data-type="ps">Ask who is running</button> <code>ps</code> prints the running programs, how many turns each had and how many instructions it used.</li>
+      <li><button type="button" data-on="boat" data-type="help">List the commands</button> There are twelve. <code>put</code> writes a file, <code>cat</code> prints it, <code>run</code> starts a program from the disk.</li>
+    </ul>
+  </section>
+
+  <section class="card" id="card">
+    <h2>Reference card</h2>
+    <div class="folds">
+      <div>
+        <h3>Instructions</h3>
+        <table>
+          <tbody>
+            <tr><th scope="row">li r0, 500</th><td>put a number in a register</td></tr>
+            <tr><th scope="row">mov r1, r0</th><td>copy a register</td></tr>
+            <tr><th scope="row">add sub adc sbc mul</th><td>arithmetic on two registers</td></tr>
+            <tr><th scope="row">and or xor not</th><td>bit by bit</td></tr>
+            <tr><th scope="row">shl shr sar rol ror</th><td>shift and rotate</td></tr>
+            <tr><th scope="row">cmp r0, r1</th><td>compare, sets only the flags</td></tr>
+            <tr><th scope="row">addi r0, -1</th><td>add a small number</td></tr>
+            <tr><th scope="row">cmpi andi shli …</th><td>the same with a number as second operand</td></tr>
+            <tr><th scope="row">ld r0, r1, 2</th><td>load the word at r1 + 2</td></tr>
+            <tr><th scope="row">st r0, r1, 2</th><td>store it there</td></tr>
+            <tr><th scope="row">lda sta r0, 0xff01</th><td>load or store at an address</td></tr>
+            <tr><th scope="row">push pop r0</th><td>use the stack, r6 points to it</td></tr>
+            <tr><th scope="row">jmp call jr ret</th><td>jump, call and return, r7 is the way back</td></tr>
+            <tr><th scope="row">ei di wait iret</th><td>interrupts</td></tr>
+            <tr><th scope="row">svc 13</th><td>ask the operating system</td></tr>
+            <tr><th scope="row">halt nop</th><td>stop, or do nothing</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div>
+        <h3>Branches</h3>
+        <table>
+          <tbody>
+            <tr><th scope="row">bra</th><td>always</td></tr>
+            <tr><th scope="row">beq bne</th><td>equal, not equal</td></tr>
+            <tr><th scope="row">bcc bcs</th><td>below, or not, without sign</td></tr>
+            <tr><th scope="row">bls bhi</th><td>at most, above, without sign</td></tr>
+            <tr><th scope="row">blt bge ble bgt</th><td>the same with sign</td></tr>
+            <tr><th scope="row">bmi bpl bvs bvc</th><td>negative, positive, overflow, none</td></tr>
+          </tbody>
+        </table>
+        <h3>In the shell</h3>
+        <table>
+          <tbody>
+            <tr><th scope="row">ls</th><td>list the files</td></tr>
+            <tr><th scope="row">put NAME TEXT</th><td>write a file</td></tr>
+            <tr><th scope="row">cat rm NAME</th><td>print or remove it</td></tr>
+            <tr><th scope="row">run NAME N</th><td>start a program with a number</td></tr>
+            <tr><th scope="row">sum 20 22</th><td>add numbers</td></tr>
+            <tr><th scope="row">ps time led echo</th><td>processes, clock, lantern, repeat</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div>
+        <h3>Devices</h3>
+        <table>
+          <tbody>
+            <tr><th scope="row">ff00 ff01</th><td>keys and screen: is a byte waiting, the byte</td></tr>
+            <tr><th scope="row">ff10 – ff17</th><td>timer and cycle counter</td></tr>
+            <tr><th scope="row">ff20</th><td>lights: which row is on</td></tr>
+            <tr><th scope="row">ff21 ff22</th><td>lights: columns, and take them over</td></tr>
+            <tr><th scope="row">ff23</th><td>lights: this picture is complete</td></tr>
+            <tr><th scope="row">ff30 – ff7f</th><td>disk: sector, command, 64 words</td></tr>
+            <tr><th scope="row">ff80 – ff8b</th><td>dimmer and a 10-bit converter</td></tr>
+            <tr><th scope="row">ff90 – ff9a</th><td>plotter: step, direction, pen, position</td></tr>
+          </tbody>
+        </table>
+        <h3>In Wick</h3>
+        <table>
+          <tbody>
+            <tr><th scope="row">print("hi\n")</th><td>text on the screen</td></tr>
+            <tr><th scope="row">get() put(c)</th><td>one key, one letter</td></tr>
+            <tr><th scope="row">scan(rows)</th><td>eight words on the lights</td></tr>
+            <tr><th scope="row">pen() stroke(steps, n)</th><td>plotter</td></tr>
+            <tr><th scope="row">read_file put_file</th><td>disk</td></tr>
+            <tr><th scope="row">send recv sleep</th><td>other programs, and time</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <p>All of it is in the guides: <a href="https://github.com/OneNoted/blood-firefly/blob/main/docs/isa.md">instructions and assembler</a>, <a href="https://github.com/OneNoted/blood-firefly/blob/main/docs/devices.md">devices</a>, <a href="https://github.com/OneNoted/blood-firefly/blob/main/docs/wick.md">Wick</a>, <a href="https://github.com/OneNoted/blood-firefly/blob/main/docs/kernel.md">operating system</a>.</p>
+  </section>
+
+  <section class="pair">
+    <div>
+      <h2>Wick becomes words you can follow</h2>
+      <p>Wick is a small language made for this machine. It has two integer types, functions, loops and buffers, and it knows before the start how much stack a program needs. A program that could run out of memory or call itself does not compile.</p>
+      <p>The compiler writes ordinary assembly. Click a line number beside the machine and it stops there. Then press Step to go through the line one instruction at a time.</p>
+    </div>
+    <div class="terminal">
+      <pre tabindex="0" aria-label="A Wick function and its machine code"><b>fn upper(c: u16) -> u16 {
+    if c >= 'a' &amp;&amp; c &lt;= 'z' { return c - 32; }
+    return c;
+}</b>
+
+000e  c600       push r3
+000f  1600       mov r3, r0
+0010  e603 0061  cmpi r3, 0x0061
+0012  8406       bcc 0x0019
+0013  e603 007a  cmpi r3, 0x007a
+0015  8e03       bhi 0x0019
+0016  10c0       mov r0, r3
+0017  31e0       addi r0, -32
+0018  901a       jmp 0x001a
+0019  10c0       mov r0, r3
+001a  c601       pop r3
+001b  be00       ret</pre>
+    </div>
+  </section>
+
+  <section class="pair">
+    <div>
+      <h2>Find out who wrote that</h2>
+      <p>On the command line the debugger records a run and searches it from the end. Here it looks for the last store that touched the first word of a sorted list, and goes back to the moment before it happened.</p>
+      <p>It also has breakpoints on memory and devices, it profiles, follows Wick line by line with its variables, and writes waveforms for a viewer such as GTKWave.</p>
+    </div>
+    <div class="terminal">
+      <pre tabindex="0" aria-label="A debugger session"><b>$ firefly debug examples/sort.ff record 'go 120' \
+    'last write data' 'mem data 2' step 'mem data 2'</b>
+{{debug}}
+</pre>
+    </div>
+  </section>
+
+  <section class="pair" id="install">
+    <div>
+      <h2>Install</h2>
+      <p>This page needs nothing. The command line program assembles, compiles, runs, plots, debugs and keeps disks as files. The <a href="https://github.com/OneNoted/blood-firefly/releases/latest">latest release</a> has it for Linux on x86-64 and ARM, and for macOS on Apple silicon. The Linux programs need glibc.</p>
+      <p>To build it yourself you need Clang and <a href="https://blood-lang.org">Blood</a>.</p>
+    </div>
+    <div class="terminal">
+      <pre tabindex="0" aria-label="Download a program"><b>$ curl -L https://github.com/OneNoted/blood-firefly/releases/latest/download/\
+firefly-linux-x86_64.tar.gz | tar xz</b>
+<b>$ firefly/firefly shell 'echo hello' 'sum 20 22'</b>
+hello
+42</pre>
+      <pre tabindex="0" aria-label="Build from source"><b>$ curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+$ sh install.sh &amp;&amp; export PATH="$HOME/.blood/bin:$PATH"
+$ git clone https://github.com/OneNoted/blood-firefly
+$ cd blood-firefly &amp;&amp; blood pkg update
+$ mkdir -p build &amp;&amp; blood build -o build/firefly
+$ build/firefly run examples/spiral.ff</b></pre>
+    </div>
+  </section>
+
+  <section class="facts">
+    <h2>How it is made</h2>
+    <div class="columns">
+      <p>Firefly is written in <a href="https://blood-lang.org">Blood</a>, a young systems language. The whole machine is one value. In this page it travels as about 9 KB: the page hands them to a WebAssembly function, which runs some cycles and returns the next machine. Going back means keeping the old ones, and that is all Rewind does.</p>
+      <p>In Blood a function that uses files, the clock or the network has to say so, and the compiler checks it. Nothing in the core of Firefly does, so the program for the terminal and this page run the same code. The operating system is 1,515 words of Firefly’s own assembly.</p>
+    </div>
+    <h2>Limits</h2>
+    <ul class="plain">
+      <li>It is a simulation of a machine that does not exist, so its programs run nowhere else. For a processor you can buy, see Kestrel below.</li>
+      <li>A program under the operating system has 512 words for code, data and stack. A bare program can use all 4,096.</li>
+      <li>The plotter moves exactly or not at all. A real one has weight and slips.</li>
+      <li>The page keeps your changes until you reload it. Rewind keeps the last 3,600 moments, about a minute.</li>
+      <li>Blood is pre-alpha, and so is what is built with it.</li>
+    </ul>
+    <h2>If you like this</h2>
+    <ul class="plain">
+      <li><a href="https://onenoted.github.io/blood-kestrel/">Kestrel</a> does the same for RISC-V, a processor that does exist, and runs C.</li>
+      <li><a href="https://onenoted.github.io/blood-hearth/">Hearth</a> steps through WebAssembly files, forwards and backwards.</li>
+      <li><a href="https://onenoted.github.io/blood-spruce/">Spruce</a> is a scripting language whose debugger also runs in both directions.</li>
+    </ul>
+  </section>
+</main>
+<footer>
+  <a href="https://github.com/OneNoted/blood-firefly">Source code</a>
+  <a href="https://github.com/OneNoted/blood-firefly/tree/main/docs">Guides</a>
+  <a href="https://github.com/OneNoted/blood-firefly/releases/latest">Download</a>
+  <a href="https://github.com/OneNoted/blood-transfusions-boogaloo">All projects of the collection</a>
+</footer>
+</body>
+</html>

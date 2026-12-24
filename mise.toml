@@ -18,7 +18,11 @@ run = ["mkdir -p build", "blood build -o build/firefly"]
 description = "Build the WebAssembly library into build/firefly.wasm"
 run = ["mkdir -p build", "blood build web --target wasm32-unknown-unknown --emit cdylib --opt z -o build/firefly.wasm"]
 
+[tasks.site]
+description = "Build the page with its WebAssembly library into build/site"
+run = "sh site/build.sh"
+
 [tasks."test:library"]
-description = "Drive the WebAssembly library from JavaScript (needs Bun)"
+description = "Drive the WebAssembly library and the page's computer from JavaScript (needs Bun)"
 depends = ["library"]
-run = "bun tests/library.mjs"
+run = ["bun tests/library.mjs", "bun tests/page.mjs"]
