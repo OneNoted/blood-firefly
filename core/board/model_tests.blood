@@ -161,3 +161,67 @@ test "random pulses move the pen as the timing rules say" {
             && p.marks == ink.len() && dots == ink.len()
     }
 }
+
+priv fn model_shift(op: isa.Op, start: u16, count: u16) -> (i64, bool) {
+    let value = start.to_i64()
+    let carry = false
+    for _ in 0..count {
+        let goes_left = op is .Shl | .Rol
+        carry = if goes_left { value >= 32768 } else { value % 2 == 1 }
+        let wraps = carry && op is .Rol | .Ror
+        value = if goes_left { value * 2 % 65536 + isa.bit(wraps).to_i64() }
+            else { value / 2 + (if wraps || (op == .Sar && value >= 32768) { 32768 } else { 0 }) }
+    }
+    (value, carry)
+}
+
+priv fn model_compute(op: isa.Op, a: u16, b: u16, before: isa.Flags) -> isa.Outcome {
+    let carried = isa.bit(before.carry).to_i64()
+    let (x, y): (i64, i64) = (a.to_i64(), b.to_i64())
+    let (sx, sy): (i64, i64) = (a.to_i16().to_i64(), b.to_i16().to_i64())
+    if op == .Mov { return isa.Outcome { value: b, flags: before } }
+    if op is .Shl | .Shr | .Sar | .Rol | .Ror && b % 16 == 0 { return isa.Outcome { value: a, flags: before } }
+    let (exact, carry, signed): (i64, bool, i64) = match op {
+        .Add => (x + y, x + y > 65535, sx + sy),
+        .Adc => (x + y + carried, x + y + carried > 65535, sx + sy + carried),
+        .Sub | .Cmp => (x - y, x >= y, sx - sy),
+        .Sbc => (x - y - 1 + carried, x >= y + 1 - carried, sx - sy - 1 + carried),
+        .Mul => (x * y, x * y > 65535, 0),
+        .And => (x + y - (x | y), false, 0),
+        .Or => (x + y - (x & y), false, 0),
+        .Xor => ((x | y) - (x & y), false, 0),
+        .Not => (65535 - y, false, 0),
+        _ => {
+            let (value, carry) = model_shift(op, a, b % 16)
+            (value, carry, 0)
+        },
+    }
+    let value = ((exact % 65536 + 65536) % 65536).to_u16()
+    let flags = isa.Flags { zero: value == 0, negative: value > 32767, carry, overflow: signed < -32768 || signed > 32767 }
+    isa.Outcome { value: if op == .Cmp { a } else { value }, flags }
+}
+
+test "all sixteen operations agree with plain arithmetic in both of their forms" {
+    let executed: u64 = 0
+    for op in isa.Op.values() {
+        for a in [0u16, 1, 0x4001, 0x7fff, 0x8000, 0x8001, 0xffff] {
+            for b in [0u16, 1, 2, 15, 16, 17, 0x7fff, 0x8000, 0xffff] {
+                for before in [isa.Flags { negative: true }, isa.Flags { zero: true, carry: true }] {
+                    let wanted = model_compute(op, a, b, before)
+                    let register: isa.Instruction = .Compute { op, dst: isa.Reg(3), src: isa.Reg(5) }
+                    let immediate: isa.Instruction = .ComputeWith { op, dst: isa.Reg(3), value: b }
+                    for i in [register, immediate] {
+                        if i is .ComputeWith { .. } && op is .Mov | .Not { continue }
+                        let m = Machine.boot([i.encode(), b])?
+                        m.cpu.r[3] = a
+                        m.cpu.r[5] = b
+                        m.cpu.flags = before
+                        assert m.step().is_some() && m.cpu.r[3] == wanted.value && m.cpu.flags == wanted.flags
+                        executed += 1
+                    }
+                }
+            }
+        }
+    }
+    assert executed == 30 * 7 * 9 * 2
+}

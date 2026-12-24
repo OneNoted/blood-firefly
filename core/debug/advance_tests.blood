@@ -70,7 +70,7 @@ test "a filter takes one service or one fault" {
     for command in ["catch call 256", "catch fault 6", "catch fault 0", "catch timer 1", "catch all 4", "catch call -1"] {
         assert s.refusal(command) != ""
     }
-    assert s.say("go")?.starts_with("call 5 pid=1 ")
+    assert s.say("go")?.starts_with("call 5 pid=1 ") && s.script(["catch all", "go"])?.starts_with("call 0 pid=1 ")
     let fault = system([assembled("halt")?, assembled("sta r0, 512")?], 4)?
     assert fault.script(["catch fault 5", "go"])?.starts_with("fault 5 pid=2 ")
 }

@@ -51,6 +51,9 @@ test "a machine stops for cycles, breakpoints and its end" {
     let last = advance(mut m, "", 100, [])?
     assert last.stop == .Halted && last.lights.captured == 1 && last.lights.levels.len() == 64 && last.tasks.is_empty()
     assert advance(mut m, "x", 100, [])?.ran == 0
+    let (_, lit) = started("li r0, 129\nsta r0, 0xff21\nli r0, 1\nsta r0, 0xff22\nsta r0, 0xff20\nbra 8", .Assembly, .Bare)?
+    let shining = advance(mut lit, "", 50, [])?
+    assert shining.lights.captured == 0 && shining.lights.levels[..8] == [8, 0, 0, 0, 0, 0, 0, 8]
     let (_, bad) = started(".word 0xffff", .Assembly, .Bare)?
     let crash = advance(mut bad, "", 9, [])?
     assert crash.stop == .Crashed && crash.report.starts_with("illegal ffff ")
@@ -73,6 +76,7 @@ test "a signal reaches the analog input" {
     play(mut m, "4:100")?
     let words: [u16; 2] = [0, 0]
     assert peek(m, 0xff8b, mut words[..1]) == 1 && words[0] == 100 && (try play(mut m, "4:")).is_err()
+    assert peek(m, 0xff83, mut words[..]) == 2 && words == [0, 0] && peek(m, 0, mut words[..]) == 2 && words[0] == 0x80ff
     assert peek(m, 0xfff0, mut words[..]) == 0
 }
 
