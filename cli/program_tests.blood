@@ -96,6 +96,7 @@ test "problems name the file and what was expected" {
             ("asm long.ff", "long.ff: expected a regular file of at most 65536 bytes")
             ("asm escape.ff", "escape.ff: line 1: unknown operation \\x1b[31mhalt"), ("os", "expected 1 to 4 tasks")
             ("os next.wick --quantum 0", "expected a quantum of 1 to 65533 cycles"), ("hex", "expected 1 to 4096 words")
+            ("dis", "give the words to print, such as 2000 0003"),
         ] {
             assert tell(line)? == "2||firefly: $answer\n"
         }

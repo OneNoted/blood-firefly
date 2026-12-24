@@ -21,13 +21,13 @@ pub fn refused(move message: str) -> Failure { Failure { message } }
 
 pub fn about(path: str, message: str) -> Failure { refused("$path: $message") }
 
-pub fn io_failure(error: std.sys.IoError) -> Failure { refused("$error") }
-
 priv fn show_io(path: str, error: std.sys.IoError) -> Failure { about(path, "${error.kind}") }
 
-pub fn say(text: str) needs { std.sys.Stdio } fails { Failure } {
-    std.sys.Stdio.write_out("$text\n") catch { e => fail io_failure(e) }
+pub fn put(text: str) needs { std.sys.Stdio } fails { Failure } {
+    std.sys.Stdio.write_out(text) catch { e => fail refused("$e") }
 }
+
+pub fn say(text: str) needs { std.sys.Stdio } fails { Failure } { put("$text\n")? }
 
 pub fn read(path: str, limit: u64) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
     let bytes = std.sys.Fs.read_regular_bounded(path, limit) catch {

@@ -41,7 +41,10 @@ pub fn Command.run(command: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio } f
         .Disk { command: task } => task.run()?,
         .Asm { file } => say(asm.format_words(read_image(file)?.words()))?,
         .List { file } => say(read_image(file)?.listing())?,
-        .Dis { words } => say(asm.disassemble(values(words)))?,
+        .Dis { words } => {
+            if words.is_empty() { fail refused("give the words to print, such as 2000 0003") }
+            say(asm.disassemble(values(words)))?
+        },
         .Compile { file } => say(read_wick(file)?.assembly.trim_end())?,
         .Check { file } => say(read_wick(file)?.describe())?,
         .Pack { files, quantum } => {

@@ -11,8 +11,8 @@ priv fn system_status(m: board.Machine) -> u8 {
     match os.outcome(m) { .Completed => 0, .Failed => FAULT, .Unfinished => OUT_OF_CYCLES, .Deadlocked => DEADLOCK }
 }
 
-pub fn feed(mut m: board.Machine, text: str) fails { Failure } {
-    m.feed(text) catch { _ => fail refused("input exceeds ${board.SERIAL_CAPACITY} bytes") }
+pub fn feed(mut m: board.Machine, input: [u8]) fails { Failure } {
+    m.feed(input) catch { _ => fail refused("input exceeds ${board.SERIAL_CAPACITY} bytes") }
 }
 
 priv fn output(m: board.Machine) -> str {
@@ -73,7 +73,7 @@ pub fn run_shell(commands: Vec<str>, bench: Bench) -> u8 needs { std.sys.Fs, std
     if commands.is_empty() { converse(mut m)? } else {
         feed(mut m, std.text.join(commands, "\n"))?
         m.run(debug.BUDGET)
-        std.sys.Stdio.write_out(output(m)) catch { e => fail io_failure(e) }
+        put(output(m))?
     }
     if system_status(m) != 0 {
         std.sys.Stdio.eprintln(os.task_table(m))
@@ -94,17 +94,11 @@ priv fn converse(mut m: board.Machine) needs { std.sys.Stdio } fails { Failure }
         if m.plotter.marks != marks { text.push("${m.plotter.sheet()}\n") }
         let is_asking = m.status == .NeedsInput
         if is_asking && is_terminal { text.push(prompt(m)) }
-        try {
-            std.sys.Stdio.write_out(text)?
-            if !is_asking { return }
-            let input = std.bytes.Bytes.new()
-            if std.sys.Stdio.read_in(mut input)? == 0 { m.end_input() } else {
-                m.feed(input) catch { _ => fail refused("input exceeds ${board.SERIAL_CAPACITY} bytes") }
-            }
-        } catch {
-            std.sys.IoError { kind, path } => fail io_failure(std.sys.IoError { kind, path: path.clone() }),
-            Failure { message, status } => fail Failure { message: message.clone(), status },
-        }
+        put(text)?
+        if !is_asking { return }
+        let input = std.bytes.Bytes.new()
+        let count = std.sys.Stdio.read_in(mut input) catch { e => fail refused("$e") }
+        if count == 0 { m.end_input() } else { feed(mut m, input)? }
     }
 }
 

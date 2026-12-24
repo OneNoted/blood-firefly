@@ -47,30 +47,28 @@ priv fn converse_with(mut s: debug.Session) -> bool needs { std.sys.Stdio } fail
     let had_errors = false
     if is_terminal { say(s.position())? }
     while true {
-        if is_terminal { std.sys.Stdio.write_out("debug> ") catch { e => fail io_failure(e) } }
-        let answer = try {
-            let line = lines.next_line()?
-            let .Some(line) = line else { break }
-            if line.trim() == "quit" { break }
-            if line.trim().is_empty() { continue }
-            let command = debug.Command.parse(line)?
-            if command.is_export() { fail debug.bad("vcd and pbm work only as the last command of a script") }
-            s.run(command)?
-        } catch {
-            std.sys.IoError { kind, path } => fail io_failure(std.sys.IoError { kind, path: path.clone() }),
-            debug.Error { message } => {
-                had_errors = true
-                std.sys.Stdio.eprintln("firefly: $message")
-                continue
-            },
-            std.Malformed { at } => {
-                had_errors = true
-                std.sys.Stdio.eprintln("firefly: invalid UTF-8 at byte $at")
-                continue
-            },
+        if is_terminal { put("debug> ")? }
+        let line = lines.next_line_bytes() catch {
+            std.sys.IoError { kind, .. } => fail refused("standard input: $kind"),
             std.io.TooLong { max } => fail refused("a debugger command has at most $max bytes"),
         }
-        say(answer)?
+        let .Some(command) = line else { break }
+        if command == b"quit" { break }
+        if command.view_of().trim_ascii().is_empty() { continue }
+        match (try answer(mut s, command)) {
+            .Ok(text) => say(text)?,
+            .Err(e) => {
+                had_errors = true
+                std.sys.Stdio.eprintln("firefly: $e")
+            },
+        }
     }
     had_errors && !is_terminal
+}
+
+priv fn answer(mut s: debug.Session, line: Vec<u8>) -> str fails { debug.Error } {
+    let text = std.text.from_utf8(line) catch { std.Malformed { at } => fail debug.bad("invalid UTF-8 at byte $at") }
+    let command = debug.Command.parse(text)?
+    if command.is_export() { fail debug.bad("vcd and pbm work only as the last command of a script") }
+    s.run(command)?
 }
