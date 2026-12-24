@@ -50,6 +50,7 @@ test "problems name their line" {
     assert refusal(".equ x, 12\nx: halt") == "line 2: duplicate symbol x"
     assert refusal("halt\n.org 0") == "line 2: origin moves backwards"
     assert refusal(".org 4095\nli r2, 1") == "line 2: image exceeds RAM"
+    assert refusal(".org 4095\nhalt\nend: ") == "line 3: label outside RAM"
     assert refusal(".ascii \"\"") == "empty image"
     for source in [
         "", "only:", "9x: halt", ".word 1,", "li r1 22", "halt r0", "mov r0,, r1", "push", ".fill 0, 4", ".fill 4097, 0"

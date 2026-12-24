@@ -1,0 +1,112 @@
+namespace debug
+
+priv const PORTS: [(str, u16); 29] = [
+    ("tx_count", 0xff03), ("countdown", 0xff11), ("pending", 0xff12), ("rows", 0xff20), ("shift", 0xff21), ("latch", 0xff22)
+    ("frames", 0xff23), ("sector", 0xff30), ("command", 0xff31), ("reads", 0xff35), ("writes", 0xff36), ("pwm_duty", 0xff80)
+    ("pwm_active", 0xff81), ("pwm_pin", 0xff82), ("pwm_filter", 0xff83), ("adc_input", 0xff84), ("adc_interval", 0xff85)
+    ("adc_remaining", 0xff86), ("adc_count", 0xff87), ("adc_lost", 0xff89), ("adc_total", 0xff8a), ("external", 0xff8b)
+    ("plot_pins", 0xff90), ("plot_limits", 0xff92), ("plot_faults", 0xff93), ("plot_missed", 0xff94), ("plot_moves", 0xff95)
+    ("plot_marks", 0xff96), ("cycles", 0xff14),
+]
+priv const BUSY: str = """
+    buffer cells[8];
+    buffer steps[3] = [17, 16, 20];
+    fn main() -> u16 {
+        pwm(20);
+        cells[1] = 85;
+        scan(cells);
+        stroke(steps, 3);
+        sample(cells, 1, 4);
+        sleep(200);
+        put_file("a", cells, 8);
+        put('x');
+        return get();
+    }
+    """
+
+priv struct Capture {
+    names: Map<str, str> = Map.new()
+    widths: Map<str, u64> = Map.new()
+    states: Vec<Map<str, u64>> = []
+}
+
+priv fn read_dump(text: str) -> Capture fails { std.NotFound, std.Malformed, std.Overflow } {
+    let c = Capture {}
+    let now: Map<str, u64> = Map.new()
+    for line in text.lines() {
+        let words = line.split(" ")
+        if words[0] == "$$var" {
+            c.names.insert(words[3].clone(), words[4].clone())
+            c.widths.insert(words[4].clone(), std.num.parse_u64(words[2])?)
+        } else if words[0].starts_with("#") {
+            let time = std.num.parse_u64(words[0][1..])?
+            while c.states.len() < time { c.states.push(now.clone()) }
+        } else if words[0].starts_with("b") {
+            assert words[0].len() == c.widths.get(c.names.get(words[1])?)? + 1
+            now.insert(c.names.get(words[1])?, std.num.parse_i64_radix(words[0][1..], 2)?.to_u64())
+        } else if words[0].starts_with("0") || words[0].starts_with("1") {
+            assert c.widths.get(c.names.get(words[0][1..])?)? == 1
+            now.insert(c.names.get(words[0][1..])?, (words[0].byte(0) - '0').to_u64())
+        }
+    }
+    c
+}
+
+priv fn busy() -> Session fails { Trouble, Error } {
+    let s = system([compiled(BUSY)?, assembled("nop\nnop\nnop\nnop\nsta r0, 512")?], 3)?
+    let _ = s.script(["signal 40:0,1000", "feed k"])?
+    s
+}
+
+test "every signal of a dump follows its port and its cycle" {
+    let s = busy()?
+    let twin = s.machine.clone()
+    let dump = read_dump(s.waveform(8000)?)?
+    let events = Vec.filled(7, 0u64)
+    assert dump.widths.len() == 52 && dump.states[0].len() == 52 && dump.states.len() == s.machine.cycles + 1
+    for at in 1..dump.states.len() {
+        let before = dump.states[at - 1]
+        let after = dump.states[at]
+        let cycle = twin.step().get()?
+        for (name, port) in PORTS { assert after.get(name)? == twin.peek(port).get()?.to_u64() }
+        assert after.get("plot_y")? << 8 | after.get("plot_x")? == twin.peek(0xff91).get()?.to_u64()
+        assert after.get("pc")? == twin.cpu.pc && after.get("flags")? == twin.cpu.flags.bits() && after.get("event_pc")? == before.get("pc")?
+        assert after.get("remaining")? == twin.drive.remaining() && after.get("adc_held")? == twin.analog.adc.held
+        assert after.get("origin")? == before.get("user")? + 2 * before.get("handler")? && before.get("waiting")? <= before.get("enabled")?
+        let event = after.get("event")?
+        events[event] += 1
+        assert after.get("retired")? == (if event == 1 || event == 4 { 1 } else { 0 })
+        let (kind, address, value): (u64, u16, u16) = match cycle.transfer {
+            .Some(t) => (if t.direction == .Read { 1 } else { 2 }, t.physical, t.value),
+            .None => (0, 0, 0),
+        }
+        assert after.get("bus_kind")? == kind && after.get("bus_address")? == address && after.get("bus_value")? == value
+        if kind > 0 { assert after.get("instruction")? >> 12 is 4 | 5 | 6 | 7 | 12 }
+        if event == 4 { assert after.get("instruction")? == 0x100 + after.get("detail")? && after.get("context")? != 0 }
+    }
+    assert s.machine.status == .Halted && s.machine.drive.writes == 2 && s.machine.plotter.moves == 2 && s.machine.leds.frames == 1
+    for event in 1u64..7 { assert events[event] > 0 }
+}
+
+test "a profile adds up to what the waveform shows" {
+    let recorded = busy()?
+    let dump = read_dump(recorded.waveform(8000)?)?
+    let events = Vec.filled(7, 0u64)
+    let origins = Vec.filled(3, 0u64)
+    let transfers = Vec.filled(4, 0u64)
+    for at in 1..dump.states.len() {
+        let now = dump.states[at]
+        events[now.get("event")?] += 1
+        if now.get("retired")? == 1 { origins[now.get("origin")?] += 1 }
+        let kind = now.get("bus_kind")?
+        if kind > 0 { transfers[kind - 1 + (if now.get("bus_address")? < 4096 { 0 } else { 2 })] += 1 }
+    }
+    let rows: Vec<str> = [
+        "cycles=${dump.states.len() - 1} retired=${events[1] + events[4]} idle=${events[2]} irq=${events[3]} preempt=${events[5]} faults=${events[6]}",
+        "supervisor=${origins[0]} handler=${origins[2]} user=${origins[1]} ",
+    ]
+    let profiled = busy()?
+    let profile = profiled.say("profile 8000")?
+    assert profile.starts_with(std.text.join(rows, "\n"))
+    assert profile.contains("\nram_read=${transfers[0]} ram_write=${transfers[1]} io_read=${transfers[2]} io_write=${transfers[3]}\n")
+}

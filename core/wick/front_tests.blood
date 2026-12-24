@@ -83,8 +83,19 @@ test "syntax errors stop at the token that is wrong" {
     }
 }
 
+priv fn depth_error(count: u64, before: str, open: str, core: str, close: str) -> str {
+    let end = if before.is_empty() { "" } else { ";" }
+    let _ = parse("fn f() { $before${repeat(open, count)}$core${repeat(close, count)}$end }") catch { e => return e.message.clone() }
+    ""
+}
+
 test "depth and height have their own limits" {
-    assert refusal("fn f() { return ${repeat("(", 48)}1${repeat(")", 48)}; }").contains("nesting")
-    assert refusal("fn f() { return 1${repeat("+1", 48)}; }").contains("tree")
-    assert refusal("fn f() { ${repeat("if a { ", 32)} ${repeat("}", 33)}").contains("nesting")
+    for (deepest, before, open, core, close, message) in [
+        (23u64, "x = ", "(", "1", ")", "expression nesting exceeds 24"), (23, "x = ", "-", "1", "", "expression nesting exceeds 24")
+        (23, "x = ", "f(", "1", ")", "expression nesting exceeds 24"), (31, "x = 1", "+1", "", "", "syntax tree exceeds 32 levels")
+        (16, "", "if a {", "", "}", "statement nesting exceeds 16"), (16, "", "if a {} else ", "{}", "", "statement nesting exceeds 16"),
+    ] {
+        assert depth_error(deepest, before, open, core, close) == ""
+        assert depth_error(deepest + 1, before, open, core, close) == message
+    }
 }

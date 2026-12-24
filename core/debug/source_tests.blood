@@ -202,7 +202,7 @@ test "a file breakpoint needs an instruction of a known file" {
     let s = two_files()?
     for command in [
         "break-file aa", "break-file x 0", "break-file aa arg", "break-file aa 1", "break-file aa @3", "break-file bb @9999"
-        "break-file aa -1",
+        "break-file aa -1", "break-file aa ${s.files[0].module.image.size()}",
     ] {
         assert s.refusal(command) != ""
     }

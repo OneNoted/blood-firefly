@@ -56,6 +56,7 @@ test "bindings and control flow are checked" {
     ] {
         assert refusal(in_main(body)) != ""
     }
+    assert refusal("fn main(n: u16) -> u16 { n = 1; return n; }") == "1:26: cannot assign to n"
     assert refusal("fn main() -> u16 { if true { return 1; } }").contains("missing return")
     assert refusal("fn main() -> u16 { return; }").contains("return")
     assert refusal("fn main() -> u16 { return 0; } fn bad() { return 1; }").contains("void")
