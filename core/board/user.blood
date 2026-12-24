@@ -1,7 +1,7 @@
 namespace board
 
 pub const USER_START: u16 = 0x800
-pub const CONTEXT_WORDS: u16 = 16
+priv const CONTEXT_WORDS: u16 = 16
 
 @derive(Copy, bind.Pack)
 pub struct User {
@@ -50,4 +50,9 @@ pub fn Machine.leave_user(mut m: Machine, user: User, trap: Trap) {
     m.ram.bump(context + 15, 1)
     m.cpu = user.supervisor
     m.user = .None
+}
+
+pub fn User.is_sound(user: User, retired: u64) -> bool {
+    let is_window = user.base >= USER_START && user.base < isa.RAM_WORDS && user.size <= isa.RAM_WORDS - user.base
+    is_window && user.context < USER_START && user.context % CONTEXT_WORDS == 0 && user.started <= retired
 }

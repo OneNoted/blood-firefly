@@ -25,19 +25,21 @@ pub struct Leds {
     since: u64 = 0
 }
 
-priv fn Frame.expose(mut f: Frame, row: u16, columns: u16, duration: u32) {
-    f.span += duration
+priv fn Frame.expose(mut f: Frame, row: u16, columns: u16, cycles: u64) {
+    let duration = std.num.min(cycles, std.u32.MAX.to_u64()).to_u32()
+    f.span = f.span.saturating_add(duration)
     if row == 0 { return }
     let y = row.trailing_zeros().to_u64()
-    f.dwell[y] += duration
+    f.dwell[y] = f.dwell[y].saturating_add(duration)
     for x in 0u16..8 {
-        if columns << x & 0x80 != 0 { f.energy[y * 8 + x.to_u64()] += duration }
+        let light = y * 8 + x.to_u64()
+        if columns << x & 0x80 != 0 { f.energy[light] = f.energy[light].saturating_add(duration) }
     }
 }
 
 pub fn Leds.live(leds: Leds, now: u64) -> Frame {
     let frame = leds.current.clone()
-    frame.expose(leds.row, leds.latch, (now - leds.since).to_u32())
+    frame.expose(leds.row, leds.latch, now - leds.since)
     frame
 }
 
@@ -77,7 +79,7 @@ pub fn Leds.write(mut leds: Leds, port: LedPort, value: u16, now: u64) fails { F
 }
 
 priv fn Leds.settle(mut leds: Leds, now: u64, changes_output: bool) {
-    leds.current.expose(leds.row, leds.latch, (now - leds.since).to_u32())
+    leds.current.expose(leds.row, leds.latch, now - leds.since)
     leds.since = now
     if leds.row == 0 || !changes_output { return }
     leds.current.unsafe_edges += 1
@@ -85,9 +87,9 @@ priv fn Leds.settle(mut leds: Leds, now: u64, changes_output: bool) {
 }
 
 pub fn Frame.levels(f: Frame) -> Vec<u8> {
-    let peak: u32 = 1
-    for dwell in f.dwell { peak = std.num.max(peak, dwell) }
-    [((8 * energy + peak - 1) / peak).to_u8() for energy in f.energy]
+    let peak: u64 = 1
+    for dwell in f.dwell { peak = std.num.max(peak, dwell.to_u64()) }
+    [((8 * energy.to_u64() + peak - 1) / peak).to_u8() for energy in f.energy]
 }
 
 pub fn Frame.picture(f: Frame) -> str {
@@ -108,4 +110,9 @@ pub fn Leds.panel(leds: Leds, now: u64) -> str {
     let frame = if leds.frames == 0 { leds.live(now) } else { leds.last.clone() }
     let dwell = std.text.join(["$cycles" for cycles in frame.dwell], ",")
     "frame=${leds.frames} span=${frame.span} unsafe=${frame.unsafe_edges} dwell=$dwell\n${frame.picture()}"
+}
+
+pub fn Leds.is_sound(leds: Leds, now: u64) -> bool {
+    let is_whole = leds.last.dwell.len() == 8 && leds.last.energy.len() == 64 && leds.current.dwell.len() == 8 && leds.current.energy.len() == 64
+    is_whole && leds.row <= 0xff && leds.row.popcount() <= 1 && leds.since <= now
 }

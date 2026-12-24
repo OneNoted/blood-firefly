@@ -1,6 +1,6 @@
 namespace firefly.web
 
-pub const MAX_CYCLES: u32 = 1_000_000
+priv const MAX_CYCLES: u32 = 1_000_000
 
 @derive(std.Json)
 pub struct Problem {

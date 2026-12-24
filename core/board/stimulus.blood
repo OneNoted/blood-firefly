@@ -34,3 +34,5 @@ pub fn Stimulus.level(s: Stimulus, cycle: u64) -> u16 {
     let to = s.points[(index + 1) % count].to_u64()
     ((from * (span - offset) + to * offset + span / 2) / span).to_u16()
 }
+
+pub fn Stimulus.is_sound(s: Stimulus, now: u64) -> bool { s.interval > 0 && !s.points.is_empty() && s.start <= now }

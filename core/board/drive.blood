@@ -103,3 +103,7 @@ pub fn Drive.dump_sector(d: Drive, sector: u16) -> str {
     }
     std.text.join(rows, "\n")
 }
+
+pub fn Drive.is_sound(d: Drive) -> bool {
+    d.media.size() == DISK_WORDS.to_u64() && d.stage.size() == SECTOR_WORDS.to_u64() && d.selected < SECTORS
+}

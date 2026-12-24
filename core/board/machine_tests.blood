@@ -95,6 +95,7 @@ test "a machine survives being packed at any cycle" {
         let r = bind.reader(bytes)?
         let copy: Machine = bind.Pack.unpack(bytes, mut r)?
         bind.finished(bytes, r)?
+        assert copy.is_sound()
         copy.run(9)
         let straight = whole.clone()
         straight.run(9)
@@ -102,4 +103,33 @@ test "a machine survives being packed at any cycle" {
         assert copy.ram == straight.ram
         whole.run(1)
     }
+}
+
+test "a machine with an impossible state is not sound" {
+    let start = sandbox("bra 0")?
+    start.play(Stimulus.parse("7:3,900,40")?)
+    start.feed("key")?
+    poke(mut start, 0xff10, 9)?
+    poke(mut start, 0xff86, 3)?
+    start.run(6)
+    let broken = Vec.filled(18, start.clone())
+    broken[0].ram = Memory.blank(4095)
+    broken[1].serial.cursor = 4
+    broken[2].timer.count = 0
+    broken[3].drive.selected = SECTORS
+    broken[4].drive.stage = Memory.blank(63)
+    broken[5].plotter.x.at = PAPER
+    broken[6].plotter.row = PAPER
+    broken[7].plotter.paper.truncate(31)
+    broken[8].leds.row = 0x100
+    broken[9].leds.since = start.cycles + 1
+    broken[10].leds.last.energy.truncate(63)
+    broken[11].analog.adc.elapsed = start.analog.adc.interval
+    broken[12].analog.adc.burst = .Samples(0)
+    broken[13].analog.signal = .Some(Stimulus { interval: 0, points: [1] })
+    broken[14].retired = start.cycles + 1
+    broken[15].cycles = std.u64.MAX
+    broken[16].user = .Some(User { size: 4096, ..start.user.get()? })
+    broken[17].user = .Some(User { started: start.retired + 1, ..start.user.get()? })
+    assert start.is_sound() && (broken.all { m => !m.is_sound() })
 }

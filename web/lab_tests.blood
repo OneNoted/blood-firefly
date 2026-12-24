@@ -73,3 +73,15 @@ test "a signal reaches the analog input" {
     assert peek(m, 0xff8b, mut words[..1]) == 1 && words[0] == 100 && (try play(mut m, "4:")).is_err()
     assert peek(m, 0xfff0, mut words[..]) == 0
 }
+
+test "bytes from outside are a whole and sound machine or refused" {
+    let (_, m) = started(BLINK, .Assembly, .Bare)?
+    let bytes: Vec<u8> = []
+    m.pack(mut bytes.items)
+    assert unpack(bytes)?.report() == m.report()
+    assert (try unpack(bytes[..bytes.len() - 1])) is .Err(e) && e.message == "these bytes are not a machine"
+    m.plotter.x.at = 40
+    let damaged: Vec<u8> = []
+    m.pack(mut damaged.items)
+    assert (try unpack(damaged)) is .Err(e) && e.message == "this machine is damaged"
+}

@@ -62,13 +62,17 @@ priv fn start(source: [u8], kind: Kind, stage: Stage) -> (Program, board.Machine
     (program, m)
 }
 
+priv fn decode(bytes: [u8]) -> board.Machine fails { std.Malformed, bind.TooLarge } {
+    let r = bind.reader(bytes)?
+    let m: board.Machine = bind.Pack.unpack(bytes, mut r)?
+    bind.finished(bytes, r)?
+    m
+}
+
 priv fn unpack(bytes: [u8]) -> board.Machine fails { Problem } {
-    try {
-        let r = bind.reader(bytes)?
-        let m: board.Machine = bind.Pack.unpack(bytes, mut r)?
-        bind.finished(bytes, r)?
-        m
-    } catch { _ => fail Problem { line: .None, message: "these bytes are not a machine" } }
+    let m = decode(bytes) catch { _ => fail spoken("these bytes are not a machine") }
+    if !m.is_sound() { fail spoken("this machine is damaged") }
+    m
 }
 
 priv fn hand_over<T: std.Json>(value: T, m: board.Machine, mut out: [u8]) -> u32 {

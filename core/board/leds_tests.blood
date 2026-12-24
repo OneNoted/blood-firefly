@@ -74,3 +74,16 @@ test "waiting and interrupts count as time that a row is on" {
     assert m.status == .Halted && m.timer.entries == 1 && m.leds.frames == 1
     assert m.leds.last.energy[7] == 7 && m.leds.last.span == 11
 }
+
+test "a row that stays lit for hours keeps its brightness" {
+    let leds = Leds {}
+    leds.write(.Shift, 0b1010_0000, 0)?
+    leds.write(.Latch, 1, 0)?
+    leds.write(.Row, 1, 0)?
+    for now in [1u64, 477_000_000, 600_000_000, 5_000_000_000, 1 << 40] { assert leds.live(now).levels()[..4] == [8, 0, 8, 0] }
+    leds.write(.Row, 0, 1 << 40)?
+    leds.write(.Row, 2, 1 << 40)?
+    leds.write(.Row, 0, 1 << 41)?
+    leds.write(.Capture, 1, 1 << 41)?
+    assert leds.last.dwell[..3] == [std.u32.MAX, std.u32.MAX, 0] && leds.last.span == std.u32.MAX
+}

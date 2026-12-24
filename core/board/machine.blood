@@ -1,5 +1,7 @@
 namespace board
 
+priv const MAX_CYCLES: u64 = 1 << 53
+
 impl bind.Pack for Core {
     fn pack(cpu: Self, mut out: buf<u8>) {
         bind.Pack.pack(cpu.pc, mut out)
@@ -118,3 +120,10 @@ pub fn Machine.step(mut m: Machine) -> Option<Cycle> {
 }
 
 pub fn Cycle.context(c: Cycle) -> u16 { if c.mode is .User { context, .. } { context } else { 0 } }
+
+pub fn Machine.is_sound(m: Machine) -> bool {
+    let has_window = match m.user { .Some(user) => user.is_sound(m.retired), .None => true }
+    has_window && m.ram.size() == isa.RAM_WORDS.to_u64() && m.retired <= m.cycles && m.cycles <= MAX_CYCLES
+        && m.serial.cursor <= m.serial.received.len() && (m.timer.period == 0 || m.timer.count > 0)
+        && m.leds.is_sound(m.cycles) && m.drive.is_sound() && m.analog.is_sound(m.cycles) && m.plotter.is_sound()
+}

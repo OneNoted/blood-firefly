@@ -18,3 +18,5 @@ pub fn Memory.block(m: Memory, address: u16, count: u16) -> [u16] {
 pub fn Memory.put(mut m: Memory, address: u16, words: [u16]) {
     for i in 0..words.len() { m.words[address.to_u64() + i] = words[i] }
 }
+
+pub fn Memory.size(m: Memory) -> u64 { m.words.len() }

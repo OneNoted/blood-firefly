@@ -127,3 +127,7 @@ priv fn Plotter.rows(p: Plotter, blank: str, ink: str, gap: str) -> str {
 pub fn Plotter.sheet(p: Plotter) -> str { "${p.status()}\n${p.rows(".", "#", "")}" }
 
 pub fn Plotter.bitmap(p: Plotter) -> str { "P1\n32 32\n${p.rows("0", "1", " ")}" }
+
+pub fn Plotter.is_sound(p: Plotter) -> bool {
+    p.paper.len() == PAPER.to_u64() && p.row < PAPER && p.x.at < PAPER && p.y.at < PAPER && p.pins <= (PEN | 0b1111)
+}

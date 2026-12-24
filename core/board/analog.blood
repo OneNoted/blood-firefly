@@ -136,3 +136,10 @@ pub fn Analog.status(a: Analog) -> str {
         fifo,
     ], "\n")
 }
+
+pub fn Analog.is_sound(a: Analog, now: u64) -> bool {
+    let has_signal = match a.signal { .Some(signal) => signal.is_sound(now), .None => true }
+    let adc = a.adc
+    has_signal && a.charge <= TOP_LEVEL.to_u32() << 16 && adc.queue.len() <= QUEUE && adc.interval >= CONVERSION_CYCLES
+        && adc.elapsed < adc.interval && adc.burst != .Samples(0)
+}
