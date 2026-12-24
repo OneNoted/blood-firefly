@@ -1,6 +1,6 @@
 namespace firefly
 
-priv const VERSION: str = "0.17.0"
+priv const VERSION: str = "0.18.0"
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { start(std.os.args()) }
 
