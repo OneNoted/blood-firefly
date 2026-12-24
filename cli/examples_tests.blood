@@ -1,13 +1,5 @@
 namespace firefly
 
-priv const EXAMPLES: [str; 36] = [
-    "charge.ff", "divmod.ff", "embers.ff", "greeting.ff", "lantern.ff", "metronome.ff", "monitor.ff", "rule30.ff", "sector.ff"
-    "snake.ff", "sort.ff", "spiral.ff", "upper.ff", "os/alarm.ff", "os/bars.ff", "os/boots.ff", "os/bounds.ff", "os/colony.ff", "os/count.ff"
-    "os/directory.ff", "os/duet.ff", "os/echo.ff", "os/hex.ff", "os/signal.ff", "os/source.ff", "os/wait.ff", "wick/bands.wick"
-    "wick/edit.wick", "wick/life.wick", "wick/meter.wick", "wick/plot.wick", "wick/ripple.wick", "wick/scope.wick"
-    "wick/settle.wick", "wick/stream.wick", "wick/wink.wick",
-]
-
 priv fn example(name: str) -> asm.Image needs { std.sys.Fs } fails { Failure } { read_image("examples/$name")? }
 
 priv fn bare(name: str, input: str) -> board.Machine needs { std.sys.Fs } fails { Failure } {
@@ -69,11 +61,17 @@ priv fn random_rows(mut t: std.Tape) -> Vec<u16> { [t.pick(256).to_u16() for _ i
 
 test "every example comes back from its own disassembly" {
     provide { std.sys.SystemFs } {
-        for name in EXAMPLES {
-            let words = example(name)?.words()
-            let again = asm.assemble(asm.disassemble(words))?
-            assert again.words() == words
+        let count: u64 = 0
+        for folder in ["", "os/", "wick/"] {
+            for entry in std.sys.Fs.list("examples/$folder")? {
+                if !entry.name.ends_with(".ff") && !entry.name.ends_with(".wick") { continue }
+                let words = example("$folder${entry.name}")?.words()
+                let again = asm.assemble(asm.disassemble(words))?
+                assert again.words() == words
+                count += 1
+            }
         }
+        assert count >= 37
     }
 }
 
@@ -162,6 +160,32 @@ test "the snake example keeps body, lights and food together" {
             }
         }
         assert longest >= 4
+    }
+}
+
+priv fn set_word(mut m: board.Machine, image: asm.Image, label: str, value: u16) fails { std.NotFound } {
+    m.ram.set(image.symbols.get(label)?.to_u16(), value)
+}
+
+priv fn winding_cell(i: u16) -> u16 {
+    let row = i >> 3
+    row << 4 | (if row % 2 == 0 { i & 7 } else { 7 - (i & 7) })
+}
+
+test "a snake that fills every light starts a new game" {
+    provide { std.sys.SystemFs } {
+        let image = example("snake.ff")?
+        let next_move = image.symbols.get("move")?.to_u16()
+        let m = board.Machine.boot(image.words())?
+        while m.step().is_some() && m.cpu.pc != next_move {}
+        for i in 0u16..63 { m.ram.set(image.symbols.get("trail")?.to_u16() + i, winding_cell(i)) }
+        m.ram.put(image.symbols.get("board")?.to_u16(), [255, 255, 255, 255, 255, 255, 255, 127])
+        for (label, value) in [("first", 62u16), ("last", 0), ("head", winding_cell(62)), ("food", winding_cell(63)), ("heading", 7), ("growth", 1)] {
+            set_word(mut m, image, label, value)?
+        }
+        for _ in 0..200_000 { if m.step().is_none() || m.cpu.pc == next_move { break } }
+        assert m.cpu.pc == next_move && m.serial.text() == "*\n" && m.status == .Running
+        assert word_of(m, image, "first")? == 0 && word_of(m, image, "head")? == 0x30 && m.ram.at(image.symbols.get("board")?.to_u16() + 3) == 0x80
     }
 }
 

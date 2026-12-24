@@ -8,7 +8,7 @@ firefly run examples/snake.ff --cycles 40000 --input sd
 
 [Snake](../examples/snake.ff) runs on the bare machine, without the kernel. It is made for [the page](https://onenoted.github.io/blood-firefly/), where the keys arrive while it runs. On the command line all input waits at the port from the start, the snake takes one key per move, and the run ends with status 3 because the game never does.
 
-The keys `w`, `a`, `s` and `d` steer. A key that points straight back is ignored. The dim light is food. Every meal sends a star to the serial port and makes the snake one light longer. The edges are joined. When the snake bites itself it fades from its tail, the line ends and a new game begins.
+The keys `w`, `a`, `s` and `d` steer. A key that points straight back is ignored. The dim light is food. Every meal sends a star to the serial port and makes the snake one light longer. The edges are joined. When the snake bites itself or fills all 64 lights it fades from its tail, the line ends and a new game begins.
 
 A position is one word with the row in bits 4 to 6 and the column in bits 0 to 2. Bits 3 and 7 catch the carries, so adding a step and masking with 0x77 also wraps around the edges. The body is a ring of 64 positions. The food appears where the cycle counter points when the snake eats, or at the next free light. Three passes make one picture and only the first contains the food, so it is a third as bright.
 
