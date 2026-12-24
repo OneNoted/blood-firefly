@@ -93,6 +93,7 @@ test "depth and height have their own limits" {
     for (deepest, before, open, core, close, message) in [
         (23u64, "x = ", "(", "1", ")", "expression nesting exceeds 24"), (23, "x = ", "-", "1", "", "expression nesting exceeds 24")
         (23, "x = ", "f(", "1", ")", "expression nesting exceeds 24"), (31, "x = 1", "+1", "", "", "syntax tree exceeds 32 levels")
+        (30, "x = f(1", "+1", ", 2)", "", "syntax tree exceeds 32 levels")
         (16, "", "if a {", "", "}", "statement nesting exceeds 16"), (16, "", "if a {} else ", "{}", "", "statement nesting exceeds 16"),
     ] {
         assert depth_error(deepest, before, open, core, close) == ""

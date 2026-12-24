@@ -23,6 +23,8 @@ test "a program comes back with its addresses, labels and source lines" {
     assert program.words == 13 && program.rows.len() == 8 && row.address == 4 && row.size == 1 && row.words == "3201"
     assert row.text == "addi r1, 1" && row.label == .Some("loop") && row.line == .Some(3)
     assert program.rows[0].words == "2000 0001" && program.report.is_none()
+    let (named, _) = started(".equ LOW, -1\n.equ PORT, 0xff20\nstart: halt", .Assembly, .Bare)?
+    assert named.rows.len() == 1 && named.rows[0].label == .Some("start")
 }
 
 test "a Wick program also brings its assembly and its size" {
