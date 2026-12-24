@@ -1,6 +1,20 @@
 # Programs for an eight-row display
 
-The first two programs run as ordinary assembly tasks. They fit in [one application file](storage.md#installing-a-program), read named data through system calls and hand eight computed words to the [scan driver](kernel.md#bulk-device-calls).
+## Snake
+
+```sh
+firefly run examples/snake.ff --cycles 40000 --input sd
+```
+
+[Snake](../examples/snake.ff) runs on the bare machine, without the kernel. It is made for [the page](https://onenoted.github.io/blood-firefly/), where the keys arrive while it runs. On the command line all input waits at the port from the start and the snake takes one key per move.
+
+The keys `w`, `a`, `s` and `d` steer. A key that points straight back is ignored. The dim light is food. Every meal sends a star to the serial port and makes the snake one light longer. The edges are joined. When the snake bites itself it fades from its tail, the line ends and a new game begins.
+
+A position is one word with the row in bits 4 to 6 and the column in bits 0 to 2. Bits 3 and 7 catch the carries, so adding a step and masking with 0x77 also wraps around the edges. The body is a ring of 64 positions. The food appears where the cycle counter points when the snake eats, or at the next free light. Three passes make one picture and only the first contains the food, so it is a third as bright.
+
+## Two programs with files
+
+The next two programs run as ordinary assembly tasks. They fit in [one application file](storage.md#installing-a-program), read named data through system calls and hand eight computed words to the [scan driver](kernel.md#bulk-device-calls).
 
 ```sh
 firefly disk new panel.img
@@ -30,6 +44,14 @@ The task reads the eight saved rows into words 120–127. It duplicates the low 
 An existing history must contain exactly eight words. A bad length returns 1 and leaves the file intact. A read-only disk returns the write service's error 65530. The display changes only after the guest write succeeds.
 
 A test in `cli/examples_tests.blood` computes the generations separately and compares the display and the saved rows after every boot.
+
+## A face to start from
+
+```sh
+firefly os --cycles 90000 examples/wick/wink.wick
+```
+
+[Wink](../examples/wick/wink.wick) prints a word and shows two pictures in turn, with `sleep` between them. Every 1 in its two buffers is a light. It takes 50 words, so there is room to change it into something else.
 
 ## Wick display tasks
 

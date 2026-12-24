@@ -1,155 +1,108 @@
 # Firefly
 
-Firefly is a headless, word-addressed 16-bit computer implemented in Blood. Its eight registers, 4,096 words of RAM and deterministic clock fit in a single machine value. You can step it one instruction at a time or run a fixed budget.
+A 16-bit computer that exists only as software: a simulator with its own assembler, a small language, an operating system with a shell, a pen plotter and a debugger that runs backwards. Use it in your browser or in a terminal.
 
-## Try it
+**[Try it in the browser](https://onenoted.github.io/blood-firefly/)** | [Guides](#guides) | [Releases](https://github.com/OneNoted/blood-firefly/releases/latest) | [![CI](https://github.com/OneNoted/blood-firefly/actions/workflows/ci.yml/badge.svg)](https://github.com/OneNoted/blood-firefly/actions/workflows/ci.yml)
 
-Build the program with [Blood](https://github.com/anomalyco/blood) and put it on your PATH.
+[![The Firefly computer: a plotter has drawn a sailboat on a sheet of paper, below it a screen, a panel of lights, a map of all memory and a keyboard, beside it the source of the drawing program](site/computer.webp)](https://onenoted.github.io/blood-firefly/)
+
+On the page you draw on the paper with your pointer, and a program on the simulated processor steps two motors until the pen has copied you. Hold Rewind and the ink goes back into the pen. Snake, the Game of Life, a line editor and an empty program to start from are one click away, all with their source.
+
+## What you can do
+
+- **Write assembly for a machine you can keep in your head.** 8 registers, 4,096 words of memory, one cycle per instruction. `firefly run examples/snake.ff` starts a program, `firefly list` shows its words. See [instructions and assembler](docs/isa.md).
+- **Write Wick**, a small typed language that knows how much stack a program needs before it runs. `firefly check examples/wick/plot.wick` prints the numbers. See [Wick](docs/wick.md).
+- **Use an operating system that is itself a guest.** `firefly shell` opens a prompt. Kernel, shell and tools are Firefly assembly and share the processor with up to two programs of yours. See [the shell](docs/shell.md) and [the kernel](docs/kernel.md).
+- **Keep files on a disk** of 2 KB that survives a power cut in the middle of a write. `firefly disk new my.img` makes one. See [disks](docs/storage.md).
+- **Drive devices**: [lights, timer and serial port](docs/devices.md), a [plotter](docs/plotter.md), and a [bench](docs/lab.md) with a dimmer, a filter and a converter.
+- **Debug backwards.** `last write ADDRESS` goes back to the store that changed a word. See [the debugger](docs/debug.md).
+
+## Install
+
+The browser version needs nothing. For the terminal, take a program from the [latest release](https://github.com/OneNoted/blood-firefly/releases/latest): `firefly-linux-x86_64.tar.gz`, `firefly-linux-arm64.tar.gz` or `firefly-macos-arm64.tar.gz`. The Linux programs need glibc, nothing more.
+
+Or build it. You need Clang and [Blood](https://blood-lang.org):
 
 ```sh
-mkdir -p build
-blood pkg fetch
-blood build -o build/firefly
+curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
+export PATH="$HOME/.blood/bin:$PATH"
+git clone https://github.com/OneNoted/blood-firefly
+cd blood-firefly
+blood pkg update
+mkdir -p build && blood build -o build/firefly
 export PATH="$PWD/build:$PATH"
-firefly hex 2000 0003 31ff 82fe 0000 --cycles 10
 ```
 
-This loads 3 into r0, subtracts 1, branches back while the result is nonzero and halts after eight cycles. The final PC is 0005 and the zero and carry flags are set. Try a budget of 3 to stop at the second iteration.
+## A first session
 
-Supply one to four hexadecimal digits per word and, with `--cycles`, a decimal budget from 1 to 100000. The process exits with 0 on halt, 1 on a machine fault, 2 on invalid input and 3 when the budget expires. See the [instruction set](docs/isa.md) to encode other programs.
+Give the shell a few commands. Without any it opens a prompt.
 
-## Compile a guest program
-
-```sh
-firefly check examples/wick/slots.wick
-firefly compile examples/wick/slots.wick
-firefly os --cycles 20000 --input 'one two three' examples/wick/stream.wick examples/wick/meter.wick
+```console
+$ firefly shell 'echo hello' 'sum 20 22' ps
+hello
+42
+pid state turns ins
+1 recv 46 1057
+2 ready 24 420
 ```
 
-[Wick](docs/wick.md) is a statically typed language for Firefly tasks. Its compiler emits ordinary assembly, computes stack requirements and keeps source locations for the debugger. The two example tasks use a mailbox to count newlines, words and bytes. Expect `0 3 13`.
+Start two programs that pass words to each other. The second one counts lines, words and bytes, and after its answer comes a line about each program.
 
-## Use the shell
-
-```sh
-firefly shell 'echo hello' 'sum 20 21 1' ps time led
-firefly shell
+```console
+$ firefly os --input 'one two three' examples/wick/stream.wick examples/wick/meter.wick
+0 3 13
+pid=1 exited pc=002e result=000d instructions=255 dispatches=29 preemptions=0 queued=0
+pid=2 exited pc=004e result=000d instructions=526 dispatches=26 preemptions=4 queued=0
+halt cycles=3333 pc=0046 flags=0005 r0=0000 r1=000d r2=0620 r3=0001 r4=0000 r5=0620 r6=0800 r7=010d
 ```
 
-The [shell](docs/shell.md) and its diagnostics service are two isolated guest programs. Use one quoted argument per command, pipe in a script, or run without arguments for a live prompt.
+Now sort a list, ask who last wrote its first word, and look at the list just before and just after that.
 
-## Keep data between boots
-
-```sh
-firefly disk new field.img
-firefly shell --disk field.img 'put note first light' ls
-firefly shell --ro field.img 'cat note'
-firefly os --cycles 10000 --disk field.img examples/os/boots.ff
-firefly disk check field.img
+```console
+$ firefly debug examples/sort.ff record 'go 120' 'last write data' 'mem data 2' step 'mem data 2'
+recording first=0 now=0 segments=1 spent=0
+limit cycle=120 pc=0012 line=19 ld r4, r3, -1
+last write 0040 = ff91 from=0018 cycle=19 pc=0018 line=26 st r2, r3, 0
+0040  000a 000a
+step cycle=20 pc=0019 line=27 bra 0x000b
+0040  ff91 000a
 ```
 
-The [disk guide](docs/storage.md) explains the 2 KiB volume, recovery and writeback rules. The guest kernel shares seven 64-word slots across files. A file can use up to 448 words. Run the [boot counter](examples/os/boots.ff) twice to see its value increase. Without a disk path each boot has fresh media.
-
-## Edit a host file on the guest
+At last, let the plotter draw the boat from the picture above. The sheet is printed as text.
 
 ```sh
-firefly disk new desk.img
-firefly disk install desk.img edit examples/wick/edit.wick
-firefly disk import desk.img note examples/note.txt
-firefly shell --disk desk.img 'run edit' note t n - '+Bring spare cells.' p x
-firefly disk export desk.img note revised.txt
-```
-
-This replaces the second line of [the note](examples/note.txt) and prints both lines. The [editor](docs/editor.md) is a Wick program running in its own 512-word page. You can also [transfer 16-bit samples](docs/storage.md#moving-files) from the measurement lab.
-
-## Install an application
-
-```sh
-firefly disk new panel.img
-firefly disk install panel.img bars examples/os/bars.ff
-firefly shell --disk panel.img 'put levels 21438567' 'run bars'
-```
-
-The kernel loads up to 446 words directly into a free protected window. The shell can supply an initial word with `run NAME 42`. The [display examples](docs/programs.md) include a scrolling cellular automaton whose history survives reboot. Use `disk dis panel.img bars` to inspect the installed words as assembly. Two [Wick display tasks](docs/programs.md#wick-display-tasks) save a scrolling history and evolve a glider on an eight-by-eight torus.
-
-## Measure a signal
-
-```sh
-firefly os --cycles 18000 --signal 128:0,1023 examples/wick/scope.wick
-firefly os --cycles 24000 --signal 128:0,1023 examples/wick/bands.wick
-firefly run examples/charge.ff --cycles 1800
-```
-
-The [measurement bench](docs/lab.md) combines a simulated PWM pin, a low-pass circuit, a timed converter and guest software. Install the scope and the calibration tool together to measure a repeating input and save the trial readings from a feedback loop. The [Walsh analyzer](docs/lab.md#measure-changes-of-direction) displays eight signed signal components by magnitude and lets you replay a recording.
-
-## Plot a drawing
-
-```sh
-firefly run examples/spiral.ff --cycles 5000
 firefly disk new studio.img
 firefly disk install studio.img plot examples/wick/plot.wick
 firefly disk import studio.img path examples/sail.path
 firefly shell --ro studio.img 'run plot'
-firefly debug-shell --ro studio.img 'feed run plot' 'go 100000' pbm > sail.pbm
 ```
 
-Draw a spiral by driving the motor pins from assembly. Then use the [vector program](docs/plotter.md) to draw a sailboat on the simulated 32 by 32 sheet. A Wick task converts the file into steps, and the guest supervisor times the pulses. Export the result as a portable bitmap or inspect individual pulses in the debugger.
+## Guides
 
-## Boot the operating system
+[Instructions and assembler](docs/isa.md), [Wick](docs/wick.md), [devices](docs/devices.md), [the shell](docs/shell.md), [the kernel](docs/kernel.md), [disks](docs/storage.md), [example programs](docs/programs.md), [the line editor](docs/editor.md), [the plotter](docs/plotter.md), [the measurement bench](docs/lab.md), [the debugger](docs/debug.md), [Firefly in a web page](docs/web.md), [changes](CHANGELOG.md)
 
-```sh
-firefly os --cycles 5000 --input Firefly examples/os/source.ff examples/os/hex.ff
-firefly pack examples/os/alarm.ff examples/os/wait.ff > boot.hex
-firefly run boot.hex --cycles 1800
-```
+## How it works
 
-The first command launches two protected tasks. The reader sends bytes through a bounded mailbox and the formatter prints `46697265666C79`. The second pair of commands exports a memory image and boots it from address zero. A sleeping sender wakes the receiver before its deadline.
+Firefly is written in [Blood](https://blood-lang.org). The machine is one value, and `step` turns it into the next one and says what it touched. That is why the debugger can go back: it keeps earlier machines. Instructions are one enum that the assembler, the processor and the disassembler share. A test decodes and encodes all 65,536 words. A Blood function that touches files or the clock has to say so with `needs`, the compiler checks it, and no function in `core` does, so the terminal and the web page run the same code.
 
-The [guest kernel](docs/kernel.md) schedules up to four programs on the simulated CPU. It handles system calls, child processes, faults, timeouts and deadlock. Print its assembly with `firefly guest kernel`.
+| Folder | Contents |
+| --- | --- |
+| [core/isa](core/isa), [core/asm](core/asm) | Instructions, assembler, listings |
+| [core/board](core/board) | Processor, bus and devices |
+| [core/volume](core/volume), [core/os](core/os) | Disk format, kernel, shell and tools for the guest |
+| [core/wick](core/wick), [core/debug](core/debug) | Compiler and debugger |
+| [cli](cli), [web](web), [site](site) | Command line, WebAssembly library, page |
 
-## Assemble and run
+`mise run test` runs the tests. Many of them compare the machine with a simpler model on random programs, files and drawings.
 
-```sh
-firefly asm examples/divmod.ff
-firefly run examples/divmod.ff
-firefly run examples/sort.ff --cycles 500
-```
+## Limits
 
-The assembler prints words suitable for `hex`. The `run` command loads them directly, with a default budget of 100000 cycles. The [division routine](examples/divmod.ff) divides 56789 by 123, leaving the quotient 01cd in r2 and the remainder 0056 in r3. The [insertion sort](examples/sort.ff) orders signed words in RAM and returns the minimum and maximum in r0 and r1.
+- The machine is invented, so its programs run nowhere else.
+- A program under the kernel has 512 words for code, data and stack, and at most four programs run at once.
+- The plotter knows steps and end stops, but no weight, slack or acceleration.
+- A run on the command line ends after 100,000 cycles at the latest.
+- Tested on Linux with x86-64. Blood is pre-alpha, and so is this.
 
-## Inspect a program
+## Close relatives
 
-```sh
-firefly list examples/sort.ff
-firefly dis 2000 0003 31ff 82fe 0000
-```
-
-A listing prints the address, encoded words, decoded operands and original line number in brackets. It skips unoccupied addresses and marks explicit data. Raw disassembly has no source map, so it decodes linearly, preserving illegal words and incomplete instructions as `.word`. Its output can be assembled again.
-
-## Pause and replay
-
-```sh
-firefly debug examples/sort.ff 'break shift' go 'watch data+1' go regs 'mem data 8'
-firefly debug examples/sort.ff record 'go 120' 'last write data' 'mem data 2' step 'mem data 2'
-firefly debug-shell 'line sum 2 3' 'break 1:sum' go tasks clear go uart
-firefly debug-os --quantum 3 examples/os/duet.ff -- 'profile 6000' tasks uart
-firefly debug-os examples/os/boots.ff -- 'catch call 16' go 'vcd 2000' > write.vcd
-```
-
-The [debugger](docs/debug.md) can trace machine cycles, catch traps, inspect saved registers and replay a checkpoint including peripheral state. Start [recording](docs/debug.md#reverse-execution) to find the last instruction that wrote to an address or step backwards across a function call. Append `-i` for a terminal session. With Wick tasks you can also [step by source line](docs/debug.md#following-wick-source), inspect typed locals and read caller frames. Supply [matching source files](docs/debug.md#following-an-installed-program) to inspect an application launched from disk. Profile an interval to find the busiest instructions or export a waveform starting at a selected system call.
-
-## Drive the board
-
-```sh
-firefly run examples/upper.ff --cycles 250 --input 'Hello, world!'
-firefly run examples/lantern.ff --cycles 250
-firefly run examples/embers.ff --cycles 400
-firefly wave examples/rule30.ff --cycles 500 > rule30.vcd
-```
-
-The [device guide](docs/devices.md) covers the serial port, interrupt controller, periodic timer, disk controller, multiplexed LED matrix, analog inputs and plotter. The guest drives individual row and column signals. Firefly integrates their on-time to display a frame and can export transitions for a logic analyzer.
-
-## Verification
-
-`blood test` runs all tests. Property tests compare arithmetic, the converter, the plotter, scheduling, files and compiled Wick expressions with separate models, and the example programs with models of what they compute.
-
-Read the release notes for [v0.17.0](docs/releases/v0.17.0.md), [v0.16.0](docs/releases/v0.16.0.md), [v0.15.0](docs/releases/v0.15.0.md), [v0.14.0](docs/releases/v0.14.0.md), [v0.13.0](docs/releases/v0.13.0.md), [v0.12.0](docs/releases/v0.12.0.md), [v0.11.0](docs/releases/v0.11.0.md), [v0.10.0](docs/releases/v0.10.0.md), [v0.9.0](docs/releases/v0.9.0.md), [v0.8.0](docs/releases/v0.8.0.md), [v0.7.0](docs/releases/v0.7.0.md), [v0.6.0](docs/releases/v0.6.0.md), [v0.5.0](docs/releases/v0.5.0.md), [v0.4.0](docs/releases/v0.4.0.md), [v0.3.0](docs/releases/v0.3.0.md), [v0.2.0](docs/releases/v0.2.0.md) and [v0.1.0](docs/releases/v0.1.0.md).
+[Kestrel](https://github.com/OneNoted/blood-kestrel) does this for RISC-V, a processor you can buy. [Strata](https://github.com/OneNoted/blood-strata) is a log for flash memory that keeps its readings through power cuts. [Spruce](https://github.com/OneNoted/blood-spruce) is a scripting language you can also debug backwards. They belong to a [collection of programs in Blood](https://github.com/OneNoted/blood-transfusions-boogaloo).
