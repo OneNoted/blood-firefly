@@ -24,12 +24,12 @@ pub fn Session.source_module(s: Session, pid: u16) -> view Module from { s } fai
 
 pub fn Session.source(s: Session, pid: u16, line: Option<u32>) -> str fails { Error } {
     let module = s.source_module(s.require_task(pid)?)?
-    let line = line ?? module.image.line(s.task_core(pid).pc) ?? fail bad("no source at this PC")
+    let shown = line ?? module.image.line(s.task_core(pid).pc) ?? fail bad("no source at this PC")
     let count = module.map.lines.len().to_u32()
-    if line > count { fail bad("line outside Wick source") }
+    if shown > count { fail bad("line outside Wick source") }
     let rows: Vec<str> = []
-    for i in std.num.max(line, 3) - 2..=std.num.min(line + 2, count) {
-        let mark = if i == line { ">" } else { " " }
+    for i in std.num.max(shown, 3) - 2..=std.num.min(shown + 2, count) {
+        let mark = if i == shown { ">" } else { " " }
         rows.push("$mark $i ${board.printable(module.map.lines[(i - 1).to_u64()], false)}")
     }
     std.text.join(rows, "\n")

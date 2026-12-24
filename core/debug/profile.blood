@@ -5,6 +5,7 @@ priv const HOTTEST: u64 = 5
 @derive(Copy, Eq)
 pub enum Labels { Unknown, One(Option<u64>), Mixed }
 
+@derive(Copy)
 pub struct TaskProfile {
     pub labels: Labels = .Unknown
     pub retired: u64 = 0

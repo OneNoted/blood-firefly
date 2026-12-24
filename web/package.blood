@@ -1,0 +1,6 @@
+Package {
+    name: "firefly.web"
+    caps: []
+    deps: [Dep { name: "firefly.core" }]
+    ffi: Ffi { symbols: ["firefly_*"] }
+}

@@ -61,13 +61,16 @@ pub struct Cycle {
     pub transfer: Option<Transfer>
 }
 
+@derive(Copy)
 priv enum Refusal { Crash(Fault), User(UserFault), Starved }
 
+@derive(Copy)
 priv struct Done {
     event: Event = .Retired
     transfer: Option<Transfer> = .None
 }
 
+@derive(Copy)
 pub struct BadImage {}
 
 impl std.Show for BadImage { fn show(_: BadImage, mut out: str) { out.push("expected 1 to 4096 words") } }

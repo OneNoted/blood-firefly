@@ -1,0 +1,314 @@
+namespace firefly
+
+priv const COUNTDOWN: str = "li r0, 3\nloop: addi r0, -1\nbne loop\nhalt\n"
+priv const NEXT: str = "fn main() -> u16 {\n    let n = get();\n    return n + 1;\n}\n"
+priv const COUNTER: str = """
+    li r0, key
+    li r1, cell
+    li r2, 1
+    svc 14
+    lda r0, cell
+    addi r0, 1
+    sta r0, cell
+    li r0, key
+    svc 16
+    li r0, 0
+    svc 0
+    key: .asciz "boots"
+    cell: .word 0
+    """
+
+priv fn ask(args: Vec<str>) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.Malformed } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    let status = start(args)
+    "$status|${std.sys.Stdio.Capture.stdout_text()?}|${std.sys.Stdio.Capture.stderr_text()?}"
+}
+
+priv fn tell(line: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.Malformed } {
+    ask(line.split(" "))?
+}
+
+priv fn printed(answer: str) -> str { answer.split("|")[1].clone() }
+
+priv fn catalog(generation: u16, files: Vec<(u16, str, u16, Vec<u16>)>) -> Vec<u16> {
+    let words: Vec<u16> = Vec.filled(64, 0)
+    words[0] = 0xf516
+    words[1] = generation
+    for (slot, name, bank, data) in files {
+        let at = 2 + 8 * slot.to_u64()
+        let key = letters(name)
+        for i in 0..key.len() { words[at + i] = key[i] }
+        words[at + 6] = bank << 15 | data.len().to_u16()
+        words[at + 7] = volume.sum(data)
+    }
+    words[63] = 0u16.wrapping_sub(volume.sum(words))
+    words
+}
+
+priv fn disk(first: Vec<u16>, second: Vec<u16>, sectors: Vec<(u16, Vec<u16>)>) -> Vec<u8> {
+    let media = board.Memory.blank(1024)
+    media.put(0, first)
+    media.put(64, second)
+    for (sector, words) in sectors { media.put(sector * 64, words) }
+    volume.encode(media)
+}
+
+test "words, assembly and images run alike" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let halted = "0|halt cycles=8 pc=0005 flags=0005 r0=0000 r1=0000 r2=0000 r3=0000 r4=0000 r5=0000 r6=1000 r7=0000\n|"
+        std.sys.write_text("count.ff", COUNTDOWN)?
+        assert tell("hex 2000 0003 31ff 82fe 0000")? == halted && tell("run count.ff")? == halted
+        assert tell("asm count.ff")? == "0|2000 0003 31ff 82fe 0000\n|"
+        std.sys.write_text("count.hex", "2000 0003\n31FF 82fe\t0\n")?
+        assert tell("run count.hex")? == halted
+        assert tell("dis 2000 0003 31ff 82fe 0")? == "0|li r0, 0x0003\naddi r0, -1\nbne 0x0002\nhalt\n|"
+        assert tell("list count.ff")?.starts_with("0|0000  2000 0003  li r0, 0x0003  [1]\n0002  31ff ")
+        assert tell("hex 80ff -c 4")?.starts_with("3|budget cycles=4 ") && tell("hex ffff")?.starts_with("1|illegal ffff cycles=0 ")
+    }
+}
+
+test "input, output and drawings are printed before the state" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("echo.ff", "lda r0, 0xff01\nsta r0, 0xff01\nhalt")?
+        assert ask(["run", "echo.ff", "--input", "Hi"])?.starts_with("0|H\nhalt cycles=3 ")
+        std.sys.write_text("dot.ff", "li r0, 16\nsta r0, 0xff90\nli r0, 1\nsta r0, 0xff23\nhalt")?
+        let text = tell("run dot.ff")?
+        assert text.contains("frame=1 span=3 unsafe=0") && text.contains("marks=1\n#....") && text.contains("\nhalt cycles=5 ")
+        assert tell("wave dot.ff")?.starts_with("0|$$timescale 1 ns $$end\n") && tell("wave dot.ff")?.contains("|halt cycles=5 ")
+        assert tell("wave dot.ff --cycles 4097")?.starts_with("2||firefly: a waveform has at most 4096 cycles")
+    }
+}
+
+test "problems name the file and what was expected" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("bad.ff", "nop\nli r9, 1")?
+        std.sys.write_text("bad.wick", "fn main() -> u16 {\n  return missing;\n}")?
+        std.sys.write_text("next.wick", NEXT)?
+        std.sys.Fs.write("bytes.ff", b"nop\n\xff")?
+        std.sys.Fs.write("long.ff", Vec.filled(65537, 10))?
+        std.sys.write_text("escape.ff", "\x1b[31mhalt")?
+        for (line, answer) in [
+            ("run missing.ff", "missing.ff: No such file or directory"), ("asm bad.ff", "bad.ff: line 2: expected r0..r7, found r9")
+            ("check bad.wick", "bad.wick:2:10: unknown local missing"), ("os bad.wick", "bad.wick:2:10: unknown local missing")
+            ("run next.wick", "next.wick: Wick programs need the kernel, use os or debug-os")
+            ("check bad.ff", "bad.ff: line 2: expected r0..r7, found r9"), ("asm bytes.ff", "bytes.ff: invalid UTF-8 at byte 4")
+            ("asm long.ff", "long.ff: expected a regular file of at most 65536 bytes")
+            ("asm escape.ff", "escape.ff: line 1: unknown operation \\x1b[31mhalt"), ("os", "expected 1 to 4 tasks")
+            ("os next.wick --quantum 0", "expected a quantum of 1 to 65533 cycles"), ("hex", "expected 1 to 4096 words")
+        ] {
+            assert tell(line)? == "2||firefly: $answer\n"
+        }
+        for line in ["nope", "run", "run bad.ff --cycles 0", "hex 12345", "hex zz", "os x --signal 1:1024", "guest moon", "shell --disk a --ro b"] {
+            assert tell(line)?.starts_with("2||error: ")
+        }
+        assert ask([])?.starts_with("2||") && tell("--help")?.starts_with("0|An imaginary 16-bit computer")
+        assert tell("--version")? == "0|firefly $VERSION\n|"
+    }
+}
+
+test "a byte order mark is not part of a source" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("marked.ff", b"\xef\xbb\xbfhalt\n")?
+        assert tell("asm marked.ff")? == "0|0000\n|"
+    }
+}
+
+test "Wick is compiled, checked and run under the kernel" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("next.wick", NEXT)?
+        assert tell("check next.wick")? == "0|image=5 stack=0 bss=0 free=507 install=yes\n|"
+        assert tell("compile next.wick")? == "0|main:\nsvc 2\nmov r3, r0\nmov r0, r3\naddi r0, 1\nsvc 0\n|"
+        assert ask(["os", "next.wick", "--input", "A"])?.starts_with("0|pid=1 exited ")
+        assert tell("os next.wick next.wick -c 10")?.starts_with("3|")
+    }
+}
+
+test "a packed image boots like its programs" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("send.ff", "li r0, 2\nli r1, 42\nsvc 6\nsvc 0")?
+        std.sys.write_text("print.ff", "svc 7\nsvc 1\nsvc 0")?
+        let image = tell("pack --quantum 5 send.ff print.ff")?
+        std.sys.write_text("boot.hex", printed(image))?
+        let direct = tell("os send.ff print.ff --quantum 5")?
+        let booted = tell("run boot.hex")?
+        assert booted.starts_with("0|*\nhalt cycles=") && direct.ends_with(booted[4..])
+        std.sys.write_text("kernel.ff", printed(tell("guest kernel")?))?
+        assert image.starts_with("0|${tell("asm kernel.ff")?[2..80].clone()}")
+        assert tell("os print.ff")?.starts_with("4|pid=1 receiving ")
+        std.sys.write_text("fault.ff", "halt")?
+        assert tell("os fault.ff")?.starts_with("1|pid=1 fault ")
+    }
+}
+
+test "every change of a disk is written byte for byte" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let wind = letters("north wind")
+        let second = letters("second")
+        assert tell("disk new a.img")? == "0|ok catalog=0 generation=0 files=0/7\n|" && tell("disk new a.img")?.starts_with("2||firefly: a.img: ")
+        assert std.sys.Fs.read("a.img")? == disk(catalog(0, []), catalog(65535, []), [])
+        assert ask(["shell", "--disk", "a.img", "put a north wind", "put b second", "ls"])? == "0|a 10\nb 6\n|"
+        let one = catalog(1, [(0, "a", 0, wind.clone())])
+        let two = catalog(2, [(0, "a", 0, wind.clone()), (1, "b", 0, second.clone())])
+        assert std.sys.Fs.read("a.img")? == disk(two, one, [(2, wind.clone()), (4, second.clone())])
+        assert ask(["shell", "--disk", "a.img", "put a x", "rm b", "ls", "cat a"])? == "0|a 1\nx\n|"
+        let three = catalog(3, [(0, "a", 1, letters("x")), (1, "b", 0, second.clone())])
+        let four = catalog(4, [(0, "a", 1, letters("x"))])
+        let last = disk(four, three, [(2, wind), (3, letters("x")), (4, second)])
+        assert std.sys.Fs.read("a.img")? == last
+        assert ask(["shell", "--ro", "a.img", "put a new", "rm a", "cat a"])? == "0|read only\nread only\nx\n|"
+        assert ask(["debug-shell", "--disk", "a.img", "line put a new", "go", "drive"])?.contains("writes=2")
+        assert std.sys.Fs.read("a.img")? == last
+        assert !std.sys.Fs.exists("a.img.firefly-lock")?
+    }
+}
+
+test "disks of others are read, and damaged ones recovered into a new file" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let data = [0u16, 0x8001, 0xffff, 10, 65].to_vec()
+        while data.len() < 64 { data.push(0x7842) }
+        let now = catalog(65535, [(6, "record", 1, data.clone())])
+        let image = disk(now, catalog(65534, [(6, "record", 0, [73])]), [(14, [73]), (15, data.clone())])
+        std.sys.Fs.write("f.img", image)?
+        let text = std.text.join(Vec.filled(59, "B"), "")
+        assert ask(["shell", "--disk", "f.img", "ls", "cat record"])? == "0|record 64\n\\x00\\x01\\xff\nA$text\n|"
+        assert std.sys.Fs.read("f.img")? == image
+        let _ = ask(["shell", "--disk", "f.img", "put record ok"])?
+        let next = catalog(0, [(6, "record", 0, letters("ok"))])
+        assert std.sys.Fs.read("f.img")? == disk(now, next, [(14, letters("ok")), (15, data.clone())])
+        let broken = std.sys.Fs.read("f.img")?
+        broken[14 * 128] ^= 0x10
+        std.sys.Fs.write("f.img", broken)?
+        assert tell("disk check f.img")? == "2||firefly: f.img: data checksum for record\n" && tell("shell --disk f.img ls")?.starts_with("2||")
+        assert tell("disk recover f.img good.img")?.starts_with("0|ok catalog=0 generation=65535 files=1/7")
+        let older = catalog(65534, [(6, "record", 1, data.clone())])
+        assert std.sys.Fs.read("good.img")? == disk(now, older, [(15, data)]) && std.sys.Fs.read("f.img")? == broken
+        assert tell("disk recover f.img good.img")?.starts_with("2||")
+        broken[128] ^= 1
+        std.sys.Fs.write("f.img", broken)?
+        assert tell("disk check f.img")?.starts_with("0|degraded catalog=0 ")
+        broken[0] ^= 1
+        std.sys.Fs.write("f.img", broken)?
+        assert tell("disk recover f.img none.img")?.starts_with("2||") && !std.sys.Fs.exists("none.img")?
+        for size in [0u64, 2047, 2049] {
+            std.sys.Fs.write("f.img", Vec.filled(size, 0))?
+            assert tell("disk check f.img")?.starts_with("2||")
+        }
+    }
+}
+
+test "only a clean end publishes a disk, and never over a change or a lock" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("boots.ff", COUNTER)?
+        std.sys.write_text("fault.ff", "halt")?
+        std.sys.write_text("wait.ff", "svc 7")?
+        let _ = tell("disk new b.img")?
+        for count in 1u16..=3 {
+            assert tell("os --disk b.img boots.ff")?.starts_with("0|pid=1 exited ")
+            assert os.export_file(read_drive("b.img")?, "boots")? == [count]
+        }
+        let before = std.sys.Fs.read("b.img")?
+        for (line, status) in [("boots.ff fault.ff", "1|"), ("boots.ff wait.ff", "4|"), ("boots.ff -c 900", "3|")] {
+            assert tell("os --disk b.img $line")?.starts_with(status) && std.sys.Fs.read("b.img")? == before
+        }
+        std.sys.write_text("b.img.firefly-lock", "held")?
+        assert tell("os --disk b.img boots.ff")?.starts_with("2|") && std.sys.Fs.read_text("b.img.firefly-lock")? == "held"
+        std.sys.Fs.remove("b.img.firefly-lock")?
+        let media = Media { path: "b.img", is_protected: false, drive: read_drive("b.img")? }
+        let stale = os.import_file(media.drive, "note", [1], false)?
+        assert tell("os --disk b.img boots.ff")?.starts_with("0|")
+        let changed = std.sys.Fs.read("b.img")?
+        let refused = try media.save(stale)
+        assert refused is .Err(e) && e.message == "b.img: changed since boot, changes discarded"
+        assert std.sys.Fs.read("b.img")? == changed && !std.sys.Fs.exists("b.img.firefly-lock")?
+    }
+}
+
+test "files move between host and disk as bytes or words" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let _ = tell("disk new d.img")?
+        for size in [0u64, 1, 64, 65, 448] {
+            let payload = [((n * 187 + 13) % 256).to_u8() for n in 0..size]
+            std.sys.Fs.write("in", payload)?
+            assert tell("disk import d.img a,;! in --replace")? == "0|imported a,;! words=$size\n|"
+            assert tell("disk export d.img a,;! out$size")? == "0|exported a,;! words=$size\n|"
+            assert std.sys.Fs.read("out$size")? == payload && tell("disk export d.img a,;! out$size")?.starts_with("2||")
+        }
+        let before = std.sys.Fs.read("d.img")?
+        for (size, options) in [(449u64, "--replace"), (3, "--replace --words"), (898, "--replace --words"), (1, "--words"), (1, "")] {
+            std.sys.Fs.write("in", Vec.filled(size, 7))?
+            assert tell("disk import d.img a,;! in $options".trim())?.starts_with("2||") && std.sys.Fs.read("d.img")? == before
+        }
+        std.sys.Fs.write("wide", [0, 0, 255, 0, 0, 1, 0xc3, 0xa5])?
+        assert tell("disk import d.img a,;! wide --words --replace")?.starts_with("0|imported a,;! words=4")
+        assert tell("disk dump d.img a,;!")? == "0|a,;! words=4\n0000  0000 00ff 0100 a5c3                      |....|\n|"
+        assert tell("disk export d.img a,;! back")?.contains("word 2 does not fit a byte") && !std.sys.Fs.exists("back")?
+        assert tell("disk export d.img a,;! back --words")?.starts_with("0|") && std.sys.Fs.read("back")? == std.sys.Fs.read("wide")?
+    }
+}
+
+test "an installed program is listed, taken apart and run" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("six.wick", "fn main(n: u16) -> u16 { return n * 6; }")?
+        let _ = tell("disk new p.img")?
+        assert tell("disk install p.img six six.wick")?.starts_with("0|installed six words=")
+        std.sys.write_text("six.ff", printed(tell("disk dis p.img six")?))?
+        assert tell("asm six.ff")? == tell("asm six.wick")? && ask(["shell", "--ro", "p.img", "run six 7"])? == "0|exit 42\n|"
+        assert tell("disk check p.img")?.contains(" six\n") && tell("disk dis p.img seven")? == "2||firefly: no file named seven\n"
+        let _ = ask(["shell", "--disk", "p.img", "put note hi"])?
+        assert tell("disk install p.img note six.wick")? == "2||firefly: note is not a program\n"
+    }
+}
+
+test "the shell reads lines from a pipe and prompts on a terminal" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("sum 1 2 3\r\necho wide\x08\x08se\nexit\n")
+        assert tell("shell")? == "0|6\nwise\n|"
+        std.sys.Stdio.Capture.set_tty(true)
+        std.sys.Stdio.Capture.feed_text("echo hi\nexit\n")
+        assert tell("shell")? == "0|firefly> hi\n|"
+    }
+}
+
+test "a debugger script ends with its export alone on stdout" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("count.ff", COUNTDOWN)?
+        let answer = ask(["debug", "count.ff", "break loop", "go", "vcd 3"])?
+        assert answer.starts_with("0|$$timescale") && answer.contains("|break 0002\nbreak cycle=1 pc=0002 line=2 ")
+        assert ask(["debug", "count.ff", "go", "pbm", "step"])? == "2||firefly: vcd and pbm must be the last command\n"
+        assert ask(["debug", "count.ff", "regs", "bogus"])? == "2||firefly: unknown debug command: bogus\n"
+        std.sys.write_text("bad.ff", ".word 0xffff")?
+        assert ask(["debug", "bad.ff", "go"])?.starts_with("1|illegal ffff cycle=0")
+    }
+}
+
+test "a debugger session goes on after a mistake" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("count.ff", COUNTDOWN)?
+        std.sys.Stdio.Capture.feed_text("go\n\nbogus\nvcd 5\nregs\nquit\nstep\n")
+        let answer = ask(["debug", "count.ff", "break loop", "-i"])?
+        assert answer.starts_with("2|break 0002\nbreak cycle=1 ") && answer.contains("\npc=0002 flags=0000 r0=0003 ")
+        assert answer.contains("unknown debug command: bogus") && answer.contains("only as the last command")
+        std.sys.Stdio.Capture.set_tty(true)
+        std.sys.Stdio.Capture.feed_text("step")
+        assert tell("debug count.ff")?.starts_with("0|cycle=0 pc=0000 line=1 li r0, 0x0003\ndebug> step cycle=1 ")
+    }
+}
+
+test "commands after a double dash go to the debugger, files before it to the kernel" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("next.wick", NEXT)?
+        let args: Vec<str> = ["debug-os", "--input", "AB", "next.wick", "next.wick", "--", "break 2:@3", "go", "locals 2"]
+        let answer = ask(args)?
+        assert answer.contains("pid=2 line=3") && answer.contains("#0 main\nn:u16=66 (r3)")
+        let _ = tell("disk new p.img")?
+        let _ = tell("disk install p.img next next.wick")?
+        let follow: Vec<str> = [
+            "debug-shell", "--ro", "p.img", "--symbols", "next", "next.wick", "feed run next", "break-file next @3", "go", "modules",
+        ]
+        assert ask(follow)?.contains("next pid=3")
+        std.sys.write_text("other.wick", "fn main() -> u16 { return 1; }")?
+        let wrong: Vec<str> = ["debug-shell", "--ro", "p.img", "--symbols", "next", "other.wick", "go"]
+        assert ask(wrong)?.starts_with("2||firefly: other.wick: image length does not match next")
+    }
+}

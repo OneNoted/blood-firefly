@@ -1,0 +1,45 @@
+namespace debug
+
+priv const SUM: str = """
+        li r1, 700
+    loop: add r0, r1
+        sta r0, 300
+        sta r0, 0xff80
+        lda r2, 0xff83
+        addi r1, -1
+        bne loop
+        halt
+    """
+
+test "any recorded cycle is the same as a fresh run up to it" {
+    let program = "li r3, 40\nsta r3, 0xff80\n${SUM.replace("sta r0, 0xff80", "sta r3, 0xff80")}"
+    let fresh = bare(program)?
+    verify.property(seed: 199, trials: 25) { mut t =>
+        let s = fresh.clone()
+        let end = 600 + t.pick(3000)
+        let _ = s.script(["record", "go $end"])?
+        let is_same = true
+        for _ in 0..3 {
+            let first = s.segments[0].start.cycles
+            if s.machine.cycles <= first { break }
+            let target = first + t.pick(s.machine.cycles - first)
+            let _ = s.say("rewind $target")?
+            let m = fresh.machine.clone()
+            m.run(target)
+            is_same = is_same && s.machine.report() == m.report() && s.machine.ram == m.ram
+                && s.machine.analog.status() == m.analog.status()
+        }
+        is_same
+    }
+}
+
+test "recording does not change what a system does" {
+    let programs: Vec<Module> = [compiled(TWICE)?, assembled("li r0, 9\nagain: addi r0, -1\nbne again\nsvc 0")?]
+    for quantum in [1u16, 3, 32] {
+        let s = system(programs.clone(), quantum)?
+        let plain = s.machine.clone()
+        plain.run(8000)
+        let _ = s.script(["record", "go 100", "profile 150", "vcd 50", "back 120", "go 8000"])?
+        assert s.machine.report() == plain.report() && os.task_table(s.machine) == os.task_table(plain)
+    }
+}

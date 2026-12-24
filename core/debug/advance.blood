@@ -43,7 +43,7 @@ pub fn Session.advance(mut s: Session, cycles: u64, goal: Goal) -> str fails { E
 }
 
 priv fn Session.advance_one(mut s: Session) -> Option<str> fails { Error } {
-    let watch: Option<Watch> = match s.watch { .Some(watch) if s.is_alive(watch.place.owner) => .Some(watch.clone()), _ => .None }
+    let watch: Option<Watch> = match s.watch { .Some(watch) if s.is_alive(watch.place.owner) => .Some(watch), _ => .None }
     let before = match watch { .Some(watch) => s.peek(watch.place.physical)?, .None => 0 }
     let cycle = s.tick()
     s.spent += 1

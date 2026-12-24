@@ -14,6 +14,7 @@ pub struct Serial {
     pub sent: Vec<u8> = []
 }
 
+@derive(Copy)
 pub struct SerialFull {}
 
 pub fn Serial.waiting(s: Serial) -> u64 { s.received.len() - s.cursor }

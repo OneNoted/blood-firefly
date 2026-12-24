@@ -7,7 +7,6 @@ pub const TASK_QUANTUM: u16 = 0x5f1
 pub const TASK_RESULT: u16 = 0x5f2
 pub const TABLE: u16 = 0x600
 pub const STRIDE: u16 = 32
-pub const FAILED: u16 = 0xffff
 
 @derive(Copy, Eq, std.Name, std.Variants, std.arena.Ordinal)
 pub enum TaskState { Boot, Ready, Exited, Fault, Receiving, Sleeping, Timed, Joining, Reaped }

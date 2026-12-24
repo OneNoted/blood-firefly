@@ -1,0 +1,75 @@
+namespace firefly.web
+
+priv const BLINK: str = """
+        li r0, 1
+        sta r0, 0xff20
+    loop: addi r1, 1
+        cmpi r1, 5
+        bne loop
+        sta r2, 0xff20
+        sta r0, 0xff23
+        halt
+    """
+
+priv fn started(source: str, kind: Kind, stage: Stage) -> (Program, board.Machine) fails { Problem } {
+    let (program, image) = translate(source, kind)?
+    let m = power_on(image, stage)?
+    (program, m)
+}
+
+test "a program comes back with its addresses, labels and source lines" {
+    let (program, _) = started(BLINK, .Assembly, .Bare)?
+    let row = program.rows[2]
+    assert program.words == 13 && program.rows.len() == 8 && row.address == 4 && row.size == 1 && row.words == "3201"
+    assert row.text == "addi r1, 1" && row.label == .Some("loop") && row.line == .Some(3)
+    assert program.rows[0].words == "2000 0001" && program.report.is_none()
+}
+
+test "a Wick program also brings its assembly and its size" {
+    let (program, m) = started("fn main() -> u16 {\n    return get();\n}", .Wick, .Kernel)?
+    assert program.assembly.get()?.starts_with("main:\n") && program.report.get()?.starts_with("image=2 ")
+    assert advance(mut m, "A", 5000, [])?.tasks[0].result == 65
+}
+
+test "problems have the line where they are" {
+    let refused = try translate("nop\nli r9, 1", .Assembly)
+    assert refused is .Err(problem) && problem.line == .Some(2) && problem.message == "expected r0..r7, found r9"
+    let missing = try translate("fn main() -> u16 {\n  return x;\n}", .Wick)
+    assert missing is .Err(problem) && problem.line == .Some(2)
+    assert (try started("fn main() -> u16 { return 1; }", .Wick, .Bare)).is_ok()
+}
+
+test "a machine stops for cycles, breakpoints and its end" {
+    let (_, m) = started(BLINK, .Assembly, .Bare)?
+    let early = advance(mut m, "", 2, [])?
+    assert early.stop == .Cycles && early.ran == 2 && early.touch.get()?.address == 0xff20 && early.touch.get()?.is_write
+    let first = advance(mut m, "", 100, [4])?
+    assert first.stop == .Breakpoint && first.ran == 3 && first.pc == 4 && first.registers[1] == 1
+    assert advance(mut m, "", 100, [4])?.registers[1] == 2
+    let last = advance(mut m, "", 100, [])?
+    assert last.stop == .Halted && last.lights.captured == 1 && last.lights.levels.len() == 64 && last.tasks.is_empty()
+    assert advance(mut m, "x", 100, [])?.ran == 0
+    let (_, bad) = started(".word 0xffff", .Assembly, .Bare)?
+    let crash = advance(mut bad, "", 9, [])?
+    assert crash.stop == .Crashed && crash.report.starts_with("illegal ffff ")
+}
+
+test "the shell takes programs and files and says who reads" {
+    let m = boot_shell()?
+    let _ = install(mut m, "twice", "fn main(n: u16) -> u16 { return n * 2; }", .Wick)?
+    put_file(mut m, "note", "hello")?
+    let waiting = advance(mut m, "ls\nrun twice 21\ncat note\n", 200_000, [])?
+    assert waiting.stop == .NeedsInput && waiting.reader == .Some(1) && waiting.output.ends_with("exit 42\nhello\n")
+    assert waiting.tasks.len() == 2 && waiting.tasks[0].state == "ready"
+    m.end_input()
+    assert advance(mut m, "", 200_000, [])?.stop == .Halted
+    assert (try install(mut m, "note", "halt", .Assembly)).is_err()
+}
+
+test "a signal reaches the analog input" {
+    let (_, m) = started("bra 0", .Assembly, .Bare)?
+    play(mut m, "4:100")?
+    let words: [u16; 2] = [0, 0]
+    assert peek(m, 0xff8b, mut words[..1]) == 1 && words[0] == 100 && (try play(mut m, "4:")).is_err()
+    assert peek(m, 0xfff0, mut words[..]) == 0
+}

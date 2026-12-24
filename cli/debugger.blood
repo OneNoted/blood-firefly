@@ -30,8 +30,9 @@ pub fn run_commands(mut s: debug.Session, commands: Vec<str>, is_interactive: bo
     let parsed = [debug.Command.parse(command) catch { e => fail refused("$e") } for command in commands]
     let last = parsed.len()
     let is_export = last > 0 && parsed[last - 1].is_export()
+    let exports = parsed.count { command => command.is_export() }
+    if exports > 1 || (exports == 1 && !is_export) { fail refused("vcd and pbm must be the last command") }
     for i in 0..last {
-        if i + 1 < last && parsed[i].is_export() { fail refused("vcd and pbm must be the last command") }
         let answer = s.run(parsed[i]) catch { e => fail refused("$e") }
         if is_export && i + 1 < last { std.sys.Stdio.eprintln(answer) } else { say(answer)? }
     }

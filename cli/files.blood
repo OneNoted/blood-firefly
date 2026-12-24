@@ -45,7 +45,9 @@ pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { Failure } {
 
 pub fn read_program(path: str) -> Program needs { std.sys.Fs } fails { Failure } {
     let text = read_text(path)?
-    if path.ends_with(".wick") { return .Wick(wick.compile(text) catch { e => fail about(path, "$e") }) }
+    if path.ends_with(".wick") {
+        return .Wick(wick.compile(text) catch { e => fail refused(if e.at.is_some() { "$path:$e" } else { "$path: $e" }) })
+    }
     if path.ends_with(".hex") { return .Image(asm.parse_words(text) catch { e => fail about(path, "$e") }) }
     .Assembly(asm.assemble(text) catch { e => fail about(path, "$e") })
 }
@@ -105,17 +107,17 @@ pub fn Bench.media(bench: Bench) -> Option<Media> needs { std.sys.Fs } fails { F
 }
 
 pub fn Bench.attach(bench: Bench, media: Option<Media>, mut m: board.Machine) {
-    if media is .Some(media) { m.drive = media.drive.restart() }
+    if media is .Some(attached) { m.drive = attached.drive.restart() }
     if bench.signal is .Some(wave) { m.play(wave.signal) }
 }
 
-pub fn Media.save(media: Media, drive: board.Drive) needs { std.sys.Fs } fails { Failure } {
+pub fn Media.save(media: Media, drive: board.Drive) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
     if media.is_protected || drive.writes == 0 || drive.moving.is_some() { return }
     let path = media.path
     let _ = volume.Catalog.read(drive.media) catch { damage => fail about(path, "$damage") }
     let lock = "$path.firefly-lock"
     create(lock, [])?
-    defer { std.sys.Fs.remove(lock) catch { _ => {} } }
+    defer { std.sys.Fs.remove(lock) catch { e => std.sys.Stdio.eprintln("firefly: $e") } }
     if read_drive(path)?.media != media.drive.media { fail about(path, "changed since boot, changes discarded") }
     try { std.sys.Fs.write(std.sys.Fs.resolve(path)?, volume.encode(drive.media))? } catch { e => fail show_io(path, e) }
 }

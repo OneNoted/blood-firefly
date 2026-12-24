@@ -5,8 +5,6 @@ pub struct Memory { priv words: Vec<u16> }
 
 pub fn Memory.blank(size: u64) -> Memory { Memory { words: Vec.filled(size, 0) } }
 
-pub fn Memory.size(m: Memory) -> u16 { m.words.len().to_u16() }
-
 pub fn Memory.at(m: Memory, address: u16) -> u16 { m.words[address.to_u64()] }
 
 pub fn Memory.set(mut m: Memory, address: u16, value: u16) { m.words[address.to_u64()] = value }

@@ -1,0 +1,91 @@
+namespace firefly.web
+
+@export("firefly_load")
+pub fn firefly_load(source: [u8], is_wick: u32, under_kernel: u32, mut out: [u8]) -> u32 {
+    match (try start(source, kind(is_wick), if under_kernel != 0 { .Kernel } else { .Bare })) {
+        .Ok(started) => hand_over(started.0, started.1, mut out),
+        .Err(problem) => complain(problem, mut out),
+    }
+}
+
+@export("firefly_shell")
+pub fn firefly_shell(mut out: [u8]) -> u32 {
+    match (try boot_shell()) { .Ok(m) => hand_over(true, m, mut out), .Err(problem) => complain(problem, mut out) }
+}
+
+@export("firefly_install")
+pub fn firefly_install(machine: [u8], name: [u8], source: [u8], is_wick: u32, mut out: [u8]) -> u32 {
+    let m = unpack(machine) catch { problem => return complain(problem, mut out) }
+    let program = install(mut m, name, source, kind(is_wick)) catch { problem => return complain(problem, mut out) }
+    hand_over(program, m, mut out)
+}
+
+@export("firefly_put_file")
+pub fn firefly_put_file(machine: [u8], name: [u8], bytes: [u8], mut out: [u8]) -> u32 {
+    let m = unpack(machine) catch { problem => return complain(problem, mut out) }
+    put_file(mut m, name, bytes) catch { problem => return complain(problem, mut out) }
+    hand_over(true, m, mut out)
+}
+
+@export("firefly_signal")
+pub fn firefly_signal(machine: [u8], signal: [u8], mut out: [u8]) -> u32 {
+    let m = unpack(machine) catch { problem => return complain(problem, mut out) }
+    play(mut m, signal) catch { problem => return complain(problem, mut out) }
+    hand_over(true, m, mut out)
+}
+
+@export("firefly_end_input")
+pub fn firefly_end_input(machine: [u8], mut out: [u8]) -> u32 {
+    let m = unpack(machine) catch { problem => return complain(problem, mut out) }
+    m.end_input()
+    hand_over(true, m, mut out)
+}
+
+@export("firefly_advance")
+pub fn firefly_advance(machine: [u8], input: [u8], cycles: u32, breakpoints: [u32], mut out: [u8]) -> u32 {
+    let m = unpack(machine) catch { problem => return complain(problem, mut out) }
+    let frame = advance(mut m, input, cycles, breakpoints) catch { problem => return complain(problem, mut out) }
+    hand_over(frame, m, mut out)
+}
+
+@export("firefly_peek")
+pub fn firefly_peek(machine: [u8], address: u32, mut out: [u16]) -> u32 {
+    let m = unpack(machine) catch { Problem { .. } => return 0 }
+    peek(m, address, mut out)
+}
+
+priv fn kind(is_wick: u32) -> Kind { if is_wick != 0 { .Wick } else { .Assembly } }
+
+priv fn start(source: [u8], kind: Kind, stage: Stage) -> (Program, board.Machine) fails { Problem } {
+    let (program, image) = translate(source, kind)?
+    let m = power_on(image, stage)?
+    (program, m)
+}
+
+priv fn unpack(bytes: [u8]) -> board.Machine fails { Problem } {
+    try {
+        let r = bind.reader(bytes)?
+        let m: board.Machine = bind.Pack.unpack(bytes, mut r)?
+        bind.finished(bytes, r)?
+        m
+    } catch { _ => fail Problem { line: .None, message: "these bytes are not a machine" } }
+}
+
+priv fn hand_over<T: std.Json>(value: T, m: board.Machine, mut out: [u8]) -> u32 {
+    let machine: Vec<u8> = []
+    m.pack(mut machine.items)
+    write("{\"ok\":${std.json.encode(value)}}", machine, mut out)
+}
+
+priv fn complain(problem: Problem, mut out: [u8]) -> u32 { write("{\"error\":${std.json.encode(problem)}}", [], mut out) }
+
+priv fn write(answer: str, machine: [u8], mut out: [u8]) -> u32 {
+    let start = 4 + answer.len()
+    let size = start + machine.len()
+    if size <= out.len() {
+        std.bytes.store_u32_le_slice(mut out, 0, answer.len().to_u32())
+        let _ = std.slice.copy_from(mut out[4..start], answer)
+        let _ = std.slice.copy_from(mut out[start..size], machine)
+    }
+    size.to_u32()
+}

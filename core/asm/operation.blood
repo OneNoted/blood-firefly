@@ -1,5 +1,6 @@
 namespace asm
 
+@derive(Copy)
 pub enum Operation {
     Fixed(isa.Instruction)
     Service

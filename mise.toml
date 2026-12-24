@@ -4,7 +4,7 @@ run = "blood check"
 
 [tasks.lint]
 description = "Lint the code of this repository"
-run = "blood lint cli core"
+run = "blood lint cli core web"
 
 [tasks.test]
 description = "Run all tests"
@@ -13,3 +13,12 @@ run = "blood test"
 [tasks.build]
 description = "Build the program into build/firefly"
 run = ["mkdir -p build", "blood build -o build/firefly"]
+
+[tasks.library]
+description = "Build the WebAssembly library into build/firefly.wasm"
+run = ["mkdir -p build", "blood build web --target wasm32-unknown-unknown --emit cdylib --opt z -o build/firefly.wasm"]
+
+[tasks."test:library"]
+description = "Drive the WebAssembly library from JavaScript (needs Bun)"
+depends = ["library"]
+run = "bun tests/library.mjs"

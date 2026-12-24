@@ -50,7 +50,7 @@ priv fn load(drive: board.Drive, name: str) -> Vec<u16> fails { Failure } {
 priv fn talk(drive: board.Drive, commands: Vec<str>, signal: Option<board.Stimulus>) -> board.Machine fails { Failure } {
     let m = os.boot_shell() catch { e => fail refused("$e") }
     m.drive = drive.restart()
-    if signal is .Some(signal) { m.play(signal) }
+    if signal is .Some(wave) { m.play(wave) }
     feed(mut m, std.text.join(commands, "\n"))?
     m.run(debug.BUDGET)
     assert os.outcome(m) == .Completed

@@ -1,0 +1,47 @@
+namespace os
+
+priv struct Shelf { files: Vec<(str, Vec<u16>)> = [] }
+
+priv fn Shelf.slots(s: Shelf, except: str) -> u64 {
+    let used: u64 = 0
+    for (name, words) in s.files { if name != except { used += std.num.max(1, (words.len() + 63) / 64) } }
+    used
+}
+
+test "any series of writes and removals leaves the disk that a list of files predicts" {
+    verify.property(seed: 448, trials: 20) { mut t =>
+        let drive = blank()
+        let shelf = Shelf {}
+        let names: [str; 4] = ["a", "note", "b!", "SIXSIX"]
+        let is_same = true
+        for _ in 0..8 {
+            let name = names[t.pick(4)].clone()
+            let size = [0u64, 1, 64, 65, 200, 448][t.pick(6)]
+            let words = [t.draw<u16>() for _ in 0..size]
+            let known = shelf.files.find_index { file => file.0 == name }
+            if t.pick(5) == 0 {
+                let m = on_disk(drive, [remove_call(name)])?
+                is_same = is_same && result(m, 1) == (if known.is_some() { 0 } else { 0xfffe })
+                if known is .Some(i) { let _ = shelf.files.remove(i)? }
+                drive = m.drive.restart()
+                continue
+            }
+            let fits = shelf.slots(name) + std.num.max(1, (size + 63) / 64) <= 7
+            match (try import_file(drive, name, words, true)) {
+                .Ok(after) => {
+                    is_same = is_same && fits
+                    drive = after.restart()
+                    if known is .Some(i) { shelf.files[i] = (name, words) } else { shelf.files.push((name, words)) }
+                },
+                .Err(e) => is_same = is_same && !fits && e is .DiskFull,
+            }
+        }
+        let c = read_catalog(drive)?
+        is_same = is_same && c.files.len() == shelf.files.len() && slots(c) == shelf.slots("")
+        for (name, words) in shelf.files {
+            let file = c.find(name) ?? return false
+            is_same = is_same && file.read(drive.media) == words && export_file(drive, name)? == words
+        }
+        is_same && volume.Catalog.read(volume.recover(drive.media)?)?.files.len() == c.files.len()
+    }
+}

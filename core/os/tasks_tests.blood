@@ -187,6 +187,7 @@ test "the first deadline wakes first and zero cycles never sleep" {
     assert now.timer.entries == 0 && now.ram.at(TABLE + 1) == 0 && result(now, 1) == 0
 }
 
+@derive(Copy)
 priv enum Work { Compute, Print(u8), Leave }
 
 test "any quantum gives the turns of a queue" {

@@ -38,7 +38,7 @@ pub fn Command.run(command: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio } f
             session.prepare(bench, mut s)?
             return run_commands(mut s, commands, session.interactive)?
         },
-        .Disk { command } => command.run()?,
+        .Disk { command: task } => task.run()?,
         .Asm { file } => say(asm.format_words(read_image(file)?.words()))?,
         .List { file } => say(read_image(file)?.listing())?,
         .Dis { words } => say(asm.disassemble(values(words)))?,

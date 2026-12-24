@@ -112,6 +112,7 @@ test "output, filter and converter follow their arithmetic on every cycle" {
     }
 }
 
+@derive(Copy)
 priv struct Arm {
     at: i64 = 0
     rise: i64 = -100

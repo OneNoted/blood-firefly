@@ -28,6 +28,7 @@ impl cli.Value for Wave {
     fn choices() -> Vec<str> { [] }
 }
 
+@derive(Copy)
 pub struct Word { pub value: u16 }
 
 impl cli.Value for Word {

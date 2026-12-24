@@ -15,6 +15,7 @@ pub struct File {
     pub length: u16
 }
 
+@derive(Copy)
 priv struct Entry {
     at: u16
     slot: u16

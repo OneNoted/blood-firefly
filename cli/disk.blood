@@ -10,7 +10,7 @@ priv fn guest_failure(path: str, error: os.Error) -> Failure {
     if error is .Damaged(_) { about(path, "$error") } else { refused("$error") }
 }
 
-priv fn update(path: str, before: board.Drive, after: board.Drive) needs { std.sys.Fs } fails { Failure } {
+priv fn update(path: str, before: board.Drive, after: board.Drive) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
     Media { path: path.clone(), is_protected: false, drive: before.clone() }.save(after)?
 }
 

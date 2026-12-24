@@ -9,6 +9,7 @@ pub struct Segment {
     cycles: Vec<board.Cycle> = []
 }
 
+@derive(Copy)
 pub struct Visit {
     line: u32
     frame: u16
@@ -17,7 +18,7 @@ pub struct Visit {
 
 pub fn Session.anchor(mut s: Session) {
     let count = s.segments.len()
-    let segment = Segment { start: s.machine.clone(), windows: s.windows }
+    let segment = Segment { start: s.machine.clone(), windows: s.windows.clone() }
     if count > 0 && s.segments[count - 1].start.cycles == s.machine.cycles {
         s.segments[count - 1] = segment
         return
@@ -57,7 +58,7 @@ pub fn Session.rewind(mut s: Session, target: u64, reason: str) -> str fails { E
     s.segments.truncate(index + 1)
     s.segments[index].cycles.truncate(distance)
     s.machine = s.segments[index].start.clone()
-    s.windows = s.segments[index].windows
+    s.windows = s.segments[index].windows.clone()
     s.machine.run(distance)
     s.spent += distance
     s.skips_break = false
@@ -91,6 +92,7 @@ pub fn Session.past(s: Session, count: u64) -> str fails { Error } {
     if rows.is_empty() { "no recorded cycles" } else { std.text.join(rows, "\n") }
 }
 
+@derive(Copy)
 priv enum Target { Interrupt, Trap(TrapFilter), Executed(Place), Transfer(WatchMode, Place) }
 
 priv fn Target.matches(target: Target, cycle: board.Cycle, windows: Windows) -> bool {

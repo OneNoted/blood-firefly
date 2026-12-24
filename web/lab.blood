@@ -1,0 +1,233 @@
+namespace firefly.web
+
+pub const MAX_CYCLES: u32 = 1_000_000
+
+@derive(std.Json)
+pub struct Problem {
+    pub line: Option<u32>
+    pub message: str
+}
+
+@derive(std.Json, Copy, Eq)
+pub enum Kind { Assembly, Wick }
+
+@derive(Copy, Eq)
+pub enum Stage { Bare, Kernel }
+
+@derive(std.Json)
+pub struct Row {
+    pub address: u16
+    pub size: u16
+    pub words: str
+    pub text: str
+    pub label: Option<str>
+    pub line: Option<u32>
+}
+
+@derive(std.Json)
+pub struct Program {
+    pub kind: Kind
+    pub words: u16
+    pub rows: Vec<Row>
+    pub assembly: Option<str>
+    pub report: Option<str>
+}
+
+@derive(std.Json, Copy, Eq)
+pub enum Stop { Cycles, Breakpoint, Halted, NeedsInput, Crashed }
+
+@derive(std.Json, Copy, Eq)
+pub enum Mode { Supervisor, Handler, User }
+
+@derive(std.Json, Copy)
+pub struct Touch {
+    pub address: u16
+    pub value: u16
+    pub is_write: bool
+}
+
+@derive(std.Json)
+pub struct Lights {
+    pub captured: u64
+    pub levels: Vec<u8>
+}
+
+@derive(std.Json)
+pub struct Sheet {
+    pub rows: Vec<u32>
+    pub x: u16
+    pub y: u16
+    pub is_pen_down: bool
+    pub marks: u16
+}
+
+@derive(std.Json)
+pub struct TaskRow {
+    pub pid: u16
+    pub state: str
+    pub is_running: bool
+    pub pc: u16
+    pub result: u16
+    pub instructions: u16
+}
+
+@derive(std.Json)
+pub struct Frame {
+    pub stop: Stop
+    pub report: str
+    pub cycles: u64
+    pub ran: u64
+    pub retired: u64
+    pub mode: Mode
+    pub task: Option<u16>
+    pub reader: Option<u16>
+    pub pc: u16
+    pub registers: Vec<u16>
+    pub flags: u16
+    pub output: str
+    pub lights: Lights
+    pub sheet: Sheet
+    pub touch: Option<Touch>
+    pub tasks: Vec<TaskRow>
+}
+
+priv fn spoken(move message: str) -> Problem { Problem { line: .None, message } }
+
+priv fn utf8(source: [u8]) -> str fails { Problem } {
+    std.text.from_utf8_slice(source) ?? fail spoken("the text is not UTF-8")
+}
+
+pub fn translate(source: [u8], kind: Kind) -> (Program, asm.Image) fails { Problem } {
+    let text = utf8(source)?
+    if kind == .Wick {
+        let compiled = wick.compile(text) catch {
+            e => fail Problem { line: match e.at { .Some(at) => .Some(at.line), .None => .None }, message: e.message.clone() }
+        }
+        let program = Program {
+            kind, words: compiled.image.size(), rows: rows(compiled.image)
+            assembly: .Some(compiled.assembly.clone()), report: .Some(compiled.describe())
+        }
+        return (program, compiled.image)
+    }
+    let image = asm.assemble(text) catch { e => fail Problem { line: e.line, message: e.message.clone() } }
+    (Program { kind, words: image.size(), rows: rows(image), assembly: .None, report: .None }, image)
+}
+
+priv fn rows(image: asm.Image) -> Vec<Row> {
+    let words = image.words()
+    let labels: Map<u16, str> = Map.new()
+    image.symbols.for_each { name, value =>
+        let is_address = value >= 0 && value < words.len().to_i64() && !name.starts_with("__w")
+        if is_address && image.cells[value.to_u64()].role != .Gap { labels.insert(value.to_u16(), name.clone()) }
+    }
+    let listed: Vec<Row> = []
+    for at in 0..words.len() {
+        let cell = image.cells[at]
+        if cell.role is .Gap | .Extension { continue }
+        let address = at.to_u16()
+        let decoded = if cell.role == .Code { asm.decode_at(words, at) } else {
+            isa.Decoded { text: ".word 0x${isa.hex(cell.word)}", size: 1 }
+        }
+        listed.push(Row {
+            address, size: decoded.size, words: asm.format_words(words[at..at + decoded.size.to_u64()]), text: decoded.text
+            label: labels.get_cloned(address), line: cell.line
+        })
+    }
+    listed
+}
+
+pub fn power_on(image: asm.Image, stage: Stage) -> board.Machine fails { Problem } {
+    let m = match stage {
+        .Bare => board.Machine.boot(image.words()) catch { e => fail spoken("$e") },
+        .Kernel => os.boot([image.clone()], os.DEFAULT_QUANTUM) catch { e => fail spoken("$e") },
+    }
+    m.attach_input()
+    m
+}
+
+pub fn boot_shell() -> board.Machine fails { Problem } {
+    let m = os.boot_shell() catch { e => fail spoken("$e") }
+    m.attach_input()
+    m
+}
+
+pub fn install(mut m: board.Machine, name: [u8], source: [u8], kind: Kind) -> Program fails { Problem } {
+    let (program, image) = translate(source, kind)?
+    let short = utf8(name)?
+    let drive = os.install(m.drive, short, image.words()) catch { e => fail spoken("$e") }
+    m.drive = drive.restart()
+    program
+}
+
+pub fn put_file(mut m: board.Machine, name: [u8], bytes: [u8]) fails { Problem } {
+    let short = utf8(name)?
+    let words = [byte.to_u16() for byte in bytes]
+    let drive = os.import_file(m.drive, short, words, true) catch { e => fail spoken("$e") }
+    m.drive = drive.restart()
+}
+
+pub fn play(mut m: board.Machine, signal: [u8]) fails { Problem } {
+    let text = utf8(signal)?
+    m.play(board.Stimulus.parse(text) catch { e => fail spoken(e.why) })
+}
+
+pub fn advance(mut m: board.Machine, input: [u8], cycles: u32, breakpoints: [u32]) -> Frame fails { Problem } {
+    if m.status is .Running | .NeedsInput { m.feed(input) catch { _ => fail spoken("too much input at once") } }
+    let start = m.cycles
+    let touch: Option<Touch> = .None
+    let stop: Stop = .Cycles
+    for i in 0..std.num.min(cycles, MAX_CYCLES) {
+        if i > 0 && (breakpoints.any { address => address == physical(m).to_u32() }) {
+            stop = .Breakpoint
+            break
+        }
+        let .Some(cycle) = m.step() else { break }
+        if cycle.transfer is .Some(t) {
+            touch = .Some(Touch { address: t.physical, value: t.value, is_write: t.direction == .Write })
+        }
+    }
+    match m.status {
+        .Running => {},
+        .Halted => stop = .Halted,
+        .NeedsInput => stop = .NeedsInput,
+        .Crashed(_) => stop = .Crashed,
+    }
+    describe(mut m, stop, m.cycles - start, touch)
+}
+
+priv fn physical(m: board.Machine) -> u16 { match m.user { .Some(user) => user.base + m.cpu.pc, .None => m.cpu.pc } }
+
+priv fn describe(mut m: board.Machine, stop: Stop, ran: u64, touch: Option<Touch>) -> Frame {
+    let output = board.printable(m.serial.drain(), true)
+    let lit = if m.leds.frames == 0 { m.leds.live(m.cycles) } else { m.leds.last.clone() }
+    let mode: Mode = match m.mode() { .Supervisor => .Supervisor, .Handler => .Handler, .User { .. } => .User }
+    let has_kernel = m.ram.at(os.TASK_QUANTUM) > 0 && m.ram.at(os.TASK_COUNT) > 0
+    let tasks = if !has_kernel { [] } else {
+        [
+            TaskRow {
+                pid: task.pid, state: task.state.name(), is_running: task.is_running, pc: task.pc, result: task.result
+                instructions: task.instructions
+            }
+            for task in os.tasks(m)
+        ]
+    }
+    Frame {
+        stop, report: m.report(), cycles: m.cycles, ran, retired: m.retired, mode, task: os.running(m), reader: os.reader(m)
+        pc: m.cpu.pc, registers: m.cpu.r.to_vec(), flags: m.cpu.flags.bits(), output, touch, tasks
+        lights: Lights { captured: m.leds.frames, levels: lit.levels() }
+        sheet: Sheet {
+            rows: m.plotter.paper.clone(), x: m.plotter.x.at, y: m.plotter.y.at, is_pen_down: m.plotter.pins & 16 != 0
+            marks: m.plotter.marks
+        }
+    }
+}
+
+pub fn peek(m: board.Machine, address: u32, mut out: [u16]) -> u32 {
+    for i in 0..out.len().to_u32() {
+        let at = address + i
+        if at > std.u16.MAX.to_u32() { return i }
+        let .Some(word) = m.peek(at.to_u16()) else { return i }
+        out[i.to_u64()] = word
+    }
+    out.len().to_u32()
+}

@@ -1,6 +1,7 @@
 namespace os
 
 priv const FRESH: u64 = 90_000
+priv const FAILED: u16 = 0xffff
 
 priv fn launch(sources: Vec<str>, quantum: u16) -> board.Machine fails { Error, asm.Error } {
     boot([asm.assemble(source)? for source in sources], quantum)?

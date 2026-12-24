@@ -7,7 +7,7 @@ pub struct Tenant {
     pub file: Option<u64> = .None
 }
 
-@derive(Copy, Eq)
+@derive(Eq)
 pub struct Windows { pub tenants: [Tenant; 4] = [Tenant {}; 4] }
 
 pub struct AppFile {
@@ -83,9 +83,9 @@ priv fn Session.launched_file(s: Session, hooks: Hooks, pid: u16) -> Option<u64>
 pub fn Session.running(s: Session) -> Option<u16> { if s.has_tasks() { os.running(s.machine) } else { .None } }
 
 pub fn Session.module(s: Session, pid: Option<u16>) -> Option<view Module> from { s } {
-    let .Some(pid) = pid else { return .Some(s.main) }
-    if pid <= s.programs.len() { return .Some(s.programs[(pid - 1).to_u64()]) }
-    .Some(s.files[s.windows.of(pid).file?].module)
+    let .Some(task) = pid else { return .Some(s.main) }
+    if task <= s.programs.len() { return .Some(s.programs[(task - 1).to_u64()]) }
+    .Some(s.files[s.windows.of(task).file?].module)
 }
 
 pub fn Session.require_task(s: Session, pid: u16) -> u16 fails { Error } {

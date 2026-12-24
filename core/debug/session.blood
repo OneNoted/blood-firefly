@@ -5,6 +5,7 @@ pub struct Module {
     pub map: wick.SourceMap = wick.SourceMap {}
 }
 
+@derive(Copy)
 pub struct Watch {
     mode: WatchMode
     place: Place
@@ -57,7 +58,7 @@ pub fn Session.run(mut s: Session, command: Command) -> str fails { Error } {
             s.advance(cycles, .Travel(journey))?
         },
         .Mark => {
-            s.mark = .Some(Mark { machine: s.machine.clone(), windows: s.windows, skips_break: s.skips_break })
+            s.mark = .Some(Mark { machine: s.machine.clone(), windows: s.windows.clone(), skips_break: s.skips_break })
             "saved ${s.position()}"
         },
         .Restore => s.restore()?,
@@ -159,7 +160,7 @@ priv fn Session.break_at(mut s: Session, place: Place) {
 priv fn Session.restore(mut s: Session) -> str fails { Error } {
     let .Some(mark) = s.mark else { fail bad("no checkpoint") }
     s.machine = mark.machine.clone()
-    s.windows = mark.windows
+    s.windows = mark.windows.clone()
     s.skips_break = mark.skips_break
     if !s.segments.is_empty() {
         s.segments = []

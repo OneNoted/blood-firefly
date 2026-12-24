@@ -60,9 +60,9 @@ pub fn run_system(files: Vec<str>, cycles: Cycles, quantum: u16, input: Option<s
     finish(m, media)?
 }
 
-priv fn finish(m: board.Machine, media: Option<Media>) -> u8 needs { std.sys.Fs } fails { Failure } {
+priv fn finish(m: board.Machine, media: Option<Media>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
     let status = system_status(m)
-    if status == 0 && media is .Some(media) { media.save(m.drive)? }
+    if status == 0 && media is .Some(attached) { attached.save(m.drive)? }
     status
 }
 
