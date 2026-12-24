@@ -2,8 +2,9 @@ namespace firefly
 
 priv const OUT_OF_CYCLES: u8 = 3
 priv const DEADLOCK: u8 = 4
+priv const SLICE: u64 = board.SERIAL_CAPACITY
 
-pub fn machine_status(m: board.Machine) -> u8 {
+priv fn machine_status(m: board.Machine) -> u8 {
     match m.status { .Halted => 0, .Crashed(_) => FAULT, .Running | .NeedsInput => OUT_OF_CYCLES }
 }
 
@@ -84,14 +85,23 @@ pub fn run_shell(commands: Vec<str>, bench: Bench) -> u8 needs { std.sys.Fs, std
 
 priv fn converse(mut m: board.Machine) needs { std.sys.Stdio } fails { Failure } {
     let is_terminal = std.sys.Stdio.is_tty(0)
+    let frames = m.leds.frames
+    let marks = m.plotter.marks
+    let unheard: u64 = 0
     m.attach_input()
-    while m.cycles < debug.BUDGET {
-        let frames = m.leds.frames
-        let marks = m.plotter.marks
-        m.run(debug.BUDGET - m.cycles)
+    while true {
+        let unread = m.serial.waiting()
+        m.run(SLICE)
+        unheard = if m.serial.waiting() < unread { 0 } else { unheard + SLICE }
         let text = board.printable(m.serial.drain(), true)
+        if m.status == .Running && unheard < debug.BUDGET {
+            put(text)?
+            continue
+        }
         if m.leds.frames != frames { text.push("${m.panel()}\n") }
         if m.plotter.marks != marks { text.push("${m.plotter.sheet()}\n") }
+        frames = m.leds.frames
+        marks = m.plotter.marks
         let is_asking = m.status == .NeedsInput
         if is_asking && is_terminal { text.push(prompt(m)) }
         put(text)?
@@ -99,6 +109,7 @@ priv fn converse(mut m: board.Machine) needs { std.sys.Stdio } fails { Failure }
         let input = std.bytes.Bytes.new()
         let count = std.sys.Stdio.read_in(mut input) catch { e => fail refused("$e") }
         if count == 0 { m.end_input() } else { feed(mut m, input)? }
+        unheard = 0
     }
 }
 

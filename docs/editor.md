@@ -37,4 +37,4 @@ The program stores a prefix in `text[0..left)` and a suffix in `text[right..128)
 
 The installed editor uses five of seven disk slots. One document can fill both remaining slots with 128 bytes, or you can keep two documents of up to 64 bytes each. A full buffer returns exit code 2 and a bad command returns 3. An invalid name can return 1 or the kernel's 65535. Non-byte words return 4. A file larger than the buffer returns 65532. Other [file errors](kernel.md#file-services) pass through unchanged.
 
-Errors close the editor. Afterward the shell consumes any remaining lines, so check the prompt before entering more commands. As with other sessions, the shell has a total budget of 100000 cycles. Save, exit and restart for longer sessions. A failed boot or exhausted budget leaves the original host image in place.
+Errors close the editor. Afterward the shell consumes any remaining lines, so check the prompt before entering more commands. A shell that got its commands as arguments has 100,000 cycles for all of them, a live one starts to count again with every key it reads. A failed boot or a session that ran out of cycles leaves the original host image in place.

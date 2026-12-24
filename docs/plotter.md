@@ -30,7 +30,7 @@ The first pass checks every command before making a mark. Exit codes 1, 2 and 3 
 
 The second pass reads the current head position for each segment. It sets the step count to the larger absolute displacement. Each axis starts with half that count, rounded down, in its accumulator. Every pulse adds the axis distance. When the accumulator reaches the count, the program subtracts the count and steps that axis. Both axes can step at once. A zero-length segment sends one command without a step, so `M77L77` draws a dot.
 
-The entire shell session has a 100000-cycle budget. Long zigzags can exhaust it even when the file fits. Shorten the path if the machine stops with status 3. The displayed sheet then shows only completed pulses.
+A shell that got its commands as arguments has 100,000 cycles for all of them. Long zigzags can need more even when the file fits. Shorten the path if the machine stops with status 3. The displayed sheet then shows only completed pulses.
 
 ## Watch a driver
 

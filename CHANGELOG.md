@@ -10,7 +10,7 @@ Firefly now builds with Blood itself.
 - Every command has options and `--help`, and there is `--version`. `run FILE CYCLES INPUT` is now `run FILE --cycles N --input TEXT`, the same goes for `wave`, and `os` and `hex` take `--cycles`.
 - `run` and `hex` print the light panel and the plotter sheet when a program used them. The commands `panel` and `paper` are gone, inside the debugger they remain.
 - `run IMAGE.hex` replaces `load`. `guest kernel`, `guest shell` and `guest tools` replace `kernel` and `app`.
-- Runs stop after 100,000 cycles unless you say otherwise, `wave` after 4,096.
+- Runs stop after 100,000 cycles unless you say otherwise, `wave` after 4,096. A live shell counts them from the last key it read, so it stays open as long as you type.
 - The exit status is 0 after a halt, 1 after a fault, 2 for refused input, 3 when the cycles ran out and 4 when every task waits.
 - `debug` without commands reads them from standard input. The live debugger takes any number of commands, and a wrong `vcd` or `pbm` is refused before anything runs.
 - When a Wick program has several mistakes, the first in the source is reported.

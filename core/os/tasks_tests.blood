@@ -44,7 +44,7 @@ test "input, time and unknown services answer in slices of any length" {
 test "boot refuses too many tasks, long tasks and useless quanta" {
     let tiny = asm.assemble("svc 0")?
     for count in [0u64, 5] { assert refusal(try boot(Vec.filled(count, tiny.clone()), 5)) == "expected 1 to 4 tasks" }
-    for quantum in [0u16, 65534] { assert refusal(try boot([tiny.clone()], quantum)) == "expected a quantum of 1 to 65533 cycles" }
+    for quantum in [0u16, 65534] { assert refusal(try boot([tiny.clone()], quantum)) == "expected a quantum of 1 to 65533 instructions" }
     let long = asm.assemble(".fill 513, 0")?
     assert refusal(try boot([tiny.clone(), long], 5)) == "task 2 does not have 1 to 512 words"
 }

@@ -1,6 +1,7 @@
 namespace firefly
 
 priv const MAX_COMMAND: u64 = 1024
+priv const MAX_LINE: u64 = 0x10000
 
 pub fn debug_bare(path: str) -> debug.Session needs { std.sys.Fs } fails { Failure } {
     let image = read_bare(path)?
@@ -43,14 +44,14 @@ pub fn run_commands(mut s: debug.Session, commands: Vec<str>, is_interactive: bo
 
 priv fn converse_with(mut s: debug.Session) -> bool needs { std.sys.Stdio } fails { Failure } {
     let is_terminal = std.sys.Stdio.is_tty(0)
-    let lines = std.io.StdinLineReader.new(std.io.Options { max_line_bytes: MAX_COMMAND })
+    let lines = std.io.StdinLineReader.new(std.io.Options { max_line_bytes: MAX_LINE })
     let had_errors = false
     if is_terminal { say(s.position())? }
     while true {
         if is_terminal { put("debug> ")? }
         let line = lines.next_line_bytes() catch {
             std.sys.IoError { kind, .. } => fail refused("standard input: $kind"),
-            std.io.TooLong { max } => fail refused("a debugger command has at most $max bytes"),
+            std.io.TooLong { max } => fail refused("standard input: a line exceeds $max bytes"),
         }
         let .Some(command) = line else { break }
         if command == b"quit" { break }
@@ -67,6 +68,7 @@ priv fn converse_with(mut s: debug.Session) -> bool needs { std.sys.Stdio } fail
 }
 
 priv fn answer(mut s: debug.Session, line: Vec<u8>) -> str fails { debug.Error } {
+    if line.len() > MAX_COMMAND { fail debug.bad("a command has at most $MAX_COMMAND bytes") }
     let text = std.text.from_utf8(line) catch { std.Malformed { at } => fail debug.bad("invalid UTF-8 at byte $at") }
     let command = debug.Command.parse(text)?
     if command.is_export() { fail debug.bad("vcd and pbm work only as the last command of a script") }

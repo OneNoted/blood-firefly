@@ -4,7 +4,7 @@
 firefly shell help 'echo hello from RAM' 'sum 20 21 1' ps time led exit
 ```
 
-With no command arguments, `firefly shell` opens a live terminal. Type `help` to see the commands and `exit` to finish. You can also pipe a script into standard input. A terminal shows `firefly>` while PID 1 waits for input. When a child reads the port, the prompt shows its PID, for example `pid 3>` in the [line editor](editor.md). A pipe receives only the guest output. Both modes use a 100000-cycle budget.
+With no command arguments, `firefly shell` opens a live terminal. Type `help` to see the commands and `exit` to finish. You can also pipe a script into standard input. A terminal shows `firefly>` while PID 1 waits for input. When a child reads the port, the prompt shows its PID, for example `pid 3>` in the [line editor](editor.md). A pipe receives only the guest output. A live session ends when a program runs for 100,000 cycles without reading a key.
 
 When the supervisor reads an empty attached port, the machine pauses before the load retires. The CLI flushes output and waits for input. Feeding bytes resumes the same instruction. EOF detaches the port, so the read returns ffff. Time spent typing costs no simulated cycles. The port accepts up to 4,096 bytes per refill.
 
@@ -25,7 +25,7 @@ In the scripted form each argument supplies one line. An application that reads 
 | `run NAME [N]` | Pass the optional unsigned decimal word N to an installed program and wait for its result |
 | `exit` | Stop the service task and exit, ignoring the rest of the input |
 
-The shell accepts 63 printable ASCII characters per line. A tab becomes a space. Backspace and delete remove one character. Carriage returns are ignored. Invalid bytes or an overlong line cause `line rejected` and discard the line, so a valid prefix cannot run accidentally. Unknown commands and invalid arguments print `?`. Input is limited to 4,096 bytes and a script gets 100000 machine cycles including the kernel.
+The shell accepts 63 printable ASCII characters per line. A tab becomes a space. Backspace and delete remove one character. Carriage returns are ignored. Invalid bytes or an overlong line cause `line rejected` and discard the line, so a valid prefix cannot run accidentally. Unknown commands and invalid arguments print `?`. Input is limited to 4,096 bytes and a script of arguments gets 100,000 cycles in all, including the kernel.
 
 PID 2 handles `ps`, `time`, `led` and file commands. It waits for a request from the shell, performs the service, then replies. You can see this relationship in the process listing. The last display capture appears after the terminal transcript. Inspect the guest programs and launch them with an explicit quantum as follows.
 

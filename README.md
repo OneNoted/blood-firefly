@@ -100,7 +100,7 @@ Firefly is written in [Blood](https://blood-lang.org). The machine is one value,
 - The machine is invented, so its programs run nowhere else.
 - A program under the kernel has 512 words for code, data and stack, and at most four programs run at once.
 - The plotter knows steps and end stops, but no weight, slack or acceleration.
-- A run on the command line ends after 100,000 cycles at the latest.
+- A run on the command line ends after 100,000 cycles at the latest. A live shell counts them from the last key it read.
 - Tested on Linux with x86-64. Blood is pre-alpha, and so is this.
 
 ## Close relatives

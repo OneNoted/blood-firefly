@@ -95,7 +95,7 @@ test "problems name the file and what was expected" {
             ("check bad.ff", "bad.ff: line 2: expected r0..r7, found r9"), ("asm bytes.ff", "bytes.ff: invalid UTF-8 at byte 4")
             ("asm long.ff", "long.ff: expected a regular file of at most 65536 bytes")
             ("asm escape.ff", "escape.ff: line 1: unknown operation \\x1b[31mhalt"), ("os", "expected 1 to 4 tasks")
-            ("os next.wick --quantum 0", "expected a quantum of 1 to 65533 cycles"), ("hex", "expected 1 to 4096 words")
+            ("os next.wick --quantum 0", "expected a quantum of 1 to 65533 instructions"), ("hex", "expected 1 to 4096 words")
             ("dis", "give the words to print, such as 2000 0003"),
         ] {
             assert tell(line)? == "2||firefly: $answer\n"
@@ -271,6 +271,20 @@ test "the shell reads lines from a pipe and prompts on a terminal" {
     }
 }
 
+test "a live shell counts its cycles from the last key it read" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text(std.text.join(Vec.filled(400, "ps\n"), ""))
+        let answer = tell("shell")?
+        assert answer.starts_with("0|pid state turns ins\n") && answer.split("pid state").len() == 401
+        std.sys.write_text("spin.ff", "bra 0")?
+        let _ = tell("disk new s.img")?
+        let _ = tell("disk install s.img spin spin.ff")?
+        std.sys.Stdio.Capture.feed_text("run spin\necho never\n")
+        let stuck = tell("shell --ro s.img")?
+        assert stuck.starts_with("3||pid=1 receiving ") && stuck.contains("\npid=3 ready ")
+    }
+}
+
 test "a debugger script ends with its export alone on stdout" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.write_text("count.ff", COUNTDOWN)?
@@ -290,6 +304,8 @@ test "a debugger session goes on after a mistake" {
         let answer = ask(["debug", "count.ff", "break loop", "-i"])?
         assert answer.starts_with("2|break 0002\nbreak cycle=1 ") && answer.contains("\npc=0002 flags=0000 r0=0003 ")
         assert answer.contains("unknown debug command: bogus") && answer.contains("only as the last command")
+        std.sys.Stdio.Capture.feed_text("${std.text.join(Vec.filled(1025, "x"), "")}\nwhere\n")
+        assert ask(["debug", "count.ff"])? == "2|cycle=0 pc=0000 line=1 li r0, 0x0003\n|firefly: a command has at most 1024 bytes\n"
         std.sys.Stdio.Capture.set_tty(true)
         std.sys.Stdio.Capture.feed_text("step")
         assert tell("debug count.ff")?.starts_with("0|cycle=0 pc=0000 line=1 li r0, 0x0003\ndebug> step cycle=1 ")

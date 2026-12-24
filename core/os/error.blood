@@ -23,7 +23,7 @@ impl std.Show for Error {
     fn show(e: Error, mut out: str) {
         out.push(match e {
             .TaskCount => "expected 1 to $MAX_TASKS tasks",
-            .Quantum => "expected a quantum of 1 to $MAX_QUANTUM cycles",
+            .Quantum => "expected a quantum of 1 to $MAX_QUANTUM instructions",
             .TaskSize { task } => "task $task does not have 1 to $PAGE words",
             .Damaged(damage) => "$damage",
             .FileName => "expected a file name of 1 to 6 visible ASCII characters",
