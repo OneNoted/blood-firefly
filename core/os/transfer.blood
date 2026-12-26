@@ -16,8 +16,7 @@ priv fn transfer(drive: board.Drive, name: str, service: Service, words: [u16], 
     let task = built_in("li r0, $KEY\nli r1, $buffer\nli r2, $size\nsvc ${service.index()}\nsvc 0")
     let m = boot([task], DEFAULT_QUANTUM)?
     m.drive = drive.restart()
-    let key = [byte.to_u16() for byte in std.bytes.of_str(name)]
-    m.ram.put(board.USER_START + KEY, key)
+    m.ram.put(board.USER_START + KEY, [name.byte(i).to_u16() for i in 0..name.len()])
     m.ram.put(board.USER_START + buffer, words)
     m.run(TRANSFER_CYCLES)
     if outcome(m) != .Completed { fail .Unfinished }
