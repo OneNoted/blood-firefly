@@ -62,7 +62,8 @@ test "statements nest and else takes another if" {
         fn next() -> u16 { return 7; }
         """)?
     let f = m.functions[0]
-    assert m.functions.len() == 2 && f.parameters[1].type_name.text == "i16" && f.result.get()?.text == "bool"
+    let .Some(result) = f.result else { fail NotFound {} }
+    assert m.functions.len() == 2 && f.parameters[1].type_name.text == "i16" && result.text == "bool"
     assert f.body[0].action is .Bind { is_mutable: true, .. } && f.body[2].action is .Return(.None)
     let .While { body, .. } = f.body[1].action else { fail NotFound {} }
     assert body[0].action is .Assign { .. }
